@@ -71,3 +71,12 @@ GitHub's macOS 15 runner, 18 December 2026, ad-hoc signed. Tailscale and VS Code
 | TCP connection out | works | works |
 | UDP broadcast | "No route to host" | "No route to host" (says nothing about the sandbox) |
 | `tailscale`, VS Code's `product.json` | not tested | not tested |
+
+### SSH with the app's own key
+
+Command: `spike/sandbox-check/own-key.sh <ssh name>`. The sandboxed app creates a key in its own folder and connects with it, without `~/.ssh`.
+
+| Where | Create the key | First connection | Second connection, host key now known |
+|---|---|---|---|
+| GitHub's macOS 15 runner, to itself | works | works | works |
+| The Mac, to a Linux host | not tested | not tested | not tested |
