@@ -1,0 +1,49 @@
+# Pilotlight
+
+A native Mac app: Rust core, SwiftUI front end, joined by [UniFFI](https://mozilla.github.io/uniffi-rs/).
+
+- `core/`: Rust logic. Mark a function with `#[uniffi::export]` and Swift can call it.
+- `apple/`: SwiftUI app. `project.yml` (XcodeGen) makes the Xcode project.
+- `scripts/build-apple.sh`: builds Rust + Swift bindings into `apple/Generated` (macOS only).
+
+## Work on Linux
+
+Open the folder in the devcontainer (VS Code: "Reopen in Container"; with podman, set `dev.containers.dockerPath` to `podman`).
+
+```sh
+cargo test
+cargo clippy --all-targets
+# Check that the Swift bindings generate (needs the .so from cargo build):
+cargo build
+cargo run -p pilotlight-core --features cli --bin uniffi-bindgen -- \
+  generate --library target/debug/libpilotlight_core.so --language swift --out-dir /tmp/bindings
+```
+
+## Build on a Mac
+
+```sh
+brew install xcodegen
+scripts/build-apple.sh
+xcodegen --spec apple/project.yml
+open apple/Pilotlight.xcodeproj
+```
+
+## CI
+
+- `ci.yml`: Rust checks on Linux, unsigned app build on macOS. No secrets.
+- `release.yml`: on a `v*` tag (or run by hand), signs and uploads to App Store Connect. The build then shows up in TestFlight.
+
+### Setup for releases (once)
+
+1. App Store Connect: create the app with bundle ID `studio.flatlock.pilotlight`.
+2. App Store Connect → Users and Access → Integrations → Keys: create a key with the **Admin** role (cloud-managed signing needs it). Download the `.p8` (only possible once).
+3. GitHub → Settings → Secrets and variables → Actions:
+
+| Secret | Value |
+|---|---|
+| `ASC_KEY_ID` | Key ID |
+| `ASC_ISSUER_ID` | Issuer ID |
+| `ASC_KEY_P8` | Full `.p8` file content |
+| `TEAM_ID` | Team ID from developer.apple.com → Membership |
+
+4. Add a real app icon to `apple/Pilotlight/Assets.xcassets/AppIcon.appiconset` before the first upload.

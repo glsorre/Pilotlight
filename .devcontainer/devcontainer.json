@@ -1,0 +1,51 @@
+{
+  "name": "pilotlight",
+  "build": {
+    "dockerfile": "Dockerfile"
+  },
+  "overrideCommand": false,
+  "runArgs": [
+    "--userns=keep-id",
+    "--security-opt=label=disable",
+    "--tmpfs=/tmp:rw,exec,mode=1777"
+  ],
+  "mounts": [
+    "source=claude-code-config,target=/home/vscode/.claude,type=volume",
+    "source=mise-data,target=/home/vscode/.mise,type=volume"
+  ],
+  "containerUser": "vscode",
+  "containerEnv": {
+    "MISE_DATA_DIR": "/home/vscode/.mise"
+  },
+  "remoteEnv": {
+    "PATH": "${containerEnv:PATH}:/home/vscode/.mise/shims:/home/vscode/.local/bin"
+  },
+  "features": {
+    "ghcr.io/devcontainers/features/common-utils": {
+      "installZsh": true,
+      "installOhMyZsh": true,
+      "installOhMyZshConfig": true,
+      "configureZshAsDefaultShell": true
+    },
+    "ghcr.io/devcontainers-extra/features/zsh-plugins:0": {
+      "plugins": "rust zsh-autosuggestions zsh-syntax-highlighting",
+      "omzPlugins": "https://github.com/zsh-users/zsh-autosuggestions.git https://github.com/zsh-users/zsh-syntax-highlighting.git"
+    },
+    "ghcr.io/devcontainers-extra/features/starship:1": {},
+    "ghcr.io/devcontainers-extra/features/mise:1": {}
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "anthropic.claude-code",
+        "rust-lang.rust-analyzer",
+        "hverlin.mise-vscode"
+      ]
+    }
+  },
+  "postCreateCommand": {
+    "starship": "grep -q 'starship init zsh' ~/.zshrc || echo 'eval \"$(starship init zsh)\"' >> ~/.zshrc",
+    "mise-config": "sudo chown -R vscode:vscode /home/vscode/.mise && mise trust && mise install && mise run setup-cross",
+    "claude-config": "sudo chown vscode:vscode /home/vscode/.claude"
+  }
+}

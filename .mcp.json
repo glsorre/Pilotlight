@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "xerj": {
+      "command": "xerj",
+      "args": [
+        "mcp"
+      ]
+    }
+  }
+}

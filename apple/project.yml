@@ -1,0 +1,34 @@
+name: Pilotlight
+options:
+  deploymentTarget:
+    macOS: "14.0"
+settings:
+  base:
+    ARCHS: arm64
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  Pilotlight:
+    type: application
+    platform: macOS
+    sources:
+      - Pilotlight
+      - Generated/pilotlight_core.swift
+    dependencies:
+      - framework: Generated/PilotlightCore.xcframework
+        embed: false
+    entitlements:
+      path: Pilotlight/Pilotlight.entitlements
+    info:
+      path: Pilotlight/Info.plist
+      properties:
+        CFBundleDisplayName: Pilotlight
+        LSApplicationCategoryType: public.app-category.productivity
+        # Only true while the app uses no encryption beyond Apple's HTTPS.
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: studio.flatlock.pilotlight
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_HARDENED_RUNTIME: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

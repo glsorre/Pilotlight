@@ -1,0 +1,53 @@
+name: Release to TestFlight
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  testflight:
+    runs-on: macos-15
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      TEAM_ID: ${{ secrets.TEAM_ID }}
+      ARCHIVE: ${{ runner.temp }}/Pilotlight.xcarchive
+      ASC_KEY_PATH: ${{ runner.temp }}/AuthKey.p8
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: scripts/build-apple.sh
+      - run: xcodegen --spec apple/project.yml
+
+      - name: Write API key
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: printf '%s\n' "$ASC_KEY_P8" > "$ASC_KEY_PATH"
+
+      - name: Archive
+        run: >
+          xcodebuild -project apple/Pilotlight.xcodeproj -scheme Pilotlight
+          -configuration Release -destination 'generic/platform=macOS'
+          -archivePath "$ARCHIVE" archive
+          -allowProvisioningUpdates
+          -authenticationKeyPath "$ASC_KEY_PATH"
+          -authenticationKeyID "$ASC_KEY_ID"
+          -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+          DEVELOPMENT_TEAM="$TEAM_ID"
+          CURRENT_PROJECT_VERSION="${{ github.run_number }}"
+
+      # destination=upload in ExportOptions.plist sends the build to App Store Connect.
+      - name: Upload to App Store Connect
+        run: >
+          xcodebuild -exportArchive -archivePath "$ARCHIVE"
+          -exportOptionsPlist apple/ExportOptions.plist
+          -exportPath "$RUNNER_TEMP/export"
+          -allowProvisioningUpdates
+          -authenticationKeyPath "$ASC_KEY_PATH"
+          -authenticationKeyID "$ASC_KEY_ID"
+          -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+      - name: Remove API key
+        if: always()
+        run: rm -f "$ASC_KEY_PATH"

@@ -1,0 +1,15 @@
+# sudo cp spike/pilotlight-relay.service /etc/systemd/system/ && sudo systemctl enable --now pilotlight-relay
+[Unit]
+Description=Pilotlight wake relay (spike)
+After=tailscaled.service network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/pilotlight-relay --config /etc/pilotlight/relay.conf
+# Retries until tailscaled has assigned the 100.x address we bind to.
+Restart=on-failure
+RestartSec=5
+DynamicUser=yes
+
+[Install]
+WantedBy=multi-user.target

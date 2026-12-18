@@ -1,0 +1,18 @@
+[package]
+name = "pilotlight-core"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "pilotlight_core"
+crate-type = ["lib", "staticlib", "cdylib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+required-features = ["cli"]
+
+[features]
+cli = ["uniffi/cli"]
+
+[dependencies]
+uniffi = "0.29"

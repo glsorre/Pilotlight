@@ -1,0 +1,44 @@
+# Pilotlight
+
+Pilotlight tells a developer on a Mac how their more powerful home machines can be reached, and wakes them when they sleep.
+
+## Language
+
+**Host**:
+A home machine the developer codes against, running Linux or macOS. There can be several, all on the same home LAN.
+_Avoid_: Target, server, remote
+
+**Relay**:
+The always-on device on the home LAN that sends the wake packet when the Mac is away.
+_Avoid_: Pi, proxy, gateway
+
+**Host agent**:
+The read-only reporter that runs on each host.
+_Avoid_: Agent (alone), daemon, server
+
+**Coding agent**:
+An AI coding tool running on a host, such as Claude Code or Codex.
+_Avoid_: Agent (alone)
+
+**Home LAN**:
+The one local network that all hosts and the relay belong to. The Mac is on it when Tailscale reaches any of them directly at its configured LAN address.
+_Avoid_: Home network, local network
+
+**Home** / **Away**:
+Whether the Mac is on the home LAN or not.
+
+**Asleep**:
+The state of a host that announced it was going to sleep and has not answered since.
+_Avoid_: Offline, down
+
+**Unreachable**:
+The state of a host that does not answer and did not announce sleep. It may be asleep, powered off or disconnected.
+_Avoid_: Offline, asleep
+
+**Owner's peer**:
+A tailnet device whose address is on the explicit allow list of the relay or the host agent.
+_Avoid_: Trusted device, client
+
+**Connection profile**:
+A host's Pilotlight settings for one kind of connection: LAN, VPN or internet. It never includes the Mac's own network settings.
+_Avoid_: Network profile, VPN profile

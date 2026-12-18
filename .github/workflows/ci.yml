@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: scripts/build-apple.sh
+      - run: xcodegen --spec apple/project.yml
+      - run: >
+          xcodebuild -project apple/Pilotlight.xcodeproj -scheme Pilotlight
+          -configuration Release build CODE_SIGNING_ALLOWED=NO
