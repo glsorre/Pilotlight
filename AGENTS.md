@@ -55,10 +55,12 @@ Starts after the core prototype works.
 
 | Path | What it is |
 |---|---|
-| `core/src/wake.rs` | Config, magic packet, relay request check, tailnet wait (spike code) |
+| `core/src/settings.rs` | The client's settings: hosts and relay, one JSON file |
+| `core/src/ssh.rs` | Pilotlight's own SSH key, and the login check |
+| `core/src/wake.rs` | Relay config, magic packet, relay request check, tailnet wait (spike code) |
 | `core/src/status.rs` | How the Mac reaches a host: ping and route parsing, classification |
 | `core/src/vscode.rs` | Local build, update check, server builds (spike code) |
-| `core/src/bin/pilotlight.rs` | Client CLI: `wake <host>`, `status` and `vscode` |
+| `core/src/bin/pilotlight.rs` | Client CLI: `wake <host>`, `status` and `vscode <host>` |
 | `core/src/bin/pilotlight-relay.rs` | Relay |
 | `apple/` | SwiftUI app (still a scaffold); XcodeGen makes the Xcode project |
 | `spike/` | Example configs, relay service file, VS Code Server watcher |

@@ -6,6 +6,7 @@ apple/Pilotlight/Info.plist
 
 # local config (MACs, hostnames); commit only *.example.conf
 *.conf
+pilotlight.json
 !*.example.conf
 
 # private spike notes (home LAN details)

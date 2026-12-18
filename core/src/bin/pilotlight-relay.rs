@@ -1,5 +1,5 @@
 //! Relay on the home LAN: `wake <host>` over TCP -> magic packet on the LAN.
-use pilotlight_core::wake::{handle_request, send_packet, Config, MAX_REQUEST};
+use pilotlight_core::wake::{handle_request, send_packet, RelayConfig, MAX_REQUEST};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::time::Duration;
@@ -8,9 +8,9 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let path = match &args[1..] {
         [flag, p] if flag == "--config" => p.as_str(),
-        _ => "pilotlight.conf",
+        _ => "relay.conf",
     };
-    let cfg = Config::load(path).unwrap_or_else(|e| die(&e));
+    let cfg = RelayConfig::load(path).unwrap_or_else(|e| die(&e));
     let listen = cfg.listen.as_deref().unwrap_or_else(|| {
         die(&format!(
             "{path} has no listen line. Run: pilotlight-relay --config relay.conf"

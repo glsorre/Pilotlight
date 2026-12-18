@@ -1,0 +1,246 @@
+//! The client's settings: several hosts and one relay on one home LAN, saved to one JSON file.
+
+use crate::wake::parse_mac;
+use crate::CoreError;
+use serde::{Deserialize, Serialize};
+use std::net::IpAddr;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(default)]
+pub struct AppSettings {
+    /// Path of the Tailscale CLI. None = look in the usual places.
+    pub tailscale: Option<String>,
+    pub hosts: Vec<HostSettings>,
+    /// `id` of the host shown in the menu bar. None = the first host.
+    pub primary_host: Option<String>,
+    pub relay: Option<RelaySettings>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct HostSettings {
+    /// Never changes, so a host can be renamed.
+    pub id: String,
+    /// Must match the name in the relay's config.
+    pub name: String,
+    /// Tailnet name or Tailscale IP.
+    pub tailnet_name: String,
+    /// Only needed if the home LAN has several network segments.
+    pub lan_address: Option<String>,
+    pub mac_address: Option<String>,
+    /// `name` or `user@name`.
+    pub ssh_name: Option<String>,
+    /// SSH address outside Tailscale, as `name:port`: shows another VPN or the internet.
+    pub outside_address: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct RelaySettings {
+    /// Tailnet name or Tailscale IP, as `name:port`.
+    pub address: String,
+    pub lan_address: Option<String>,
+}
+
+/// No file yet = empty settings. A file that cannot be read is an error, so the caller does not
+/// overwrite it.
+#[uniffi::export]
+pub fn load_settings(path: String) -> Result<AppSettings, CoreError> {
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(AppSettings::default()),
+        Err(e) => return Err(format!("{path}: {e}").into()),
+    };
+    let settings = serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"))?;
+    check(&settings).map_err(|e| format!("{path}: {e}"))?;
+    Ok(settings)
+}
+
+/// Checks the settings, then replaces the file in one step.
+#[uniffi::export]
+pub fn save_settings(path: String, settings: AppSettings) -> Result<(), CoreError> {
+    check(&settings)?;
+    let text = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
+    let new = format!("{path}.new");
+    let write = || {
+        if let Some(folder) = std::path::Path::new(&path).parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        std::fs::write(&new, text + "\n")?;
+        std::fs::rename(&new, &path)
+    };
+    write().map_err(|e| format!("{path}: {e}").into())
+}
+
+fn check(s: &AppSettings) -> Result<(), String> {
+    for (i, h) in s.hosts.iter().enumerate() {
+        let name = &h.name;
+        if name.trim().is_empty() || name.contains(char::is_control) {
+            return Err("Every host needs a name.".into());
+        }
+        if s.hosts[..i].iter().any(|o| o.name == *name) {
+            return Err(format!("There are two hosts called {name}."));
+        }
+        if h.id.is_empty() || s.hosts[..i].iter().any(|o| o.id == h.id) {
+            return Err(format!("{name}: the id is missing or used twice."));
+        }
+        if !is_argument(&h.tailnet_name) {
+            return Err(format!("{name}: the Tailscale name is missing or wrong."));
+        }
+        if !is_ip(&h.lan_address) {
+            return Err(format!("{name}: the LAN address must be an IP address."));
+        }
+        if let Some(Err(e)) = h.mac_address.as_deref().map(parse_mac) {
+            return Err(format!("{name}: the MAC address is wrong: {e}"));
+        }
+        if h.ssh_name.as_deref().is_some_and(|n| !is_argument(n)) {
+            return Err(format!("{name}: the SSH name is wrong."));
+        }
+        if h.outside_address.as_deref().is_some_and(|a| !has_port(a)) {
+            return Err(format!(
+                "{name}: the SSH address outside Tailscale must be name:port."
+            ));
+        }
+    }
+    if let Some(r) = &s.relay {
+        if !has_port(&r.address) {
+            return Err("The relay address must be name:port.".into());
+        }
+        if !is_ip(&r.lan_address) {
+            return Err("The relay's LAN address must be an IP address.".into());
+        }
+    }
+    Ok(())
+}
+
+/// Safe to pass to a command: a leading dash would make it an option.
+pub(crate) fn is_argument(s: &str) -> bool {
+    !s.is_empty()
+        && !s.starts_with('-')
+        && !s.contains(|c: char| c.is_whitespace() || c.is_control())
+}
+
+fn is_ip(s: &Option<String>) -> bool {
+    s.as_deref().is_none_or(|a| a.parse::<IpAddr>().is_ok())
+}
+
+fn has_port(s: &str) -> bool {
+    s.rsplit_once(':')
+        .is_some_and(|(name, port)| is_argument(name) && port.parse::<u16>().is_ok_and(|p| p > 0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_dir::TestDir;
+
+    fn two_hosts() -> AppSettings {
+        AppSettings {
+            hosts: vec![
+                HostSettings {
+                    id: "1".into(),
+                    name: "laptop".into(),
+                    tailnet_name: "laptop".into(),
+                    lan_address: Some("192.168.1.10".into()),
+                    mac_address: Some("aa:bb:cc:dd:ee:01".into()),
+                    ssh_name: Some("me@laptop".into()),
+                    outside_address: Some("home.example.com:22".into()),
+                },
+                HostSettings {
+                    id: "2".into(),
+                    name: "Studio \"Mac\"".into(),
+                    tailnet_name: "100.64.0.3".into(),
+                    ..Default::default()
+                },
+            ],
+            primary_host: Some("2".into()),
+            relay: Some(RelaySettings {
+                address: "100.64.0.1:7777".into(),
+                lan_address: Some("192.168.1.2".into()),
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn saved_settings_load_again() {
+        let dir = TestDir::new();
+        // The app's folder does not exist on the first run.
+        let path = dir.path("new folder/settings.json");
+        assert_eq!(load_settings(path.clone()).unwrap(), AppSettings::default());
+        save_settings(path.clone(), two_hosts()).unwrap();
+        assert_eq!(load_settings(path.clone()).unwrap(), two_hosts());
+        let one = AppSettings {
+            hosts: two_hosts().hosts[..1].to_vec(),
+            ..Default::default()
+        };
+        save_settings(path.clone(), one.clone()).unwrap();
+        assert_eq!(load_settings(path).unwrap(), one);
+    }
+
+    #[test]
+    fn reads_a_short_handwritten_file() {
+        let dir = TestDir::new();
+        let path = dir.path("s.json");
+        std::fs::write(
+            &path,
+            r#"{"hosts": [{"id": "1", "name": "laptop", "tailnet_name": "laptop"}]}"#,
+        )
+        .unwrap();
+        let s = load_settings(path).unwrap();
+        assert_eq!(s.hosts[0].name, "laptop");
+        assert_eq!(s.relay, None);
+    }
+
+    #[test]
+    fn a_broken_file_is_an_error() {
+        let dir = TestDir::new();
+        let path = dir.path("s.json");
+        for text in [
+            "{ not json",
+            // Valid JSON, but the name would be read as an option of `tailscale`.
+            r#"{"hosts": [{"id": "1", "name": "a", "tailnet_name": "--help"}]}"#,
+        ] {
+            std::fs::write(&path, text).unwrap();
+            let e = load_settings(path.clone()).unwrap_err().to_string();
+            assert!(e.contains("s.json"), "{e}");
+        }
+    }
+
+    #[test]
+    fn refuses_wrong_settings_and_keeps_the_old_file() {
+        let dir = TestDir::new();
+        let path = dir.path("s.json");
+        save_settings(path.clone(), two_hosts()).unwrap();
+        type Change = fn(&mut AppSettings);
+        let cases: [(&str, Change); 10] = [
+            ("name", |s| s.hosts[0].name = " ".into()),
+            ("two hosts", |s| s.hosts[1].name = "laptop".into()),
+            ("Tailscale name", |s| s.hosts[0].tailnet_name = "".into()),
+            ("Tailscale name", |s| s.hosts[0].tailnet_name = "-x".into()),
+            ("LAN address", |s| {
+                s.hosts[0].lan_address = Some("192.168.1".into())
+            }),
+            ("MAC address", |s| {
+                s.hosts[0].mac_address = Some("aa:bb".into())
+            }),
+            ("SSH name", |s| {
+                s.hosts[0].ssh_name = Some("-oProxyCommand=x".into())
+            }),
+            ("SSH address", |s| {
+                s.hosts[0].outside_address = Some("home.example.com".into())
+            }),
+            ("relay", |s| {
+                s.relay.as_mut().unwrap().address = "100.64.0.1".into()
+            }),
+            ("relay", |s| {
+                s.relay.as_mut().unwrap().lan_address = Some("x".into())
+            }),
+        ];
+        for (expected, change) in cases {
+            let mut s = two_hosts();
+            change(&mut s);
+            let e = save_settings(path.clone(), s).unwrap_err().to_string();
+            assert!(e.contains(expected), "{expected}: {e}");
+        }
+        assert_eq!(load_settings(path).unwrap(), two_hosts());
+    }
+}

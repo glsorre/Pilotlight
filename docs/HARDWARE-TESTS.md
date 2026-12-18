@@ -4,7 +4,7 @@ Results observed on real devices. Use placeholders for hostnames and addresses. 
 
 ## Connection detection (issue #3)
 
-Command: `pilotlight --config pilotlight.conf status`. Config keys are in `spike/client.example.conf`.
+Command: `pilotlight --config pilotlight.json status`. An example file is in `spike/pilotlight.example.json`. The results below were observed with the older `pilotlight.conf` version.
 
 | Case | Expected | Result on the Mac |
 |---|---|---|
@@ -15,8 +15,8 @@ Command: `pilotlight --config pilotlight.conf status`. Config keys are in `spike
 | Forced DERP | host `Tailscale relayed` | as expected, home LAN `not confirmed`, 14.7 s (18 December 2026) |
 | Same LAN, host suspended, no relay configured | host `unreachable`, home LAN `not confirmed` | as expected, 6.1 s (18 December 2026) |
 | Another VPN on, Tailscale on | the Tailscale state | not tested |
-| Another VPN on, Tailscale off, `address` set | host `other VPN` | not tested |
-| Tailscale off, public `address` set | host `internet` | not tested |
+| Another VPN on, Tailscale off, `outside_address` set | host `other VPN` | not tested |
+| Tailscale off, public `outside_address` set | host `internet` | not tested |
 | Another network with the same address range | not `LAN`, home LAN `not confirmed` | not tested |
 
 First run on the same LAN, 18 December 2026: `Tailscale relayed`, 3.6 s, after three pongs over DERP. It is not recorded whether the DERP block below was active. The check now looks longer for a direct path before it says "relayed". Not tested yet: the new version after a quiet period.
