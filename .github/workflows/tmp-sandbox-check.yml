@@ -1,0 +1,11 @@
+name: Temporary sandbox check
+on:
+  push:
+    branches: [spike/sandbox-check]
+jobs:
+  run:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: spike/sandbox-check/run.sh no-such-host github.com 255.255.255.255 github.com:22
