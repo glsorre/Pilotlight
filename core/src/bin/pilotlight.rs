@@ -1,7 +1,7 @@
 //! Client: `pilotlight [--config <path>] wake <host>` | `status` | `vscode <host>`.
 use pilotlight_core::settings::{load_settings, AppSettings, HostSettings};
 use pilotlight_core::status::{
-    check_host, parse_lan, probe_relay, tailscale_path, CheckListener, Path, Status,
+    check_host, on_home_lan, parse_lan, probe_relay, tailscale_path, CheckListener, Status,
 };
 use pilotlight_core::vscode;
 use pilotlight_core::wake::wait_for_tailnet;
@@ -65,9 +65,14 @@ fn status(settings: &AppSettings) {
                 .collect::<Vec<_>>(),
         )
     });
-    let home = hosts.iter().any(|(_, s)| s.path == Path::Lan)
-        || matches!(&relay, Some(Ok(s)) if s.path == Path::Lan);
-    // "away" also covers "nothing at home answered": there is no proof either way.
+    let relay_path = relay.iter().flatten().map(|s| s.path);
+    let home = on_home_lan(
+        hosts
+            .iter()
+            .map(|(_, s)| s.path)
+            .chain(relay_path)
+            .collect(),
+    );
     println!("home LAN: {}", if home { "yes" } else { "not confirmed" });
     match relay {
         Some(Ok(s)) => println!("relay: {} [{}]", s.path, s.detail),
@@ -171,14 +176,14 @@ fn vscode_check(host: &HostSettings) {
     }
 }
 
-fn wake(settings: &AppSettings, target: &HostSettings) {
+fn wake(settings: &AppSettings, host: &HostSettings) {
     let relay = settings
         .relay
         .as_ref()
         .map(|r| r.address.as_str())
         .unwrap_or_else(|| die("the settings need a relay"));
     let tailscale = tailscale_path(settings.tailscale.as_deref());
-    let host = &target.name;
+    let name = &host.name;
 
     let start = Instant::now();
     let mut s = connect(relay).unwrap_or_else(|e| {
@@ -190,7 +195,7 @@ fn wake(settings: &AppSettings, target: &HostSettings) {
     });
     let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
     let mut reply = String::new();
-    let sent = writeln!(s, "wake {host}");
+    let sent = writeln!(s, "wake {name}");
     if sent.is_err() || BufReader::new(&s).read_line(&mut reply).is_err() || reply.is_empty() {
         die(&format!(
             "RELAY NO ANSWER: relay at {relay} accepted the connection but sent no reply.\n  Most likely this client's tailnet IP is not in the relay's allow list.\n  check on the Pi: journalctl -u pilotlight-relay -n 20"
@@ -201,13 +206,13 @@ fn wake(settings: &AppSettings, target: &HostSettings) {
         die(&format!("relay refused: {reply}"));
     }
     println!(
-        "relay {relay}: packet sent for {host} ({:.1}s)",
+        "relay {relay}: packet sent for {name} ({:.1}s)",
         start.elapsed().as_secs_f32()
     );
 
-    match wait_for_tailnet(&tailscale, &target.tailnet_name, Duration::from_secs(180)) {
+    match wait_for_tailnet(&tailscale, &host.tailnet_name, Duration::from_secs(180)) {
         Ok((_, pong)) => println!(
-            "{host} awake on tailnet after {:.1}s: {pong}",
+            "{name} awake on tailnet after {:.1}s: {pong}",
             start.elapsed().as_secs_f32()
         ),
         Err(e) => die(&format!("TIMEOUT: {e}")),
@@ -215,7 +220,7 @@ fn wake(settings: &AppSettings, target: &HostSettings) {
 
     // A Mac woken by a magic packet is in dark wake and sleeps again in seconds;
     // `caffeinate -u` declares a user, which turns it into a full wake.
-    if let Some(ssh) = target.ssh_name.as_deref() {
+    if let Some(ssh) = host.ssh_name.as_deref() {
         let mut res = Err(String::new());
         for _ in 0..3 {
             res = match vscode::ssh_run(ssh, "caffeinate -u -t 1") {
@@ -235,13 +240,13 @@ fn wake(settings: &AppSettings, target: &HostSettings) {
     }
 
     std::thread::sleep(Duration::from_secs(15));
-    if wait_for_tailnet(&tailscale, &target.tailnet_name, Duration::from_secs(5)).is_err() {
-        eprintln!("WENT BACK TO SLEEP: {host} answered once, then stopped (dark wake).");
-        eprintln!("  check: ssh_name of {host} in the settings, Remote Login on in the target's Sharing settings");
+    if wait_for_tailnet(&tailscale, &host.tailnet_name, Duration::from_secs(5)).is_err() {
+        eprintln!("WENT BACK TO SLEEP: {name} answered once, then stopped (dark wake).");
+        eprintln!("  check: ssh_name of {name} in the settings, Remote Login on in the host's Sharing settings");
         std::process::exit(3)
     }
     println!(
-        "{host} stayed awake (checked 15s after first pong, {:.1}s total)",
+        "{name} stayed awake (checked 15s after first pong, {:.1}s total)",
         start.elapsed().as_secs_f32()
     );
 }

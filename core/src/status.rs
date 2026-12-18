@@ -234,11 +234,7 @@ fn ssh_answers(addr: &SocketAddr) -> bool {
 }
 
 fn probe_address(address: &str) -> Result<Status, String> {
-    let addr = address
-        .to_socket_addrs()
-        .map_err(|e| format!("{address}: {e}"))?
-        .next()
-        .ok_or(format!("{address}: no address"))?;
+    let addr = resolve(address)?;
     if !ssh_answers(&addr) {
         return Err(format!("{address}: no SSH answer"));
     }
@@ -292,14 +288,35 @@ pub fn check_host(
     }
 }
 
+/// Runs in a thread, because a DNS lookup has no time limit of its own.
+fn limited<T: Send + 'static>(
+    check: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tx.send(check()));
+    let result = rx.recv_timeout(ADDRESS_LIMIT);
+    result.map_err(|_| "The check timed out.".to_string())?
+}
+
+fn resolve(address: &str) -> Result<SocketAddr, String> {
+    address
+        .to_socket_addrs()
+        .map_err(|e| format!("{address}: {e}"))?
+        .next()
+        .ok_or(format!("{address}: no address"))
+}
+
+/// The Mac is on the home LAN if it reaches a host or the relay over the LAN. False also covers
+/// "nothing at home answered": there is no proof either way.
+#[uniffi::export]
+pub fn on_home_lan(paths: Vec<Path>) -> bool {
+    paths.contains(&Path::Lan)
+}
+
 /// Only the host's SSH address outside Tailscale, as `name:port`.
 #[uniffi::export]
 pub fn check_outside_address(address: String) -> Result<Status, CoreError> {
-    // In a thread, because a DNS lookup has no time limit of its own.
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || tx.send(probe_address(&address)));
-    let result = rx.recv_timeout(ADDRESS_LIMIT);
-    Ok(result.map_err(|_| "SSH address check timed out".to_string())??)
+    Ok(limited(move || probe_address(&address))?)
 }
 
 /// Reaches the relay over Tailscale, then asks it something that wakes nothing: the answer proves
@@ -308,10 +325,7 @@ pub fn check_outside_address(address: String) -> Result<Status, CoreError> {
 pub fn check_relay(tailscale: Option<String>, relay: RelaySettings) -> Result<Status, CoreError> {
     let status = probe_relay(&tailscale_path(tailscale.as_deref()), &relay)?;
     let address = relay.address;
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || tx.send(relay_answers(&address)));
-    let result = rx.recv_timeout(ADDRESS_LIMIT);
-    result.map_err(|_| "The relay check timed out.".to_string())??;
+    limited(move || relay_answers(&address))?;
     Ok(status)
 }
 
@@ -323,11 +337,7 @@ pub fn probe_relay(tailscale: &str, relay: &RelaySettings) -> Result<Status, Str
 }
 
 fn relay_answers(address: &str) -> Result<(), String> {
-    let addr = address
-        .to_socket_addrs()
-        .map_err(|e| format!("{address}: {e}"))?
-        .next()
-        .ok_or(format!("{address}: no address"))?;
+    let addr = resolve(address)?;
     let mut s = TcpStream::connect_timeout(&addr, CONNECT_LIMIT).map_err(|e| {
         format!("The device answers, but the relay program does not: {address}: {e}")
     })?;

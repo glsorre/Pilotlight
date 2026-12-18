@@ -191,14 +191,10 @@ mod tests {
 
     #[test]
     fn hung_tailscale_cli_times_out() {
-        use std::os::unix::fs::PermissionsExt;
-        let path = std::env::temp_dir().join(format!("fake-tailscale-{}", std::process::id()));
-        std::fs::write(&path, "#!/bin/sh\nexec sleep 30\n").unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let dir = crate::test_dir::TestDir::new();
+        let path = dir.script("tailscale", "exec sleep 30");
         let start = Instant::now();
-        let err =
-            wait_for_tailnet(path.to_str().unwrap(), "x", Duration::from_secs(1)).unwrap_err();
-        std::fs::remove_file(&path).unwrap();
+        let err = wait_for_tailnet(&path, "x", Duration::from_secs(1)).unwrap_err();
         assert!(err.contains("hung"), "{err}");
         assert!(start.elapsed() < Duration::from_secs(15));
     }
