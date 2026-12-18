@@ -64,10 +64,11 @@ final class AppModel {
                 var pauses: [Duration] = [.seconds(2), .seconds(5), .seconds(10)]
                 try? await Task.sleep(for: delay)
                 while !Task.isCancelled {
-                    for await status in states(of: host, tailscale: tailscale) {
+                    for await (status, isFinal) in states(of: host, tailscale: tailscale) {
                         // A cancelled check must not overwrite a newer one.
                         guard !Task.isCancelled, let self else { return }
-                        statuses[host.id] = status
+                        // A first "relayed" is better than nothing, but not than a settled state.
+                        if isFinal || statuses[host.id] == nil { statuses[host.id] = status }
                     }
                     try? await Task.sleep(for: pauses.isEmpty ? .seconds(30) : pauses.removeFirst())
                 }
@@ -77,11 +78,12 @@ final class AppModel {
 }
 
 /// One check: possibly "relayed" first, then the final state.
-private func states(of host: HostSettings, tailscale: String?) -> AsyncStream<Status> {
+private func states(of host: HostSettings, tailscale: String?) -> AsyncStream<(Status, isFinal: Bool)> {
     AsyncStream { continuation in
         DispatchQueue.global(qos: .utility).async {
-            let listener = ProgressListener { continuation.yield($0) }
-            continuation.yield(checkHost(tailscale: tailscale, host: host, listener: listener))
+            let listener = ProgressListener { continuation.yield(($0, isFinal: false)) }
+            let status = checkHost(tailscale: tailscale, host: host, listener: listener)
+            continuation.yield((status, isFinal: true))
             continuation.finish()
         }
     }

@@ -52,7 +52,9 @@ One run with eight devices took 6.5 s. An offline device needs about that long, 
 | Forced DERP | `Tailscale relayed` after the first answer | not tested |
 | Remove the DERP block while relayed | corrected to the direct state | not tested |
 | Open, then close the main window | Dock icon shows, then goes; the app keeps running | not tested |
-| Open Settings from the panel | the window comes to the front | not tested |
+| Open Settings from the panel, with the main window closed, then open | the window comes to the front | not tested |
+| Close the main window while Settings is open | Settings stays visible | not tested |
+| Leave the app alone for 10 minutes, then change network | new state within seconds | not tested |
 | Save, quit, open again | hosts, relay and primary host are still there | not tested |
 | Settings, SSH login test on a Linux host with the key added | "Works", also the second time | not tested |
 | Settings, relay test: relay on, relay program stopped, this Mac not allowed | works, then one message for each failure | not tested |

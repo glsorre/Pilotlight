@@ -144,7 +144,7 @@ private struct RelayTab: View {
     var body: some View {
         Form {
             Section {
-                TextField("Address", text: field(\.address), prompt: Text("100.64.0.1:7777"))
+                TextField("Address", text: address, prompt: Text("100.64.0.1:7777"))
                 TextField("LAN address", text: optional(lanAddress), prompt: Text("192.168.1.2"))
                     .disabled(draft.relay == nil)
             } footer: {
@@ -163,12 +163,12 @@ private struct RelayTab: View {
     }
 
     /// An empty address means no relay.
-    private func field(_ path: WritableKeyPath<RelaySettings, String>) -> Binding<String> {
+    private var address: Binding<String> {
         trimmed(Binding {
-            draft.relay?[keyPath: path] ?? ""
+            draft.relay?.address ?? ""
         } set: { new in
             var relay = draft.relay ?? RelaySettings(address: "", lanAddress: nil)
-            relay[keyPath: path] = new
+            relay.address = new
             draft.relay = relay.address.isEmpty ? nil : relay
         })
     }
