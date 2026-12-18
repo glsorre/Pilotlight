@@ -59,7 +59,7 @@ Ad-hoc signed, on the same LAN as a Linux host. Tailscale is the app in `/Applic
 | TCP connection to a tailnet address | works | works |
 | Read VS Code's `product.json` | works | works |
 
-Not tested: a build signed for TestFlight, and `ssh` with a key kept inside the app's own folder.
+Not tested: a build signed for TestFlight. For `ssh` with the app's own key, see below.
 
 The two runs were seconds apart on the same LAN, yet `tailscale ping` used a public IPv6 address in the first and the private IPv4 address in the second. So a configured IPv4 LAN address alone cannot show that the Mac is home.
 
@@ -82,4 +82,7 @@ Command: `spike/sandbox-check/own-key.sh <ssh name>`. The sandboxed app creates 
 | Where | Create the key | First connection | Second connection, host key now known |
 |---|---|---|---|
 | GitHub's macOS 15 runner, to itself | works | works | works |
+| The Mac, to itself, 18 December 2026 | works | works | works |
 | The Mac, to a Linux host | not tested | not tested | not tested |
+
+The Linux host used in these tests ignores `~/.ssh/authorized_keys`: its SSH server reads only a system file. So the setup steps cannot assume where a host keeps its allowed keys.

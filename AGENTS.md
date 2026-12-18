@@ -75,7 +75,7 @@ cargo test
 
 The app builds only on macOS: see `README.md`. Cross-compile tasks are in `mise.toml`.
 
-**Open question:** the app has the App Sandbox on and releases go through TestFlight. A sandboxed app may not be able to run `tailscale` and `ssh`. Test this early and report to Giuseppe before choosing a way around it.
+**Sandbox:** the app keeps the App Sandbox, and releases go through TestFlight. On the Mac, a sandboxed app can run `tailscale`, send the wake packet, connect over the tailnet and read VS Code's files, but `ssh` cannot read `~/.ssh`. So Pilotlight uses its own SSH key, kept in the app's folder, and the user adds the public key to each host. Do not assume a host reads `~/.ssh/authorized_keys`. A build signed for TestFlight is not tested yet. Results are in `docs/HARDWARE-TESTS.md`.
 
 ## 5. Hard rules
 
