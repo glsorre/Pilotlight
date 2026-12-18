@@ -8,7 +8,7 @@ Command: `pilotlight --config pilotlight.conf status`. Config keys are in `spike
 
 | Case | Expected | Result on the Mac |
 |---|---|---|
-| Home, host awake | host `LAN`, home LAN `yes` | not tested |
+| Home, host awake | host `LAN`, home LAN `yes` | as expected, 3 of 3 runs, 0.1 s each, with the direct path already open (18 December 2026). See the note on the first run |
 | Home, host asleep, relay on | host `unreachable`, home LAN `yes` | not tested |
 | Phone hotspot | host `Tailscale direct` or `Tailscale relayed`, home LAN `not confirmed` | not tested |
 | Forced DERP | host `Tailscale relayed` | not tested |
@@ -16,6 +16,8 @@ Command: `pilotlight --config pilotlight.conf status`. Config keys are in `spike
 | Another VPN on, Tailscale off, `address` set | host `other VPN` | not tested |
 | Tailscale off, public `address` set | host `internet` | not tested |
 | Another network with the same address range | not `LAN`, home LAN `not confirmed` | not tested |
+
+First run on the same LAN, 18 December 2026: `Tailscale relayed`, 3.6 s, after three pongs over DERP. It is not recorded whether the DERP block below was active. The check now looks longer for a direct path before it says "relayed". Not tested yet: the new version after a quiet period.
 
 To force DERP, block Tailscale's UDP port on a Linux host, then undo it:
 

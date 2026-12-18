@@ -6,8 +6,10 @@ use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::process::Command;
 use std::time::Duration;
 
-// 3 pings of 2 s, with 1 s between them: the first pongs often go over DERP.
-const PING_LIMIT: Duration = Duration::from_secs(12);
+const FIRST_PINGS: u32 = 3;
+/// More pings when the first ones were all relayed: after a quiet period Tailscale answers
+/// over DERP until it has found the direct path again.
+const MORE_PINGS: u32 = 10;
 const ROUTE_LIMIT: Duration = Duration::from_secs(2);
 const CONNECT_LIMIT: Duration = Duration::from_secs(3);
 const ADDRESS_LIMIT: Duration = Duration::from_secs(8);
@@ -152,19 +154,40 @@ fn classify_address(ip: IpAddr, route: Option<&Route>, tailscale_if: Option<&str
     }
 }
 
-/// Asks Tailscale only. Err = no pong, with the reason.
-pub fn probe_tailnet(tailscale: &str, name: &str, lan: Option<IpAddr>) -> Result<Status, String> {
+/// Stops at the first direct pong, or after `count` pings.
+fn ping(tailscale: &str, name: &str, count: u32) -> Result<String, String> {
     let mut cmd = tailscale_cmd(tailscale);
-    cmd.args(["ping", "-c", "3", "--timeout", "2s", name]);
-    let out = run_limited(&mut cmd, PING_LIMIT)
+    cmd.args(["ping", "-c", &count.to_string(), "--timeout", "2s", name]);
+    // Each ping takes at most 2 s, plus 1 s before the next.
+    let limit = Duration::from_secs(3 * u64::from(count) + 3);
+    let out = run_limited(&mut cmd, limit)
         .map_err(|e| format!("cannot run {tailscale}: {e}"))?
         .ok_or("`tailscale ping` hung")?;
     // The exit code is 1 for a relayed-only answer, so only the text counts.
-    let text = format!(
+    Ok(format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
-    );
+    ))
+}
+
+/// "Relayed" counts only after a longer look for a direct path.
+fn ping_until_settled(
+    mut ping: impl FnMut(u32) -> Result<String, String>,
+) -> Result<String, String> {
+    let first = ping(FIRST_PINGS)?;
+    if !matches!(parse_ping(&first), Some((Via::Relayed, _))) {
+        return Ok(first);
+    }
+    match ping(MORE_PINGS) {
+        Ok(more) if parse_ping(&more).is_some() => Ok(more),
+        _ => Ok(first),
+    }
+}
+
+/// Asks Tailscale only. Err = no pong, with the reason.
+pub fn probe_tailnet(tailscale: &str, name: &str, lan: Option<IpAddr>) -> Result<Status, String> {
+    let text = ping_until_settled(|count| ping(tailscale, name, count))?;
     let Some((via, line)) = parse_ping(&text) else {
         let last = text.lines().rev().find(|l| !l.trim().is_empty());
         return Err(format!("Tailscale: {}", last.unwrap_or("no output").trim()));
@@ -273,6 +296,31 @@ mod tests {
             Some(Via::Relayed)
         );
         assert_eq!(via("ping \"100.64.0.1\" timed out\nno reply\n"), None);
+    }
+
+    #[test]
+    fn looks_longer_before_saying_relayed() {
+        const DERP: &str = "pong from host (100.64.0.1) via DERP(fra) in 94ms";
+        const DIRECT: &str = "pong from host (100.64.0.1) via 192.168.1.10:41641 in 1ms";
+        let settle = |first: &str, more: Result<&str, &str>| {
+            let mut calls = 0;
+            let text = ping_until_settled(|count| {
+                calls += 1;
+                if count == FIRST_PINGS {
+                    Ok(first.to_string())
+                } else {
+                    more.map(String::from).map_err(String::from)
+                }
+            });
+            (text.unwrap(), calls)
+        };
+        assert_eq!(settle(DERP, Ok(DIRECT)), (DIRECT.into(), 2));
+        assert_eq!(settle(DERP, Ok(DERP)), (DERP.into(), 2));
+        assert_eq!(settle(DERP, Ok("no reply")), (DERP.into(), 2));
+        assert_eq!(settle(DERP, Err("hung")), (DERP.into(), 2));
+        // Direct or no answer: no second look.
+        assert_eq!(settle(DIRECT, Err("unused")), (DIRECT.into(), 1));
+        assert_eq!(settle("no reply", Err("unused")), ("no reply".into(), 1));
     }
 
     #[test]
