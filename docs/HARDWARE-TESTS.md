@@ -42,6 +42,22 @@ Tailscale 1.106.6, away from the relay's LAN. Not a substitute for the Mac.
 
 One run with eight devices took 6.5 s. An offline device needs about that long, because three pings have to time out.
 
+## The app (issue #4)
+
+| Check | Expected | Result on the Mac |
+|---|---|---|
+| Each case in the first table above | the same state in the menu bar, the panel and the main window | not tested |
+| Switch from Wi-Fi to a phone hotspot | new state within seconds | not tested |
+| Wake the Mac | new state within seconds | not tested |
+| Forced DERP | `Tailscale relayed` after the first answer | not tested |
+| Remove the DERP block while relayed | corrected to the direct state | not tested |
+| Open, then close the main window | Dock icon shows, then goes; the app keeps running | not tested |
+| Open Settings from the panel | the window comes to the front | not tested |
+| Save, quit, open again | hosts, relay and primary host are still there | not tested |
+| Settings, SSH login test on a Linux host with the key added | "Works", also the second time | not tested |
+| Settings, relay test: relay on, relay program stopped, this Mac not allowed | works, then one message for each failure | not tested |
+| Open at login | off at first; on opens the app after a login | not tested |
+
 ## Sandbox (issue #2)
 
 Command: `spike/sandbox-check/run.sh`.

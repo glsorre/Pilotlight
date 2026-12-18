@@ -62,7 +62,7 @@ Starts after the core prototype works.
 | `core/src/vscode.rs` | Local build, update check, server builds (spike code) |
 | `core/src/bin/pilotlight.rs` | Client CLI: `wake <host>`, `status` and `vscode <host>` |
 | `core/src/bin/pilotlight-relay.rs` | Relay |
-| `apple/` | SwiftUI app (still a scaffold); XcodeGen makes the Xcode project |
+| `apple/` | SwiftUI app: menu-bar panel, main window, Settings; XcodeGen makes the Xcode project |
 | `spike/` | Example configs, relay service file, VS Code Server watcher |
 
 The host agent does not exist yet: the spike lists server builds over SSH. The spike code was written to be thrown away, so review it before building on it.

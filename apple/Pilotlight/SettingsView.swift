@@ -1,0 +1,297 @@
+import ServiceManagement
+import SwiftUI
+
+struct SettingsView: View {
+    @Environment(AppModel.self) private var model
+    @State private var draft = AppSettings(tailscale: nil, hosts: [], primaryHost: nil, relay: nil)
+    @State private var saveError: String?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let error = model.loadError {
+                Text("\(error)\nFix or delete this file, then open Pilotlight again.")
+                    .foregroundStyle(.red)
+                    .textSelection(.enabled)
+                    .padding()
+            }
+            TabView {
+                HostsTab(draft: $draft).tabItem { Label("Hosts", systemImage: "desktopcomputer") }
+                RelayTab(draft: $draft).tabItem { Label("Relay", systemImage: "antenna.radiowaves.left.and.right") }
+                KeyTab(key: model.publicKey).tabItem { Label("SSH Key", systemImage: "key") }
+                GeneralTab(draft: $draft).tabItem { Label("General", systemImage: "gearshape") }
+            }
+            HStack {
+                Text(saveError ?? "").foregroundStyle(.red)
+                Spacer()
+                Button("Revert") { revert() }
+                Button("Save") { save() }.keyboardShortcut("s")
+            }
+            .disabled(draft == model.settings || model.loadError != nil)
+            .padding()
+        }
+        .frame(width: 640, height: 520)
+        .onAppear { revert() }
+    }
+
+    private func revert() {
+        draft = model.settings
+        saveError = nil
+    }
+
+    private func save() {
+        do {
+            try model.save(draft)
+            saveError = nil
+        } catch {
+            saveError = message(of: error)
+        }
+    }
+}
+
+private struct HostsTab: View {
+    @Binding var draft: AppSettings
+    @State private var selection: String?
+
+    var body: some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading) {
+                List(draft.hosts, id: \.id, selection: $selection) { host in
+                    Text(host.name.isEmpty ? "New host" : host.name)
+                }
+                HStack {
+                    Button("Add host", systemImage: "plus", action: add)
+                    Button("Remove host", systemImage: "minus", action: remove)
+                        .disabled(selection == nil)
+                }
+                .labelStyle(.iconOnly)
+                .padding(8)
+            }
+            .frame(width: 170)
+            if let host = draft.hosts.first(where: { $0.id == selection }) {
+                HostForm(host: binding(to: host), tailscale: draft.tailscale).id(host.id)
+            } else {
+                ContentUnavailableView("Select or add a host", systemImage: "desktopcomputer")
+            }
+        }
+        .onAppear { selection = selection ?? draft.hosts.first?.id }
+    }
+
+    /// Looks the host up by id: an index would crash when a host is removed.
+    private func binding(to host: HostSettings) -> Binding<HostSettings> {
+        Binding {
+            draft.hosts.first { $0.id == host.id } ?? host
+        } set: { new in
+            if let i = draft.hosts.firstIndex(where: { $0.id == host.id }) { draft.hosts[i] = new }
+        }
+    }
+
+    private func add() {
+        let host = HostSettings(
+            id: UUID().uuidString, name: "", tailnetName: "", lanAddress: nil, macAddress: nil,
+            sshName: nil, outsideAddress: nil)
+        draft.hosts.append(host)
+        selection = host.id
+    }
+
+    private func remove() {
+        draft.hosts.removeAll { $0.id == selection }
+        if draft.primaryHost == selection { draft.primaryHost = nil }
+        selection = draft.hosts.first?.id
+    }
+}
+
+private struct HostForm: View {
+    @Binding var host: HostSettings
+    let tailscale: String?
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("Name", text: $host.name, prompt: Text("As in the relay's config"))
+                TextField("Tailscale name", text: trimmed($host.tailnetName), prompt: Text("laptop or 100.64.0.2"))
+                TextField("LAN address", text: optional($host.lanAddress), prompt: Text("192.168.1.10"))
+                TextField("MAC address", text: optional($host.macAddress), prompt: Text("aa:bb:cc:dd:ee:ff"))
+                TextField("SSH name", text: optional($host.sshName), prompt: Text("user@laptop"))
+                TextField("SSH address outside Tailscale", text: optional($host.outsideAddress),
+                          prompt: Text("home.example.com:22"))
+            }
+            Section("Test") {
+                TestButton(title: "Connection") { [host, tailscale] in
+                    try describe(checkHost(tailscale: tailscale, host: host, listener: ProgressListener { _ in }))
+                }
+                if let name = host.sshName {
+                    TestButton(title: "SSH login") {
+                        try checkSsh(folder: AppModel.sshFolder, sshName: name)
+                        return "Works"
+                    }
+                }
+                if let address = host.outsideAddress {
+                    TestButton(title: "SSH address outside Tailscale") {
+                        try describe(checkOutsideAddress(address: address))
+                    }
+                }
+            }
+            // A result belongs to the values it was tested with.
+            .id(host)
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct RelayTab: View {
+    @Binding var draft: AppSettings
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("Address", text: field(\.address), prompt: Text("100.64.0.1:7777"))
+                TextField("LAN address", text: optional(lanAddress), prompt: Text("192.168.1.2"))
+                    .disabled(draft.relay == nil)
+            } footer: {
+                Text("Leave the address empty if you have no relay.")
+            }
+            if let relay = draft.relay {
+                Section("Test") {
+                    TestButton(title: "Relay") { [tailscale = draft.tailscale] in
+                        try describe(checkRelay(tailscale: tailscale, relay: relay))
+                    }
+                }
+                .id(relay)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    /// An empty address means no relay.
+    private func field(_ path: WritableKeyPath<RelaySettings, String>) -> Binding<String> {
+        trimmed(Binding {
+            draft.relay?[keyPath: path] ?? ""
+        } set: { new in
+            var relay = draft.relay ?? RelaySettings(address: "", lanAddress: nil)
+            relay[keyPath: path] = new
+            draft.relay = relay.address.isEmpty ? nil : relay
+        })
+    }
+
+    private var lanAddress: Binding<String?> {
+        Binding { draft.relay?.lanAddress } set: { draft.relay?.lanAddress = $0 }
+    }
+}
+
+private struct KeyTab: View {
+    let key: Result<String, any Error>?
+
+    var body: some View {
+        Form {
+            Section("Pilotlight's public key") {
+                switch key {
+                case .success(let text):
+                    Text(text).font(.body.monospaced()).textSelection(.enabled)
+                    Button("Copy") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(text, forType: .string)
+                    }
+                case .failure(let error):
+                    Text(message(of: error)).foregroundStyle(.red)
+                case nil:
+                    ProgressView()
+                }
+            }
+            Section("Add it to each host") {
+                Text("1. Copy the key.")
+                Text("2. On the host, add it as a new line where the host keeps its allowed keys. Often that is ~/.ssh/authorized_keys, but some hosts use another file. To find it, run: sudo sshd -T | grep -i authorizedkeys")
+                    .textSelection(.enabled)
+                Text("3. On a Mac host, also turn on Remote Login in System Settings > General > Sharing.")
+                Text("4. Enter the host's SSH name under Hosts, then press Test next to SSH login.")
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct GeneralTab: View {
+    @Binding var draft: AppSettings
+    @State private var openAtLogin = SMAppService.mainApp.status == .enabled
+    @State private var loginMessage: String?
+
+    var body: some View {
+        Form {
+            Picker("Host in the menu bar", selection: $draft.primaryHost) {
+                Text("First host").tag(String?.none)
+                ForEach(draft.hosts, id: \.id) { Text($0.name).tag(Optional($0.id)) }
+            }
+            TextField("Tailscale program", text: optional($draft.tailscale), prompt: Text("Found automatically"))
+            Section {
+                // Takes effect at once: macOS keeps this setting, not Pilotlight's file.
+                Toggle("Open at login", isOn: Binding { openAtLogin } set: { setOpenAtLogin($0) })
+            } footer: {
+                if let loginMessage { Text(loginMessage) }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func setOpenAtLogin(_ on: Bool) {
+        let service = SMAppService.mainApp
+        loginMessage = nil
+        do {
+            if on { try service.register() } else { try service.unregister() }
+        } catch {
+            loginMessage = error.localizedDescription
+        }
+        if service.status == .requiresApproval {
+            loginMessage = "Allow Pilotlight in System Settings > General > Login Items."
+        }
+        openAtLogin = service.status == .enabled
+    }
+}
+
+/// Runs one check off the main thread and shows its result next to the button.
+private struct TestButton: View {
+    let title: String
+    let check: @Sendable () throws -> String
+    @State private var running = false
+    @State private var result: Result<String, any Error>?
+
+    var body: some View {
+        LabeledContent(title) {
+            VStack(alignment: .trailing) {
+                Button("Test") {
+                    running = true
+                    Task {
+                        result = await inBackground(check)
+                        running = false
+                    }
+                }
+                .disabled(running)
+                .accessibilityLabel("Test \(title)")
+                if running {
+                    ProgressView().controlSize(.small)
+                } else {
+                    switch result {
+                    case .success(let text): Label(text, systemImage: "checkmark.circle")
+                    case .failure(let error): Label(message(of: error), systemImage: "xmark.circle").foregroundStyle(.red)
+                    case nil: EmptyView()
+                    }
+                }
+            }
+            .textSelection(.enabled)
+        }
+    }
+}
+
+private func describe(_ status: Status) throws -> String {
+    let text = "\(status.path.label): \(status.detail)"
+    if status.path == .unreachable { throw CoreError.Failed(message: text) }
+    return text
+}
+
+/// Pasted addresses often carry a space or a line break.
+private func trimmed(_ text: Binding<String>) -> Binding<String> {
+    Binding { text.wrappedValue } set: { text.wrappedValue = $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+}
+
+/// An empty field means "not set".
+private func optional(_ text: Binding<String?>) -> Binding<String> {
+    trimmed(Binding { text.wrappedValue ?? "" } set: { text.wrappedValue = $0.isEmpty ? nil : $0 })
+}
