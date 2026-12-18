@@ -21,7 +21,7 @@ An AI coding tool running on a host, such as Claude Code or Codex.
 _Avoid_: Agent (alone)
 
 **Home LAN**:
-The one local network that all hosts and the relay belong to. The Mac is on it when Tailscale reaches any of them directly at its configured LAN address.
+The one local network that all hosts and the relay belong to. The Mac is on it when Tailscale reaches any of them directly on the Mac's own network segment, or at its configured LAN address.
 _Avoid_: Home network, local network
 
 **Home** / **Away**:

@@ -1,5 +1,6 @@
 uniffi::setup_scaffolding!();
 
+pub mod status;
 pub mod vscode;
 pub mod wake;
 

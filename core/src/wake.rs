@@ -2,7 +2,7 @@
 //! Throwaway code (AGENTS.md §2.2).
 
 use std::net::{IpAddr, UdpSocket};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 pub const MAX_REQUEST: usize = 64;
@@ -22,11 +22,20 @@ pub struct Config {
     pub hosts: Vec<(String, String)>,
     /// name -> SSH name of the target (client; keep-awake after a Mac dark wake)
     pub ssh: Vec<(String, String)>,
+    /// name -> LAN address (client; optional hint for the connection status)
+    pub lan: Vec<(String, IpAddr)>,
+    /// name -> SSH address outside Tailscale, `name:port` (client)
+    pub address: Vec<(String, String)>,
+    pub relay_lan: Option<IpAddr>,
 }
 
 impl Config {
     pub fn parse(text: &str) -> Result<Config, String> {
         let mut c = Config::default();
+        let ip = |v: &str, n: usize| {
+            v.parse::<IpAddr>()
+                .map_err(|e| format!("line {}: {e}", n + 1))
+        };
         for (n, raw) in text.lines().enumerate() {
             let line = raw.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -44,11 +53,12 @@ impl Config {
                 ["ssh_host"] => c.ssh_host = Some(v),
                 ["host_lan"] => c.host_lan = Some(v),
                 ["vscode_app"] => c.vscode_app = Some(v),
-                ["allow"] => c
-                    .allow
-                    .push(v.parse().map_err(|e| format!("line {}: {e}", n + 1))?),
+                ["allow"] => c.allow.push(ip(&v, n)?),
                 ["host", name] => c.hosts.push((name.to_string(), v)),
                 ["ssh", name] => c.ssh.push((name.to_string(), v)),
+                ["address", name] => c.address.push((name.to_string(), v)),
+                ["lan", name] => c.lan.push((name.to_string(), ip(&v, n)?)),
+                ["relay_lan"] => c.relay_lan = Some(ip(&v, n)?),
                 _ => return Err(format!("line {}: unknown key {k:?}", n + 1)),
             }
         }
@@ -113,39 +123,49 @@ pub fn send_packet(mac: &[u8; 6], broadcast: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-/// One `tailscale ping`, killed if it outlives its own --timeout (the CLI can hang).
-fn ping_once(tailscale: &str, name: &str) -> Result<(bool, String), String> {
-    // --until-direct=false: a DERP pong also counts as awake.
-    let mut child = Command::new(tailscale)
-        .args([
-            "ping",
-            "-c",
-            "1",
-            "--timeout",
-            "2s",
-            "--until-direct=false",
-            name,
-        ])
+/// The Tailscale CLI. On the Mac the app and the CLI are one binary: the variable picks the CLI.
+pub fn tailscale_cmd(tailscale: &str) -> Command {
+    let mut cmd = Command::new(tailscale);
+    cmd.env("TAILSCALE_BE_CLI", "1");
+    cmd
+}
+
+/// Runs a command that prints little. Ok(None) = killed after `limit`.
+pub fn run_limited(cmd: &mut Command, limit: Duration) -> std::io::Result<Option<Output>> {
+    let mut child = cmd
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("cannot run {tailscale}: {e}"))?;
+        .spawn()?;
     let start = Instant::now();
-    while child.try_wait().map_err(|e| e.to_string())?.is_none() {
-        if start.elapsed() > PING_LIMIT {
+    while child.try_wait()?.is_none() {
+        if start.elapsed() > limit {
             let _ = child.kill();
             let _ = child.wait();
-            return Ok((
-                false,
-                format!(
-                    "`{tailscale} ping` hung, killed after {}s",
-                    PING_LIMIT.as_secs()
-                ),
-            ));
+            return Ok(None);
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    child.wait_with_output().map(Some)
+}
+
+/// One `tailscale ping`, killed if it outlives its own --timeout (the CLI can hang).
+fn ping_once(tailscale: &str, name: &str) -> Result<(bool, String), String> {
+    // --until-direct=false: a DERP pong also counts as awake.
+    let mut cmd = tailscale_cmd(tailscale);
+    cmd.args(["ping", "-c", "1", "--timeout", "2s"]);
+    cmd.args(["--until-direct=false", name]);
+    let out =
+        run_limited(&mut cmd, PING_LIMIT).map_err(|e| format!("cannot run {tailscale}: {e}"))?;
+    let Some(out) = out else {
+        return Ok((
+            false,
+            format!(
+                "`{tailscale} ping` hung, killed after {}s",
+                PING_LIMIT.as_secs()
+            ),
+        ));
+    };
     let text =
         String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     Ok((out.status.success(), text.trim().to_string()))

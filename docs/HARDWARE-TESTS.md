@@ -1,0 +1,53 @@
+# Hardware tests
+
+Results observed on real devices. Use placeholders for hostnames and addresses. Anything not observed is "not tested".
+
+## Connection detection (issue #3)
+
+Command: `pilotlight --config pilotlight.conf status`. Config keys are in `spike/client.example.conf`.
+
+| Case | Expected | Result on the Mac |
+|---|---|---|
+| Home, host awake | host `LAN`, home LAN `yes` | not tested |
+| Home, host asleep, relay on | host `unreachable`, home LAN `yes` | not tested |
+| Phone hotspot | host `Tailscale direct` or `Tailscale relayed`, home LAN `not confirmed` | not tested |
+| Forced DERP | host `Tailscale relayed` | not tested |
+| Another VPN on, Tailscale on | the Tailscale state | not tested |
+| Another VPN on, Tailscale off, `address` set | host `other VPN` | not tested |
+| Tailscale off, public `address` set | host `internet` | not tested |
+| Another network with the same address range | not `LAN`, home LAN `not confirmed` | not tested |
+
+To force DERP, block Tailscale's UDP port on a Linux host, then undo it:
+
+```sh
+for t in iptables ip6tables; do sudo $t -I OUTPUT -p udp --sport 41641 -j DROP; sudo $t -I INPUT -p udp --dport 41641 -j DROP; done
+for t in iptables ip6tables; do sudo $t -D OUTPUT -p udp --sport 41641 -j DROP; sudo $t -D INPUT -p udp --dport 41641 -j DROP; done
+```
+
+### Run from Linux, 18 December 2026
+
+Tailscale 1.106.6, away from the relay's LAN. Not a substitute for the Mac.
+
+| Case | Result |
+|---|---|
+| Device on the same LAN, no LAN address configured | `LAN` |
+| Two devices on a remote network, reached over public IPv6 | `Tailscale direct` |
+| Offline device, public SSH address answers | `internet` |
+| Offline device, a local private address answers SSH | `unreachable`: nothing proves it is the host |
+| Offline device, no SSH address | `unreachable` |
+
+One run with eight devices took 6.5 s. An offline device needs about that long, because three pings have to time out.
+
+## Sandbox (issue #2)
+
+Command: `spike/sandbox-check/run.sh`. Not tested on the Mac yet.
+
+GitHub's macOS 15 runner, 18 December 2026, ad-hoc signed. Tailscale and VS Code are not installed there.
+
+| Check | No sandbox | Sandbox |
+|---|---|---|
+| Run `ssh` | starts, reads `~/.ssh` | starts, but reading `~/.ssh/known_hosts` gives "Operation not permitted" |
+| Run `route -n get` | works | works |
+| TCP connection out | works | works |
+| UDP broadcast | "No route to host" | "No route to host" (says nothing about the sandbox) |
+| `tailscale`, VS Code's `product.json` | not tested | not tested |
