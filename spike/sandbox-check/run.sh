@@ -12,21 +12,10 @@ if [ -z "$ts" ]; then
   [ -x "$ts" ] || ts=$(command -v tailscale || echo /usr/local/bin/tailscale)
 fi
 
-out=$(mktemp -d)
-app=$out/SandboxCheck.app
-mkdir -p "$app/Contents/MacOS"
-cp "$here/Info.plist" "$app/Contents/Info.plist"
-swiftc -O "$here/main.swift" -o "$out/control"
-cp "$out/control" "$app/Contents/MacOS/SandboxCheck"
-codesign --force --sign - --options runtime \
-  --entitlements "$here/SandboxCheck.entitlements" "$app"
+. "$here/build.sh"
 
 echo "tailscale: $ts"
 echo "== control (no sandbox)"
 "$out/control" "$ts" "$@"
 echo "== app with the sandbox"
-# `open` starts it like a real app, so it does not inherit Terminal's permissions.
-touch "$out/log"
-open -n -W --stdout "$out/log" --stderr "$out/log" "$app" --args "$ts" "$@" || true
-cat "$out/log"
-grep -q '^done' "$out/log" || echo "The sandboxed app did not finish. Look in Console.app for SandboxCheck."
+run_sandboxed "$ts" "$@"

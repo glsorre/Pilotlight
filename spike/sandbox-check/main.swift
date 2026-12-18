@@ -5,6 +5,12 @@ import Foundation
 
 setvbuf(stdout, nil, _IONBF, 0)
 let args = Array(CommandLine.arguments.dropFirst())
+let sandboxed = ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil
+if args.first == "own-key" {
+    ownKey(Array(args.dropFirst()))
+    print("done")
+    exit(0)
+}
 guard args.count == 5 else {
     print("wrong arguments: see run.sh")
     exit(64)
@@ -42,6 +48,40 @@ func run(_ name: String, _ path: String, _ arguments: [String], showOutput: Bool
         .trimmingCharacters(in: .whitespacesAndNewlines)
     let shown = ok && !showOutput ? "(\(data.count) bytes of output)" : text
     report(name, ok, "\(hung ? "hung, killed" : "exit \(p.terminationStatus)") \(shown)")
+}
+
+/// SSH with a key that lives in the app's own folder. Steps: create | test <ssh name> | delete.
+func ownKey(_ step: [String]) {
+    // Outside the sandbox this folder would be in the user's real home.
+    guard sandboxed else { return report("own key", false, "only runs in the sandbox") }
+    let folder = NSHomeDirectory() + "/pilotlight-ssh"
+    let (key, known) = (folder + "/id_ed25519", folder + "/known_hosts")
+    let files = FileManager.default
+    switch step.first {
+    case "create":
+        try? files.removeItem(atPath: folder)
+        try? files.createDirectory(atPath: folder, withIntermediateDirectories: true,
+                                   attributes: [.posixPermissions: 0o700])
+        run("create the key", "/usr/bin/ssh-keygen",
+            ["-q", "-t", "ed25519", "-N", "", "-C", "pilotlight-sandbox-check", "-f", key])
+        if let text = try? String(contentsOfFile: key + ".pub", encoding: .utf8) { print(text) }
+    case "test":
+        // No personal config, keys, agent or known hosts.
+        let base = ["-F", "/dev/null", "-i", key, "-o", "IdentitiesOnly=yes",
+                    "-o", "IdentityAgent=none", "-o", "UserKnownHostsFile=" + known,
+                    "-o", "GlobalKnownHostsFile=/dev/null", "-o", "BatchMode=yes",
+                    "-o", "ConnectTimeout=5"]
+        // The first connection stores the host's key, the second must find it.
+        run("first connection", "/usr/bin/ssh",
+            base + ["-o", "StrictHostKeyChecking=accept-new", "--", step[1], "echo hello"])
+        run("second connection", "/usr/bin/ssh",
+            base + ["-o", "StrictHostKeyChecking=yes", "--", step[1], "echo hello"])
+    case "delete":
+        try? files.removeItem(atPath: folder)
+        report("delete the key", !files.fileExists(atPath: folder), folder)
+    default:
+        report("own key", false, "unknown step")
+    }
 }
 
 func errnoText() -> String { String(cString: strerror(errno)) }
@@ -106,7 +146,6 @@ func readProduct() {
     } catch { report("read VS Code product.json", false, error.localizedDescription) }
 }
 
-let sandboxed = ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil
 print("sandboxed: \(sandboxed ? "yes" : "no")")
 // Output not shown: it lists every device on the tailnet.
 run("tailscale status", args[0], ["status"], showOutput: false)

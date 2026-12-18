@@ -1,0 +1,27 @@
+name: Temporary sandbox check
+on:
+  push:
+    branches: [spike/sandbox-check]
+jobs:
+  run:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Local SSH server
+        run: |
+          sudo launchctl load -w /System/Library/LaunchDaemons/ssh.plist || true
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519
+          # no new line at the end, on purpose
+          printf %s "$(cat ~/.ssh/id_ed25519.pub)" >> ~/.ssh/authorized_keys
+          chmod 600 ~/.ssh/authorized_keys
+          ssh -o StrictHostKeyChecking=accept-new "$USER@localhost" true
+          cp ~/.ssh/authorized_keys /tmp/before
+      - run: spike/sandbox-check/own-key.sh "$USER@localhost"
+      - name: The authorized keys are as before
+        run: |
+          echo >> /tmp/before
+          diff /tmp/before ~/.ssh/authorized_keys && echo UNCHANGED
+          ls -l ~/.ssh/authorized_keys
+      - run: spike/sandbox-check/run.sh no-such-host github.com 255.255.255.255 github.com:22
