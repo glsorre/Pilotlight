@@ -10,7 +10,8 @@ Command: `pilotlight --config pilotlight.conf status`. Config keys are in `spike
 |---|---|---|
 | Home, host awake | host `LAN`, home LAN `yes` | as expected, 3 of 3 runs, 0.1 s each, with the direct path already open (18 December 2026). See the note on the first run |
 | Home, host asleep, relay on | host `unreachable`, home LAN `yes` | not tested |
-| Phone hotspot | host `Tailscale direct` or `Tailscale relayed`, home LAN `not confirmed` | not tested |
+| Phone hotspot only | host `Tailscale direct` or `Tailscale relayed`, home LAN `not confirmed` | host `Tailscale direct`, reported by Giuseppe (18 December 2026). Home LAN line not recorded |
+| Phone hotspot on Wi-Fi, network cable still on the home LAN | host `LAN` | host `LAN`, reported by Giuseppe (18 December 2026). The host still reached the Mac at its LAN address in under 1 ms |
 | Forced DERP | host `Tailscale relayed` | not tested |
 | Another VPN on, Tailscale on | the Tailscale state | not tested |
 | Another VPN on, Tailscale off, `address` set | host `other VPN` | not tested |
