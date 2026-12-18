@@ -1,11 +1,12 @@
-//! Client: `pilotlight [--config <path>] wake <host>` | `vscode`.
+//! Client: `pilotlight [--config <path>] wake <host>` | `status` | `vscode`.
+use pilotlight_core::status::{probe, probe_tailnet, Path};
 use pilotlight_core::vscode;
 use pilotlight_core::wake::{wait_for_tailnet, Config};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "usage: pilotlight [--config <path>] (wake <host> | vscode)";
+const USAGE: &str = "usage: pilotlight [--config <path>] (wake <host> | status | vscode)";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -16,9 +17,54 @@ fn main() {
     let cfg = Config::load(path).unwrap_or_else(|e| die(&e));
     match rest {
         [cmd, host] if cmd == "wake" => wake(&cfg, path, host),
+        [cmd] if cmd == "status" => status(&cfg),
         [cmd] if cmd == "vscode" => vscode_check(&cfg),
         _ => die(USAGE),
     }
+}
+
+fn status(cfg: &Config) {
+    let tailscale = cfg.tailscale.as_deref().unwrap_or("tailscale");
+    let start = Instant::now();
+    let (relay, hosts) = std::thread::scope(|s| {
+        let relay = cfg.relay.as_deref().map(|r| {
+            let name = r.rsplit_once(':').map_or(r, |(name, _)| name);
+            s.spawn(move || probe_tailnet(tailscale, name, cfg.relay_lan))
+        });
+        let hosts: Vec<_> = cfg
+            .hosts
+            .iter()
+            .map(|(name, target)| {
+                let lan = cfg.lan.iter().find(|(n, _)| n == name).map(|(_, ip)| *ip);
+                let address = cfg.address.iter().find(|(n, _)| n == name);
+                let address = address.map(|(_, a)| a.as_str());
+                (
+                    name,
+                    s.spawn(move || probe(tailscale, target, lan, address)),
+                )
+            })
+            .collect();
+        (
+            relay.map(|h| h.join().unwrap()),
+            hosts
+                .into_iter()
+                .map(|(name, h)| (name, h.join().unwrap()))
+                .collect::<Vec<_>>(),
+        )
+    });
+    let home = hosts.iter().any(|(_, s)| s.path == Path::Lan)
+        || matches!(&relay, Some(Ok(s)) if s.path == Path::Lan);
+    // "away" also covers "nothing at home answered": there is no proof either way.
+    println!("home LAN: {}", if home { "yes" } else { "not confirmed" });
+    match relay {
+        Some(Ok(s)) => println!("relay: {} [{}]", s.path, s.detail),
+        Some(Err(e)) => println!("relay: unreachable [{e}]"),
+        None => println!("relay: not configured"),
+    }
+    for (name, s) in hosts {
+        println!("host {name}: {} [{}]", s.path, s.detail);
+    }
+    println!("took {:.1}s", start.elapsed().as_secs_f32());
 }
 
 fn vscode_check(cfg: &Config) {
