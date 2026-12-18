@@ -40,7 +40,27 @@ One run with eight devices took 6.5 s. An offline device needs about that long, 
 
 ## Sandbox (issue #2)
 
-Command: `spike/sandbox-check/run.sh`. Not tested on the Mac yet.
+Command: `spike/sandbox-check/run.sh`.
+
+### On the Mac, 18 December 2026
+
+Ad-hoc signed, on the same LAN as a Linux host. Tailscale is the app in `/Applications`.
+
+| Check | No sandbox | Sandbox |
+|---|---|---|
+| `tailscale status` | works | works |
+| `tailscale ping` | works | works |
+| `ssh` with the user's keys and config | works | **fails**: reading `~/.ssh/known_hosts` gives "Operation not permitted" |
+| `route -n get` | works | works |
+| UDP broadcast | arrived on the host | arrived on the host |
+| TCP connection to a tailnet address | works | works |
+| Read VS Code's `product.json` | works | works |
+
+Not tested: a build signed for TestFlight, and `ssh` with a key kept inside the app's own folder.
+
+The two runs were seconds apart on the same LAN, yet `tailscale ping` used a public IPv6 address in the first and the private IPv4 address in the second. So a configured IPv4 LAN address alone cannot show that the Mac is home.
+
+### On GitHub's runner
 
 GitHub's macOS 15 runner, 18 December 2026, ad-hoc signed. Tailscale and VS Code are not installed there.
 
