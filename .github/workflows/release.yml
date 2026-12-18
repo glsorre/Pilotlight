@@ -12,9 +12,12 @@ jobs:
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
       ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
       TEAM_ID: ${{ secrets.TEAM_ID }}
-      ARCHIVE: ${{ runner.temp }}/Pilotlight.xcarchive
-      ASC_KEY_PATH: ${{ runner.temp }}/AuthKey.p8
     steps:
+      # The runner context is not available in job-level env.
+      - name: Set paths
+        run: |
+          echo "ARCHIVE=$RUNNER_TEMP/Pilotlight.xcarchive" >> "$GITHUB_ENV"
+          echo "ASC_KEY_PATH=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - run: brew install xcodegen
       - run: scripts/build-apple.sh
