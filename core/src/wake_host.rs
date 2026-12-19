@@ -198,11 +198,18 @@ impl WakeRun {
         self.check_cancelled()?;
         match answer {
             Ok(answer) if answer == "ok" => Ok(Sent::ByRelay),
-            Ok(answer) => Err(failed(format!(
-                "The relay did not send the wake packet for {}: {}. The name must be the same here and in the relay's config.",
-                host.name,
-                answer.trim_start_matches("err ")
-            ))),
+            Ok(answer) => {
+                let reason = answer.trim_start_matches("err ");
+                let hint = if reason == "unknown host" {
+                    " The name must be the same here and in the relay's config."
+                } else {
+                    ""
+                };
+                Err(failed(format!(
+                    "The relay did not send the wake packet for {}: {reason}.{hint}",
+                    host.name
+                )))
+            }
             Err(RelayError::Refused(e)) => Err(failed(e)),
             Err(RelayError::Down(down)) => match send_direct(host, env) {
                 Ok(()) => Ok(Sent::RelayDown(down)),
@@ -641,6 +648,13 @@ mod tests {
             assert_end(&seen, WakeOutcome::Failed, &[words]);
             assert!(seen.packets.is_empty());
         }
+        let seen = World {
+            relay_answer: Some("err Network is unreachable\n"),
+            ..away()
+        }
+        .wake();
+        assert_end(&seen, WakeOutcome::Failed, &["Network is unreachable"]);
+        assert!(!seen.result.message.contains("name must be the same"));
         // The relay's protocol has no way to say such a name.
         let seen = World {
             change: |s| s.hosts[0].name = "my laptop".into(),

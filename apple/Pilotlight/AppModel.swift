@@ -76,7 +76,10 @@ final class AppModel {
                 guard case .finished(let result) = state else { continue }
                 wakeRuns[host.id] = nil
                 if !mainWindowInFront { notify(host.name, result.message) }
-                restartCheck(of: host, after: .zero)
+                // Its settings may have changed during the wake.
+                if let host = settings.hosts.first(where: { $0.id == host.id }) {
+                    restartCheck(of: host, after: .zero)
+                }
             }
         }
     }
