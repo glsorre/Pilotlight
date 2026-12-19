@@ -93,6 +93,22 @@ Setup steps: `relay/README.md`.
 | A tailnet device that is not in the allow list | refused, and the log says so | not tested |
 | `listen = 0.0.0.0:7777` | the service stays stopped, and the log says why | not tested |
 
+## Host agent on Linux (issue #7)
+
+Setup steps: `host-agent/README.md`. On the Mac, `pilotlight --config pilotlight.json agent <host>` prints each message with its time. On the host, `journalctl -u "pilotlight-host-agent@*"` shows whether the Mac confirmed the notice.
+
+| Case | Expected | Result |
+|---|---|---|
+| Fresh host, set up from the written steps alone | `Hello`, then a `Heartbeat` every 5 s | works, reported by Giuseppe (19 December 2026), but not from the steps alone: firewalld blocked the port, and the Mac printed "connection refused". The steps now open the port |
+| Suspend, wired, Wake-on-LAN on | `Sleep` on the Mac; "going to sleep" without unconfirmed connections in the log | works, reported by Giuseppe (19 December 2026). Exact output, log and time not recorded |
+| Hibernate, wired, Wake-on-LAN on | the same | works, reported by Giuseppe (19 December 2026). Exact output, log and time not recorded |
+| Suspend, Wi-Fi without Wake-on-LAN | unknown: the network may go down first | not tested |
+| Suspend with the Mac away, over Tailscale | `Sleep` on the Mac | not tested |
+| Power off | no `Sleep`; the connection is lost | not tested |
+| Pull the network cable | "no message in time" after about 12 s | not tested |
+| Wake the host, connect again | `Hello` | not tested |
+| A tailnet device that is not in the allow list | refused, and the log says so | not tested |
+
 ## Sandbox (issue #2)
 
 Command: `spike/sandbox-check/run.sh`.

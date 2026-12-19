@@ -9,6 +9,9 @@ apple/Pilotlight/Info.plist
 pilotlight.json
 !*.example.conf
 
+# the built host agent, next to its setup files
+host-agent/pilotlight-host-agent
+
 # private spike notes (home LAN details)
 SPIKE-RESULTS.md
 

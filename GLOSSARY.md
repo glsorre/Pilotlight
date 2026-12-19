@@ -27,6 +27,10 @@ _Avoid_: Home network, local network
 **Home** / **Away**:
 Whether the Mac is on the home LAN or not.
 
+**Sleep notice**:
+The message a host agent sends right before its host suspends or hibernates. Power off and reboot send none.
+_Avoid_: Sleep event, sleep signal
+
 **Asleep**:
 The state of a host that announced it was going to sleep and has not answered since.
 _Avoid_: Offline, down

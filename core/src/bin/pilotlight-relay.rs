@@ -13,9 +13,12 @@ fn main() {
     }
     let cfg = RelayConfig::load(path).unwrap_or_else(|e| die(&e, WRONG_SETUP));
     // Fails until Tailscale has its address, so the service file tries again.
-    let listener = TcpListener::bind(cfg.listen)
-        .unwrap_or_else(|e| die(&format!("cannot listen on {}: {e}", cfg.listen), 1));
-    println!("listening on {}, broadcast {}", cfg.listen, cfg.broadcast);
+    let listener = TcpListener::bind(cfg.access.listen)
+        .unwrap_or_else(|e| die(&format!("cannot listen on {}: {e}", cfg.access.listen), 1));
+    println!(
+        "listening on {}, broadcast {}",
+        cfg.access.listen, cfg.broadcast
+    );
     serve(&listener, &cfg);
 }
 

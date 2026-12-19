@@ -1,9 +1,9 @@
 //! The relay: `wake <host>` over TCP from an allowed peer -> magic packet on the home LAN.
 
-use crate::status::is_tailscale;
+use crate::config::{read, set_once, unknown_key, Access};
 use crate::wake::{parse_mac, send_packet};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{IpAddr, SocketAddr, SocketAddrV4, TcpListener, TcpStream};
+use std::net::{IpAddr, SocketAddrV4, TcpListener, TcpStream};
 use std::time::Duration;
 
 /// In bytes, with the line end.
@@ -16,8 +16,7 @@ const DEFAULT_BROADCAST: &str = "255.255.255.255:9";
 /// The relay's hand-edited file. The client has its own settings: see `settings.rs`.
 #[derive(Debug)]
 pub struct RelayConfig {
-    pub listen: SocketAddr,
-    pub allow: Vec<IpAddr>,
+    pub access: Access,
     pub broadcast: SocketAddrV4,
     /// name -> MAC
     pub hosts: Vec<(String, [u8; 6])>,
@@ -26,48 +25,27 @@ pub struct RelayConfig {
 impl RelayConfig {
     /// Refuses everything that would make the relay unsafe or useless, so it shows at the start.
     pub fn parse(text: &str) -> Result<RelayConfig, String> {
-        let (mut listen, mut broadcast) = (None, None);
-        let (mut allow, mut hosts) = (Vec::new(), Vec::new());
-        for (n, raw) in text.lines().enumerate() {
-            let line = raw.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            let mut parse_line = || {
-                let (key, value) = line.split_once('=').ok_or("expected key = value")?;
-                let value = value.trim();
-                match key.split_whitespace().collect::<Vec<_>>()[..] {
-                    ["listen"] => set_once(&mut listen, parse_listen(value)?),
-                    ["broadcast"] => set_once(&mut broadcast, parse_broadcast(value)?),
-                    ["allow"] => {
-                        allow.push(parse_allow(value)?);
-                        Ok(())
-                    }
-                    ["host", name] => {
-                        if "wake \n".len() + name.len() > MAX_REQUEST {
-                            return Err(format!("the host name {name:?} is too long"));
-                        }
-                        if hosts.iter().any(|(n, _)| n == name) {
-                            return Err(format!("there are two hosts called {name:?}"));
-                        }
-                        hosts.push((name.to_string(), parse_mac(value)?));
-                        Ok(())
-                    }
-                    ["host", _, _, ..] => Err("a host name must have no spaces".to_string()),
-                    _ => Err(format!("unknown key {:?}", key.trim())),
+        let (mut broadcast, mut hosts) = (None, Vec::new());
+        let access = Access::parse(text, |key, value| match key {
+            ["broadcast"] => set_once(&mut broadcast, parse_broadcast(value)?),
+            ["host", name] => {
+                if "wake \n".len() + name.len() > MAX_REQUEST {
+                    return Err(format!("the host name {name:?} is too long"));
                 }
-            };
-            parse_line().map_err(|e| format!("line {}: {e}", n + 1))?;
-        }
-        if allow.is_empty() {
-            return Err("there is no allow line, so nobody could use the relay".into());
-        }
+                if hosts.iter().any(|(n, _)| n == name) {
+                    return Err(format!("there are two hosts called {name:?}"));
+                }
+                hosts.push((name.to_string(), parse_mac(value)?));
+                Ok(())
+            }
+            ["host", _, _, ..] => Err("a host name must have no spaces".into()),
+            key => Err(unknown_key(key)),
+        })?;
         if hosts.is_empty() {
             return Err("there is no host line, so there is nothing to wake".into());
         }
         Ok(RelayConfig {
-            listen: listen.ok_or("there is no listen line")?,
-            allow,
+            access,
             broadcast: match broadcast {
                 Some(b) => b,
                 None => parse_broadcast(DEFAULT_BROADCAST)?,
@@ -77,42 +55,8 @@ impl RelayConfig {
     }
 
     pub fn load(path: &str) -> Result<RelayConfig, String> {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-        RelayConfig::parse(&text).map_err(|e| format!("{path}: {e}"))
+        RelayConfig::parse(&read(path)?).map_err(|e| format!("{path}: {e}"))
     }
-}
-
-fn set_once<T>(slot: &mut Option<T>, value: T) -> Result<(), String> {
-    match slot.replace(value) {
-        None => Ok(()),
-        Some(_) => Err("this key is already set above".into()),
-    }
-}
-
-fn parse_listen(value: &str) -> Result<SocketAddr, String> {
-    let address: SocketAddr = value
-        .parse()
-        .map_err(|_| format!("{value:?} must be an IP address and a port, like 100.64.0.1:7777"))?;
-    if address.port() == 0 {
-        return Err("the port must not be 0".into());
-    }
-    tailscale_only(address.ip())?;
-    Ok(address)
-}
-
-fn parse_allow(value: &str) -> Result<IpAddr, String> {
-    let ip = value
-        .parse()
-        .map_err(|_| format!("{value:?} is not an IP address"))?;
-    tailscale_only(ip)?;
-    Ok(ip)
-}
-
-fn tailscale_only(ip: IpAddr) -> Result<(), String> {
-    if is_tailscale(ip) {
-        return Ok(());
-    }
-    Err(format!("{ip} is not a Tailscale address"))
 }
 
 fn parse_broadcast(value: &str) -> Result<SocketAddrV4, String> {
@@ -121,7 +65,7 @@ fn parse_broadcast(value: &str) -> Result<SocketAddrV4, String> {
     })
 }
 
-/// Answers requests for as long as the program runs. `listener` is bound to `cfg.listen`.
+/// Answers requests for as long as the program runs. `listener` is bound to `cfg.access.listen`.
 // shortcut: one request at a time, so a stuck peer blocks the others for `READ_LIMIT`, or longer if
 // it sends byte by byte. Only allowed peers can do that, so it is fine for one owner.
 pub fn serve(listener: &TcpListener, cfg: &RelayConfig) {
@@ -130,7 +74,7 @@ pub fn serve(listener: &TcpListener, cfg: &RelayConfig) {
         let Ok(peer) = stream.peer_addr().map(|a| a.ip()) else {
             continue;
         };
-        if cfg.allow.contains(&peer) {
+        if cfg.access.allow.contains(&peer) {
             answer(stream, peer, cfg);
         } else {
             println!("{peer} refused: not in the allow list");
@@ -169,7 +113,7 @@ fn requested_mac(line: &str, cfg: &RelayConfig) -> Result<[u8; 6], String> {
 mod tests {
     use super::*;
     use crate::status::{ask_relay, RelayError};
-    use std::net::UdpSocket;
+    use std::net::{SocketAddr, UdpSocket};
 
     const GOOD: &str =
         "# relay\nlisten = 100.64.0.1:7777\nallow = 100.64.0.2\nhost laptop = aa:bb:cc:dd:ee:0f\n";
@@ -245,8 +189,10 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let cfg = RelayConfig {
-            listen: address,
-            allow: vec![allow.parse().unwrap()],
+            access: Access {
+                listen: address,
+                allow: vec![allow.parse().unwrap()],
+            },
             broadcast,
             ..RelayConfig::parse(GOOD).unwrap()
         };

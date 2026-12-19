@@ -1,4 +1,5 @@
-//! Client: `pilotlight [--config <path>] wake <host>` | `status` | `vscode <host>`.
+//! Client: `pilotlight [--config <path>] wake <host>` | `status` | `agent <host>` | `vscode <host>`.
+use pilotlight_core::host_agent::follow;
 use pilotlight_core::settings::{load_settings, AppSettings, HostSettings};
 use pilotlight_core::status::{
     check_host, on_home_lan, parse_lan, probe_relay, tailscale_path, CheckListener, Status,
@@ -9,7 +10,8 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Instant;
 
-const USAGE: &str = "usage: pilotlight [--config <path>] (wake <host> | status | vscode <host>)";
+const USAGE: &str =
+    "usage: pilotlight [--config <path>] (wake <host> | status | agent <host> | vscode <host>)";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -28,6 +30,7 @@ fn main() {
     };
     match rest {
         [cmd, name] if cmd == "wake" => wake(settings.clone(), host(name)),
+        [cmd, name] if cmd == "agent" => agent(host(name)),
         [cmd] if cmd == "status" => status(&settings),
         [cmd, name] if cmd == "vscode" => vscode_check(host(name)),
         _ => die(USAGE),
@@ -82,6 +85,18 @@ fn status(settings: &AppSettings) {
         println!("host {name}: {} [{}]", s.path, s.detail);
     }
     println!("took {:.1}s", start.elapsed().as_secs_f32());
+}
+
+/// Prints each message of the host agent as it comes, until the connection ends.
+fn agent(host: &HostSettings) {
+    let port = host
+        .agent_port
+        .unwrap_or_else(|| die("the host needs an agent_port"));
+    let start = Instant::now();
+    let end = follow(&format!("{}:{port}", host.tailnet_name), |message| {
+        println!("{:7.1}s  {message:?}", start.elapsed().as_secs_f32());
+    });
+    println!("{:7.1}s  {end}", start.elapsed().as_secs_f32());
 }
 
 fn vscode_check(host: &HostSettings) {

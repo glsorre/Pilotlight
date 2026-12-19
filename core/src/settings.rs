@@ -31,6 +31,9 @@ pub struct HostSettings {
     pub ssh_name: Option<String>,
     /// SSH address outside Tailscale, as `name:port`: shows another VPN or the internet.
     pub outside_address: Option<String>,
+    /// Port of the host agent at `tailnet_name`. None = this host has no agent.
+    #[uniffi(default = None)]
+    pub agent_port: Option<u16>,
     /// A Mac sleeps again right after a wake packet, unless Pilotlight keeps it awake over SSH.
     #[serde(default)]
     pub is_mac: bool,
@@ -97,6 +100,9 @@ fn check(s: &AppSettings) -> Result<(), String> {
         if h.ssh_name.as_deref().is_some_and(|n| !is_argument(n)) {
             return Err(format!("{name}: the SSH name is wrong."));
         }
+        if h.agent_port == Some(0) {
+            return Err(format!("{name}: the host agent port must not be 0."));
+        }
         if h.outside_address.as_deref().is_some_and(|a| !has_port(a)) {
             return Err(format!(
                 "{name}: the SSH address outside Tailscale must be name:port."
@@ -146,6 +152,7 @@ mod tests {
                     mac_address: Some("aa:bb:cc:dd:ee:01".into()),
                     ssh_name: Some("me@laptop".into()),
                     outside_address: Some("home.example.com:22".into()),
+                    agent_port: Some(7778),
                     is_mac: true,
                 },
                 HostSettings {
@@ -215,7 +222,8 @@ mod tests {
         let path = dir.path("s.json");
         save_settings(path.clone(), two_hosts()).unwrap();
         type Change = fn(&mut AppSettings);
-        let cases: [(&str, Change); 10] = [
+        let cases: [(&str, Change); 11] = [
+            ("agent port", |s| s.hosts[0].agent_port = Some(0)),
             ("name", |s| s.hosts[0].name = " ".into()),
             ("two hosts", |s| s.hosts[1].name = "laptop".into()),
             ("Tailscale name", |s| s.hosts[0].tailnet_name = "".into()),

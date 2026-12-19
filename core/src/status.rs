@@ -302,7 +302,7 @@ pub fn check_host(
 }
 
 /// Runs in a thread, because a DNS lookup has no time limit of its own.
-fn limited<T: Send + 'static>(
+pub(crate) fn limited<T: Send + 'static>(
     check: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
     let (tx, rx) = std::sync::mpsc::channel();
@@ -311,7 +311,7 @@ fn limited<T: Send + 'static>(
     result.map_err(|_| "The check timed out".to_string())?
 }
 
-fn resolve(address: &str) -> Result<SocketAddr, String> {
+pub(crate) fn resolve(address: &str) -> Result<SocketAddr, String> {
     address
         .to_socket_addrs()
         .map_err(|e| format!("{address}: {e}"))?

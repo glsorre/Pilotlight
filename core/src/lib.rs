@@ -1,7 +1,11 @@
 uniffi::setup_scaffolding!();
 
+pub mod config;
+pub mod host_agent;
 pub mod relay;
 pub mod settings;
+#[cfg(target_os = "linux")]
+pub mod sleep;
 pub mod ssh;
 pub mod status;
 pub mod vscode;
