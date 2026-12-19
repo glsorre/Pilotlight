@@ -4,8 +4,9 @@ apple/Generated/
 apple/*.xcodeproj/
 apple/Pilotlight/Info.plist
 
-# local config (MACs, hostnames); commit only *.example.conf
+# local config (MACs, hostnames); commit only the example files
 *.conf
+pilotlight.json
 !*.example.conf
 
 # private spike notes (home LAN details)

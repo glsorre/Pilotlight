@@ -1,5 +1,4 @@
-//! Wake-from-away spike: magic packet, relay request check, tailnet wait.
-//! Throwaway code (AGENTS.md §2.2).
+//! Wake-from-away spike: relay config, magic packet, relay request check, tailnet wait.
 
 use std::net::{IpAddr, UdpSocket};
 use std::process::{Command, Output, Stdio};
@@ -8,34 +7,19 @@ use std::time::{Duration, Instant};
 pub const MAX_REQUEST: usize = 64;
 const PING_LIMIT: Duration = Duration::from_secs(5);
 
+/// The relay's hand-edited file. The client has its own settings: see `settings.rs`.
 #[derive(Debug, Default)]
-pub struct Config {
+pub struct RelayConfig {
     pub listen: Option<String>,
     pub allow: Vec<IpAddr>,
-    pub relay: Option<String>,
     pub broadcast: Option<String>,
-    pub tailscale: Option<String>,
-    pub ssh_host: Option<String>,
-    pub host_lan: Option<String>,
-    pub vscode_app: Option<String>,
-    /// name -> MAC (relay) or tailnet name (client)
+    /// name -> MAC
     pub hosts: Vec<(String, String)>,
-    /// name -> SSH name of the target (client; keep-awake after a Mac dark wake)
-    pub ssh: Vec<(String, String)>,
-    /// name -> LAN address (client; optional hint for the connection status)
-    pub lan: Vec<(String, IpAddr)>,
-    /// name -> SSH address outside Tailscale, `name:port` (client)
-    pub address: Vec<(String, String)>,
-    pub relay_lan: Option<IpAddr>,
 }
 
-impl Config {
-    pub fn parse(text: &str) -> Result<Config, String> {
-        let mut c = Config::default();
-        let ip = |v: &str, n: usize| {
-            v.parse::<IpAddr>()
-                .map_err(|e| format!("line {}: {e}", n + 1))
-        };
+impl RelayConfig {
+    pub fn parse(text: &str) -> Result<RelayConfig, String> {
+        let mut c = RelayConfig::default();
         for (n, raw) in text.lines().enumerate() {
             let line = raw.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -47,38 +31,24 @@ impl Config {
             let (k, v) = (k.trim(), v.trim().to_string());
             match k.split_whitespace().collect::<Vec<_>>()[..] {
                 ["listen"] => c.listen = Some(v),
-                ["relay"] => c.relay = Some(v),
                 ["broadcast"] => c.broadcast = Some(v),
-                ["tailscale"] => c.tailscale = Some(v),
-                ["ssh_host"] => c.ssh_host = Some(v),
-                ["host_lan"] => c.host_lan = Some(v),
-                ["vscode_app"] => c.vscode_app = Some(v),
-                ["allow"] => c.allow.push(ip(&v, n)?),
+                ["allow"] => c
+                    .allow
+                    .push(v.parse().map_err(|e| format!("line {}: {e}", n + 1))?),
                 ["host", name] => c.hosts.push((name.to_string(), v)),
-                ["ssh", name] => c.ssh.push((name.to_string(), v)),
-                ["address", name] => c.address.push((name.to_string(), v)),
-                ["lan", name] => c.lan.push((name.to_string(), ip(&v, n)?)),
-                ["relay_lan"] => c.relay_lan = Some(ip(&v, n)?),
                 _ => return Err(format!("line {}: unknown key {k:?}", n + 1)),
             }
         }
         Ok(c)
     }
 
-    pub fn load(path: &str) -> Result<Config, String> {
+    pub fn load(path: &str) -> Result<RelayConfig, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-        Config::parse(&text).map_err(|e| format!("{path}: {e}"))
+        RelayConfig::parse(&text).map_err(|e| format!("{path}: {e}"))
     }
 
     pub fn host(&self, name: &str) -> Option<&str> {
         self.hosts
-            .iter()
-            .find(|(n, _)| n == name)
-            .map(|(_, v)| v.as_str())
-    }
-
-    pub fn ssh_for(&self, name: &str) -> Option<&str> {
-        self.ssh
             .iter()
             .find(|(n, _)| n == name)
             .map(|(_, v)| v.as_str())
@@ -106,7 +76,7 @@ pub fn magic_packet(mac: &[u8; 6]) -> Vec<u8> {
 }
 
 /// Trust boundary: the request names a host; the MAC comes only from config.
-pub fn handle_request(line: &str, cfg: &Config) -> Result<[u8; 6], String> {
+pub fn handle_request(line: &str, cfg: &RelayConfig) -> Result<[u8; 6], String> {
     if line.len() > MAX_REQUEST {
         return Err("request too long".into());
     }
@@ -205,8 +175,8 @@ pub fn wait_for_tailnet(
 mod tests {
     use super::*;
 
-    fn cfg() -> Config {
-        Config::parse("# relay\nlisten = 127.0.0.1:7777\nallow = 127.0.0.1\nhost laptop = aa:bb:cc:dd:ee:0f\nssh mac = my-mac\n").unwrap()
+    fn cfg() -> RelayConfig {
+        RelayConfig::parse("# relay\nlisten = 127.0.0.1:7777\nallow = 127.0.0.1\nhost laptop = aa:bb:cc:dd:ee:0f\n").unwrap()
     }
 
     #[test]
@@ -215,22 +185,16 @@ mod tests {
         assert_eq!(c.listen.as_deref(), Some("127.0.0.1:7777"));
         assert_eq!(c.allow, vec!["127.0.0.1".parse::<IpAddr>().unwrap()]);
         assert_eq!(c.host("laptop"), Some("aa:bb:cc:dd:ee:0f"));
-        assert_eq!(c.ssh_for("mac"), Some("my-mac"));
-        assert_eq!(c.ssh_for("laptop"), None);
-        assert!(Config::parse("nonsense").is_err());
-        assert!(Config::parse("bogus = 1").is_err());
+        assert!(RelayConfig::parse("nonsense").is_err());
+        assert!(RelayConfig::parse("bogus = 1").is_err());
     }
 
     #[test]
     fn hung_tailscale_cli_times_out() {
-        use std::os::unix::fs::PermissionsExt;
-        let path = std::env::temp_dir().join(format!("fake-tailscale-{}", std::process::id()));
-        std::fs::write(&path, "#!/bin/sh\nexec sleep 30\n").unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let dir = crate::test_dir::TestDir::new();
+        let path = dir.script("tailscale", "exec sleep 30");
         let start = Instant::now();
-        let err =
-            wait_for_tailnet(path.to_str().unwrap(), "x", Duration::from_secs(1)).unwrap_err();
-        std::fs::remove_file(&path).unwrap();
+        let err = wait_for_tailnet(&path, "x", Duration::from_secs(1)).unwrap_err();
         assert!(err.contains("hung"), "{err}");
         assert!(start.elapsed() < Duration::from_secs(15));
     }

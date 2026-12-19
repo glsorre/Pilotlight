@@ -1,20 +1,30 @@
 //! How the Mac reaches a host right now (issue #3). Only observes: never changes the network.
 
+use crate::settings::{is_argument, HostSettings, RelaySettings};
 use crate::wake::{run_limited, tailscale_cmd};
-use std::io::Read;
+use crate::CoreError;
+use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::process::Command;
+use std::sync::Arc;
 use std::time::Duration;
 
-const FIRST_PINGS: u32 = 3;
-/// More pings when the first ones were all relayed: after a quiet period Tailscale answers
-/// over DERP until it has found the direct path again.
-const MORE_PINGS: u32 = 10;
+/// One ping first, so that "relayed" shows at once. Two more if nothing answered.
+const FIRST_PINGS: [u32; 2] = [1, 2];
+/// More pings after a relayed answer: after a quiet period Tailscale answers over DERP until it
+/// has found the direct path again.
+const MORE_PINGS: u32 = 12;
+/// Mac App Store and standalone app, then the installer's link and Homebrew.
+const TAILSCALE_PLACES: [&str; 3] = [
+    "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+    "/usr/local/bin/tailscale",
+    "/opt/homebrew/bin/tailscale",
+];
 const ROUTE_LIMIT: Duration = Duration::from_secs(2);
 const CONNECT_LIMIT: Duration = Duration::from_secs(3);
 const ADDRESS_LIMIT: Duration = Duration::from_secs(8);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum Path {
     Lan,
     TailscaleDirect,
@@ -38,7 +48,7 @@ impl std::fmt::Display for Path {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Status {
     pub path: Path,
     /// The evidence behind `path`.
@@ -171,32 +181,43 @@ fn ping(tailscale: &str, name: &str, count: u32) -> Result<String, String> {
     ))
 }
 
-/// "Relayed" counts only after a longer look for a direct path.
-fn ping_until_settled(
-    mut ping: impl FnMut(u32) -> Result<String, String>,
-) -> Result<String, String> {
-    let first = ping(FIRST_PINGS)?;
-    if !matches!(parse_ping(&first), Some((Via::Relayed, _))) {
-        return Ok(first);
+/// Asks Tailscale only. Err = no pong, with the reason. "Relayed" is final only after a longer
+/// look for a direct path; until then it goes to `on_progress`.
+pub fn probe_tailnet(
+    tailscale: &str,
+    name: &str,
+    lan: Option<IpAddr>,
+    on_progress: impl Fn(Status),
+) -> Result<Status, String> {
+    if !is_argument(name) {
+        return Err("The Tailscale name is missing or wrong.".into());
     }
-    match ping(MORE_PINGS) {
-        Ok(more) if parse_ping(&more).is_some() => Ok(more),
-        _ => Ok(first),
+    let mut text = String::new();
+    for count in FIRST_PINGS {
+        text = ping(tailscale, name, count)?;
+        if parse_ping(&text).is_some() {
+            break;
+        }
     }
-}
-
-/// Asks Tailscale only. Err = no pong, with the reason.
-pub fn probe_tailnet(tailscale: &str, name: &str, lan: Option<IpAddr>) -> Result<Status, String> {
-    let text = ping_until_settled(|count| ping(tailscale, name, count))?;
-    let Some((via, line)) = parse_ping(&text) else {
+    let Some(first) = tailnet_status(&text, lan) else {
         let last = text.lines().rev().find(|l| !l.trim().is_empty());
         return Err(format!("Tailscale: {}", last.unwrap_or("no output").trim()));
     };
+    if first.path != Path::TailscaleRelayed {
+        return Ok(first);
+    }
+    on_progress(first.clone());
+    let more = ping(tailscale, name, MORE_PINGS).unwrap_or_default();
+    Ok(tailnet_status(&more, lan).unwrap_or(first))
+}
+
+fn tailnet_status(ping_output: &str, lan: Option<IpAddr>) -> Option<Status> {
+    let (via, line) = parse_ping(ping_output)?;
     let route = match via {
         Via::Direct(ip) => route_to(ip),
         Via::Relayed => None,
     };
-    Ok(Status {
+    Some(Status {
         path: classify_pong(&via, lan, route.as_ref()),
         detail: line.to_string(),
     })
@@ -213,11 +234,12 @@ fn ssh_answers(addr: &SocketAddr) -> bool {
 }
 
 fn probe_address(address: &str) -> Result<Status, String> {
-    let addr = address
-        .to_socket_addrs()
-        .map_err(|e| format!("{address}: {e}"))?
-        .next()
-        .ok_or(format!("{address}: no address"))?;
+    let addr = resolve(address)?;
+    if is_tailscale(addr.ip()) {
+        return Err(format!(
+            "{address} is a Tailscale address. Enter one outside Tailscale, or leave the field empty."
+        ));
+    }
     if !ssh_answers(&addr) {
         return Err(format!("{address}: no SSH answer"));
     }
@@ -238,32 +260,123 @@ fn probe_address(address: &str) -> Result<Status, String> {
     }
 }
 
-/// `address` = the host's SSH address outside Tailscale, as `name:port`.
-pub fn probe(tailscale: &str, name: &str, lan: Option<IpAddr>, address: Option<&str>) -> Status {
-    let no_pong = match probe_tailnet(tailscale, name, lan) {
-        Ok(s) => return s,
-        Err(e) => e,
-    };
+/// Hears about a state that may still change.
+#[uniffi::export(with_foreign)]
+pub trait CheckListener: Send + Sync {
+    fn on_progress(&self, status: Status);
+}
+
+/// Takes up to a minute in the worst case: call it off the main thread.
+#[uniffi::export]
+pub fn check_host(
+    tailscale: Option<String>,
+    host: HostSettings,
+    listener: Arc<dyn CheckListener>,
+) -> Status {
     let unreachable = |detail| Status {
         path: Path::Unreachable,
         detail,
     };
-    let Some(address) = address.map(String::from) else {
-        return unreachable(no_pong);
+    let no_pong = match probe_tailnet(
+        &tailscale_path(tailscale.as_deref()),
+        &host.tailnet_name,
+        parse_lan(&host.lan_address),
+        |s| listener.on_progress(s),
+    ) {
+        Ok(s) => return s,
+        Err(e) => e,
     };
-    // In a thread, because a DNS lookup has no time limit of its own.
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || tx.send(probe_address(&address)));
-    match rx.recv_timeout(ADDRESS_LIMIT) {
-        Ok(Ok(s)) => s,
-        Ok(Err(e)) => unreachable(format!("{no_pong}; {e}")),
-        Err(_) => unreachable(format!("{no_pong}; SSH address check timed out")),
+    match host.outside_address.map(check_outside_address) {
+        None => unreachable(no_pong),
+        Some(Ok(s)) => s,
+        Some(Err(e)) => unreachable(format!("{no_pong}; {e}")),
     }
+}
+
+/// Runs in a thread, because a DNS lookup has no time limit of its own.
+fn limited<T: Send + 'static>(
+    check: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tx.send(check()));
+    let result = rx.recv_timeout(ADDRESS_LIMIT);
+    result.map_err(|_| "The check timed out.".to_string())?
+}
+
+fn resolve(address: &str) -> Result<SocketAddr, String> {
+    address
+        .to_socket_addrs()
+        .map_err(|e| format!("{address}: {e}"))?
+        .next()
+        .ok_or(format!("{address}: no address"))
+}
+
+/// The Mac is on the home LAN if it reaches a host or the relay over the LAN. False also covers
+/// "nothing at home answered": there is no proof either way.
+#[uniffi::export]
+pub fn on_home_lan(paths: Vec<Path>) -> bool {
+    paths.contains(&Path::Lan)
+}
+
+/// Only the host's SSH address outside Tailscale, as `name:port`.
+#[uniffi::export]
+pub fn check_outside_address(address: String) -> Result<Status, CoreError> {
+    Ok(limited(move || probe_address(&address))?)
+}
+
+/// Reaches the relay over Tailscale, then asks it something that wakes nothing: the answer proves
+/// that the relay runs and allows this Mac.
+#[uniffi::export]
+pub fn check_relay(tailscale: Option<String>, relay: RelaySettings) -> Result<Status, CoreError> {
+    let status = probe_relay(&tailscale_path(tailscale.as_deref()), &relay)?;
+    let address = relay.address;
+    limited(move || relay_answers(&address))?;
+    Ok(status)
+}
+
+/// Asks Tailscale only, not the relay itself.
+pub fn probe_relay(tailscale: &str, relay: &RelaySettings) -> Result<Status, String> {
+    let address = &relay.address;
+    let name = address.rsplit_once(':').map_or(&address[..], |(n, _)| n);
+    probe_tailnet(tailscale, name, parse_lan(&relay.lan_address), |_| {})
+}
+
+fn relay_answers(address: &str) -> Result<(), String> {
+    let addr = resolve(address)?;
+    let mut s = TcpStream::connect_timeout(&addr, CONNECT_LIMIT).map_err(|e| {
+        format!("The device answers, but the relay program does not: {address}: {e}")
+    })?;
+    let _ = s.set_read_timeout(Some(CONNECT_LIMIT));
+    let mut answer = [0u8; 3];
+    // The relay refuses every request other than `wake <host>`.
+    match s.write_all(b"test\n").and_then(|_| s.read_exact(&mut answer)) {
+        Ok(()) if &answer == b"err" => Ok(()),
+        Ok(()) => Err(format!("{address} is not a Pilotlight relay.")),
+        Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+            Err(format!("{address} did not answer in time."))
+        }
+        Err(_) => Err("The relay closed the connection. This Mac's Tailscale IP is probably not in its allow list.".into()),
+    }
+}
+
+pub fn parse_lan(address: &Option<String>) -> Option<IpAddr> {
+    address.as_deref()?.parse().ok()
+}
+
+/// A Mac app does not get the shell's PATH, so look in the usual places.
+pub fn tailscale_path(configured: Option<&str>) -> String {
+    let found = || {
+        TAILSCALE_PLACES
+            .into_iter()
+            .find(|p| std::path::Path::new(p).exists())
+    };
+    configured.or_else(found).unwrap_or("tailscale").to_string()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_dir::TestDir;
 
     fn ip(s: &str) -> IpAddr {
         s.parse().unwrap()
@@ -298,29 +411,120 @@ mod tests {
         assert_eq!(via("ping \"100.64.0.1\" timed out\nno reply\n"), None);
     }
 
-    #[test]
-    fn looks_longer_before_saying_relayed() {
-        const DERP: &str = "pong from host (100.64.0.1) via DERP(fra) in 94ms";
-        const DIRECT: &str = "pong from host (100.64.0.1) via 192.168.1.10:41641 in 1ms";
-        let settle = |first: &str, more: Result<&str, &str>| {
-            let mut calls = 0;
-            let text = ping_until_settled(|count| {
-                calls += 1;
-                if count == FIRST_PINGS {
-                    Ok(first.to_string())
-                } else {
-                    more.map(String::from).map_err(String::from)
-                }
-            });
-            (text.unwrap(), calls)
+    /// Runs `check_host` against a fake `tailscale`. `$3` is the number of pings asked for.
+    /// The script can see the progress reports as lines in `$REPORTS`.
+    fn check_with(script: &str) -> (Vec<Path>, Status) {
+        struct Reports(std::sync::Mutex<Vec<Path>>, String);
+        impl CheckListener for Reports {
+            fn on_progress(&self, status: Status) {
+                self.0.lock().unwrap().push(status.path);
+                std::fs::write(&self.1, "reported").unwrap();
+            }
+        }
+        let dir = TestDir::new();
+        let file = dir.path("reports");
+        let script = format!("REPORTS='{file}'\nDERP='{DERP}'\nDIRECT='{DIRECT}'\n{script}");
+        let host = HostSettings {
+            tailnet_name: "host".into(),
+            lan_address: Some("192.168.1.10".into()),
+            ..Default::default()
         };
-        assert_eq!(settle(DERP, Ok(DIRECT)), (DIRECT.into(), 2));
-        assert_eq!(settle(DERP, Ok(DERP)), (DERP.into(), 2));
-        assert_eq!(settle(DERP, Ok("no reply")), (DERP.into(), 2));
-        assert_eq!(settle(DERP, Err("hung")), (DERP.into(), 2));
-        // Direct or no answer: no second look.
-        assert_eq!(settle(DIRECT, Err("unused")), (DIRECT.into(), 1));
-        assert_eq!(settle("no reply", Err("unused")), ("no reply".into(), 1));
+        let reports = Arc::new(Reports(Default::default(), file));
+        let tailscale = dir.script("tailscale", &script);
+        let status = check_host(Some(tailscale), host, reports.clone());
+        let seen = reports.0.lock().unwrap().clone();
+        (seen, status)
+    }
+
+    const DERP: &str = "pong from host (100.64.0.1) via DERP(fra) in 94ms";
+    const DIRECT: &str = "pong from host (100.64.0.1) via 192.168.1.10:41641 in 1ms";
+
+    #[test]
+    fn reports_relayed_at_once_then_corrects_it() {
+        // The direct path turns up only after "relayed" was reported.
+        let (seen, status) =
+            check_with(r#"if [ -e "$REPORTS" ]; then echo "$DIRECT"; else echo "$DERP"; fi"#);
+        assert_eq!(seen, [Path::TailscaleRelayed], "{status:?}");
+        assert_eq!(status.path, Path::Lan);
+    }
+
+    #[test]
+    fn stays_relayed_without_a_direct_path() {
+        let (seen, status) = check_with(r#"echo "$DERP"; exit 1"#);
+        assert_eq!(seen, [Path::TailscaleRelayed], "{status:?}");
+        assert_eq!(status.path, Path::TailscaleRelayed);
+        // The longer look gets no answer at all: the first one still counts.
+        let (_, status) = check_with(r#"[ -e "$REPORTS" ] || echo "$DERP""#);
+        assert_eq!(status.path, Path::TailscaleRelayed);
+    }
+
+    #[test]
+    fn a_direct_answer_needs_no_progress_report() {
+        let (seen, status) = check_with(r#"echo "$DIRECT""#);
+        assert_eq!((seen.len(), status.path), (0, Path::Lan));
+        // One lost ping does not make a host unreachable.
+        let (seen, status) = check_with(r#"[ "$3" = 1 ] && echo timeout || echo "$DIRECT""#);
+        assert_eq!((seen.len(), status.path), (0, Path::Lan));
+    }
+
+    #[test]
+    fn says_why_a_host_is_unreachable() {
+        let (seen, status) = check_with("echo no reply");
+        assert_eq!((seen.len(), status.path), (0, Path::Unreachable));
+        assert!(status.detail.contains("no reply"), "{}", status.detail);
+    }
+
+    #[test]
+    fn explains_a_tailscale_address_in_the_wrong_field() {
+        let e = check_outside_address("100.64.0.1:22".into()).unwrap_err();
+        assert!(e.to_string().contains("is a Tailscale address"), "{e}");
+    }
+
+    /// "Test" buttons check settings that are not saved yet, so not validated either.
+    #[test]
+    fn never_passes_a_name_as_an_option() {
+        let dir = TestDir::new();
+        let tailscale = dir.script("tailscale", &format!("echo '{DIRECT}'"));
+        let relay = RelaySettings {
+            address: "--help:7777".into(),
+            lan_address: None,
+        };
+        let e = check_relay(Some(tailscale), relay).unwrap_err();
+        assert!(e.to_string().contains("name"), "{e}");
+    }
+
+    #[test]
+    fn relay_check_tells_a_relay_from_a_refusal() {
+        use std::io::{BufRead, BufReader};
+        let dir = TestDir::new();
+        let tailscale = dir.script("tailscale", &format!("echo '{DIRECT}'"));
+        let check = |answer: &'static str| {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let relay = RelaySettings {
+                address: listener.local_addr().unwrap().to_string(),
+                lan_address: Some("192.168.1.10".into()),
+            };
+            let server = std::thread::spawn(move || {
+                let mut s = listener.accept().unwrap().0;
+                let mut line = String::new();
+                if !answer.is_empty() {
+                    BufReader::new(&s).read_line(&mut line).unwrap();
+                    s.write_all(answer.as_bytes()).unwrap();
+                }
+                line
+            });
+            let result = check_relay(Some(tailscale.clone()), relay);
+            (result.map_err(|e| e.to_string()), server.join().unwrap())
+        };
+        let (result, request) = check("err expected: wake <host>\n");
+        assert_eq!(result.unwrap().path, Path::Lan);
+        assert!(!request.contains("wake"), "{request}");
+        // Dropped without an answer, as for a peer that is not on the list.
+        assert!(check("").0.unwrap_err().contains("allow list"));
+        assert!(check("HTTP/1.1 400\n")
+            .0
+            .unwrap_err()
+            .contains("not a Pilotlight relay"));
     }
 
     #[test]

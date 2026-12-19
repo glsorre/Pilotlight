@@ -1,47 +1,60 @@
-//! Client: `pilotlight [--config <path>] wake <host>` | `status` | `vscode`.
-use pilotlight_core::status::{probe, probe_tailnet, Path};
+//! Client: `pilotlight [--config <path>] wake <host>` | `status` | `vscode <host>`.
+use pilotlight_core::settings::{load_settings, AppSettings, HostSettings};
+use pilotlight_core::status::{
+    check_host, on_home_lan, parse_lan, probe_relay, tailscale_path, CheckListener, Status,
+};
 use pilotlight_core::vscode;
-use pilotlight_core::wake::{wait_for_tailnet, Config};
+use pilotlight_core::wake::wait_for_tailnet;
 use std::io::{BufRead, BufReader, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "usage: pilotlight [--config <path>] (wake <host> | status | vscode)";
+const USAGE: &str = "usage: pilotlight [--config <path>] (wake <host> | status | vscode <host>)";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (path, rest) = match &args[..] {
         [flag, p, rest @ ..] if flag == "--config" => (p.as_str(), rest),
-        rest => ("pilotlight.conf", rest),
+        rest => ("pilotlight.json", rest),
     };
-    let cfg = Config::load(path).unwrap_or_else(|e| die(&e));
+    // For the app, no file yet is fine. Here it is a wrong path.
+    if !std::path::Path::new(path).exists() {
+        die(&format!("{path}: not found"));
+    }
+    let settings = load_settings(path.into()).unwrap_or_else(|e| die(&e.to_string()));
+    let host = |name: &String| {
+        let found = settings.hosts.iter().find(|h| h.name == *name);
+        found.unwrap_or_else(|| die(&format!("unknown host {name:?} in {path}")))
+    };
     match rest {
-        [cmd, host] if cmd == "wake" => wake(&cfg, path, host),
-        [cmd] if cmd == "status" => status(&cfg),
-        [cmd] if cmd == "vscode" => vscode_check(&cfg),
+        [cmd, name] if cmd == "wake" => wake(&settings, host(name)),
+        [cmd] if cmd == "status" => status(&settings),
+        [cmd, name] if cmd == "vscode" => vscode_check(host(name)),
         _ => die(USAGE),
     }
 }
 
-fn status(cfg: &Config) {
-    let tailscale = cfg.tailscale.as_deref().unwrap_or("tailscale");
+struct NoProgress;
+impl CheckListener for NoProgress {
+    fn on_progress(&self, _: Status) {}
+}
+
+fn status(settings: &AppSettings) {
+    let tailscale = tailscale_path(settings.tailscale.as_deref());
     let start = Instant::now();
     let (relay, hosts) = std::thread::scope(|s| {
-        let relay = cfg.relay.as_deref().map(|r| {
-            let name = r.rsplit_once(':').map_or(r, |(name, _)| name);
-            s.spawn(move || probe_tailnet(tailscale, name, cfg.relay_lan))
-        });
-        let hosts: Vec<_> = cfg
+        let relay = settings
+            .relay
+            .as_ref()
+            .map(|r| s.spawn(|| probe_relay(&tailscale, r)));
+        let hosts: Vec<_> = settings
             .hosts
             .iter()
-            .map(|(name, target)| {
-                let lan = cfg.lan.iter().find(|(n, _)| n == name).map(|(_, ip)| *ip);
-                let address = cfg.address.iter().find(|(n, _)| n == name);
-                let address = address.map(|(_, a)| a.as_str());
-                (
-                    name,
-                    s.spawn(move || probe(tailscale, target, lan, address)),
-                )
+            .map(|h| {
+                let check =
+                    || check_host(settings.tailscale.clone(), h.clone(), Arc::new(NoProgress));
+                (&h.name, s.spawn(check))
             })
             .collect();
         (
@@ -52,9 +65,14 @@ fn status(cfg: &Config) {
                 .collect::<Vec<_>>(),
         )
     });
-    let home = hosts.iter().any(|(_, s)| s.path == Path::Lan)
-        || matches!(&relay, Some(Ok(s)) if s.path == Path::Lan);
-    // "away" also covers "nothing at home answered": there is no proof either way.
+    let relay_path = relay.iter().flatten().map(|s| s.path);
+    let home = on_home_lan(
+        hosts
+            .iter()
+            .map(|(_, s)| s.path)
+            .chain(relay_path)
+            .collect(),
+    );
     println!("home LAN: {}", if home { "yes" } else { "not confirmed" });
     match relay {
         Some(Ok(s)) => println!("relay: {} [{}]", s.path, s.detail),
@@ -67,23 +85,21 @@ fn status(cfg: &Config) {
     println!("took {:.1}s", start.elapsed().as_secs_f32());
 }
 
-fn vscode_check(cfg: &Config) {
-    let lan = cfg
-        .host_lan
+fn vscode_check(host: &HostSettings) {
+    let lan = parse_lan(&host.lan_address)
+        .map(|ip| SocketAddr::new(ip, 22).to_string())
+        .unwrap_or_else(|| die("the host needs a lan_address"));
+    let ssh_host = host
+        .ssh_name
         .as_deref()
-        .unwrap_or_else(|| die("config needs host_lan = <host LAN ip>:22"));
-    let ssh_host = cfg
-        .ssh_host
-        .as_deref()
-        .unwrap_or_else(|| die("config needs ssh_host = <ssh name of the host>"));
-    let app = cfg.vscode_app.as_deref().unwrap_or(vscode::DEFAULT_APP);
+        .unwrap_or_else(|| die("the host needs an ssh_name"));
 
-    let home = vscode::on_home_lan(lan);
+    let home = vscode::on_home_lan(&lan);
     let net = if home { "home" } else { "away" };
     let reach = if home { "reachable" } else { "not reachable" };
     println!("network:   {net} ({lan} {reach})");
 
-    let local = vscode::local_build(app).unwrap_or_else(|e| die(&e));
+    let local = vscode::local_build(vscode::DEFAULT_APP).unwrap_or_else(|e| die(&e));
     println!("local:     VS Code {} ({})", local.version, local.commit);
 
     let update = match vscode::latest_update(&local) {
@@ -160,15 +176,14 @@ fn vscode_check(cfg: &Config) {
     }
 }
 
-fn wake(cfg: &Config, path: &str, host: &str) {
-    let relay = cfg
+fn wake(settings: &AppSettings, host: &HostSettings) {
+    let relay = settings
         .relay
-        .as_deref()
-        .unwrap_or_else(|| die("config needs relay = <host>:<port>"));
-    let target = cfg
-        .host(host)
-        .unwrap_or_else(|| die(&format!("unknown host {host:?} in {path}")));
-    let tailscale = cfg.tailscale.as_deref().unwrap_or("tailscale");
+        .as_ref()
+        .map(|r| r.address.as_str())
+        .unwrap_or_else(|| die("the settings need a relay"));
+    let tailscale = tailscale_path(settings.tailscale.as_deref());
+    let name = &host.name;
 
     let start = Instant::now();
     let mut s = connect(relay).unwrap_or_else(|e| {
@@ -180,7 +195,7 @@ fn wake(cfg: &Config, path: &str, host: &str) {
     });
     let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
     let mut reply = String::new();
-    let sent = writeln!(s, "wake {host}");
+    let sent = writeln!(s, "wake {name}");
     if sent.is_err() || BufReader::new(&s).read_line(&mut reply).is_err() || reply.is_empty() {
         die(&format!(
             "RELAY NO ANSWER: relay at {relay} accepted the connection but sent no reply.\n  Most likely this client's tailnet IP is not in the relay's allow list.\n  check on the Pi: journalctl -u pilotlight-relay -n 20"
@@ -191,13 +206,13 @@ fn wake(cfg: &Config, path: &str, host: &str) {
         die(&format!("relay refused: {reply}"));
     }
     println!(
-        "relay {relay}: packet sent for {host} ({:.1}s)",
+        "relay {relay}: packet sent for {name} ({:.1}s)",
         start.elapsed().as_secs_f32()
     );
 
-    match wait_for_tailnet(tailscale, target, Duration::from_secs(180)) {
+    match wait_for_tailnet(&tailscale, &host.tailnet_name, Duration::from_secs(180)) {
         Ok((_, pong)) => println!(
-            "{host} awake on tailnet after {:.1}s: {pong}",
+            "{name} awake on tailnet after {:.1}s: {pong}",
             start.elapsed().as_secs_f32()
         ),
         Err(e) => die(&format!("TIMEOUT: {e}")),
@@ -205,7 +220,7 @@ fn wake(cfg: &Config, path: &str, host: &str) {
 
     // A Mac woken by a magic packet is in dark wake and sleeps again in seconds;
     // `caffeinate -u` declares a user, which turns it into a full wake.
-    if let Some(ssh) = cfg.ssh_for(host) {
+    if let Some(ssh) = host.ssh_name.as_deref() {
         let mut res = Err(String::new());
         for _ in 0..3 {
             res = match vscode::ssh_run(ssh, "caffeinate -u -t 1") {
@@ -225,13 +240,13 @@ fn wake(cfg: &Config, path: &str, host: &str) {
     }
 
     std::thread::sleep(Duration::from_secs(15));
-    if wait_for_tailnet(tailscale, target, Duration::from_secs(5)).is_err() {
-        eprintln!("WENT BACK TO SLEEP: {host} answered once, then stopped (dark wake).");
-        eprintln!("  check: ssh {host} = <ssh name> in {path}, Remote Login on in the target's Sharing settings");
+    if wait_for_tailnet(&tailscale, &host.tailnet_name, Duration::from_secs(5)).is_err() {
+        eprintln!("WENT BACK TO SLEEP: {name} answered once, then stopped (dark wake).");
+        eprintln!("  check: ssh_name of {name} in the settings, Remote Login on in the host's Sharing settings");
         std::process::exit(3)
     }
     println!(
-        "{host} stayed awake (checked 15s after first pong, {:.1}s total)",
+        "{name} stayed awake (checked 15s after first pong, {:.1}s total)",
         start.elapsed().as_secs_f32()
     );
 }
