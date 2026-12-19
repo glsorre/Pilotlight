@@ -3,6 +3,7 @@
 #[cfg(target_os = "linux")]
 fn main() {
     use pilotlight_core::host_agent::{load_config, Agent};
+    use pilotlight_core::server_builds::Folders;
     use pilotlight_core::sleep;
     use std::net::TcpListener;
     use std::sync::Arc;
@@ -16,11 +17,13 @@ fn main() {
         _ => die("usage: pilotlight-host-agent --config <path>", WRONG_SETUP),
     };
     let access = load_config(path).unwrap_or_else(|e| die(&e, WRONG_SETUP));
+    let folders = Folders::of_this_account()
+        .unwrap_or_else(|| die("this account has no home folder", WRONG_SETUP));
     // Fails until Tailscale has its address, so the service file tries again.
     let listener = TcpListener::bind(access.listen)
         .unwrap_or_else(|e| die(&format!("cannot listen on {}: {e}", access.listen), 1));
     println!("listening on {}", access.listen);
-    let agent = Arc::new(Agent::default());
+    let agent = Arc::new(Agent::new(folders));
     let serving = agent.clone();
     std::thread::spawn(move || serving.serve(&listener, &access.allow));
     let e = sleep::watch(|| agent.going_to_sleep(), || agent.awake());

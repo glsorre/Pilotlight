@@ -60,12 +60,13 @@ Starts after the core prototype works.
 | `core/src/config.rs` | What the relay and host agent configs share: `listen`, `allow`, and their checks |
 | `core/src/relay.rs` | The relay: its config, who may ask, and answering wake requests |
 | `core/src/host_agent.rs` | The host agent: its messages, who may connect, the sleep notice; also the Mac's side of the connection |
+| `core/src/server_builds.rs` | The VS Code Server builds on a host, read from the folder names |
 | `core/src/host_watch.rs` | One host over time: its checks, the connection to its agent, and "asleep" from the sleep notice |
 | `core/src/sleep.rs` | Linux only: hears about suspend and hibernate from logind |
 | `core/src/wake.rs` | Magic packet, one `tailscale ping`, commands with a time limit |
 | `core/src/wake_host.rs` | One wake of a host: home or away, waiting, keeping a Mac awake, its result |
 | `core/src/status.rs` | How the Mac reaches a host: ping and route parsing, classification; also the request to the relay |
-| `core/src/vscode.rs` | Local build, update check, server builds (spike code) |
+| `core/src/vscode.rs` | Local build, update check, warning (spike code) |
 | `core/src/bin/pilotlight.rs` | Client CLI: `wake <host>`, `status`, `agent <host>` and `vscode <host>` |
 | `core/src/bin/pilotlight-relay.rs` | Relay |
 | `core/src/bin/pilotlight-host-agent.rs` | Host agent |
@@ -74,7 +75,7 @@ Starts after the core prototype works.
 | `host-agent/` | Host agent setup steps, example config, service file |
 | `spike/` | Example client config, sandbox check, VS Code Server watcher |
 
-The host agent runs only on Linux and sends only the sleep notice so far. The spike still lists server builds over SSH. The spike code was written to be thrown away, so review it before building on it.
+The host agent runs only on Linux. It sends the sleep notice and the server builds; the app does not show the builds yet, only `pilotlight vscode` does. The spike code was written to be thrown away, so review it before building on it.
 
 Checks, as in CI:
 
@@ -112,7 +113,7 @@ Both spikes are done. Details are in `SPIKE-RESULTS.md`, which is git-ignored an
 - A `tailscale ping` can hang, so each one needs its own time limit.
 - The relay now runs in an amd64 Linux LXC on Proxmox, not on the Raspberry Pi.
 - No VS Code Server download was seen without a client update.
-- Dev Containers keep their server builds in the `vscode` volume, not in `~/.vscode-server`. Check both, and ignore `.staging-` directories.
+- Dev Containers keep their server builds in the `vscode` volume, not in `~/.vscode-server`. Check both, and ignore `.staging-` directories. With a normal Docker installation only root can read that volume, so the host agent reports "unknown".
 - VS Code's update endpoint says that an update exists, not that it has been downloaded.
 
 ## 8. How to work

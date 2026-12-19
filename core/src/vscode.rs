@@ -1,6 +1,7 @@
 //! VS Code update timing spike (AGENTS.md §2.3). Read-only: never touches the server binary.
 //! Throwaway code.
 
+use crate::server_builds::is_commit;
 use std::net::{TcpStream, ToSocketAddrs};
 use std::process::Command;
 use std::time::Duration;
@@ -26,10 +27,6 @@ pub fn json_str(text: &str, key: &str) -> Option<String> {
         let rest = rest.trim_start().strip_prefix('"')?;
         Some(rest[..rest.find('"')?].to_string())
     })
-}
-
-pub fn is_commit(s: &str) -> bool {
-    s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 #[derive(Debug)]
@@ -84,66 +81,6 @@ pub fn latest_update(b: &LocalBuild) -> Result<Option<(String, String)>, String>
     }
 }
 
-/// Commits of the VS Code Server builds in `ls -1` output (both layouts, header and junk lines ignored).
-pub fn parse_server_dirs(ls: &str) -> Vec<String> {
-    ls.lines()
-        // last path part, so `find` output (…/bin/linux-x64/<commit>) parses too
-        .map(|l| {
-            l.trim()
-                .rsplit('/')
-                .next()
-                .unwrap_or("")
-                .trim_start_matches("Stable-")
-        })
-        .filter(|l| is_commit(l))
-        .map(String::from)
-        .collect()
-}
-
-/// Runs a fixed command on the host. Returns (exit code, stdout, stderr); Err only when ssh itself fails.
-pub fn ssh_run(ssh_host: &str, cmd: &str) -> Result<(Option<i32>, String, String), String> {
-    let out = Command::new("ssh")
-        .args([
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "ConnectTimeout=5",
-            "--",
-            ssh_host,
-            cmd,
-        ])
-        .output()
-        .map_err(|e| format!("cannot run ssh: {e}"))?;
-    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-    if out.status.code() == Some(255) {
-        return Err(format!("ssh {ssh_host} failed: {stderr}"));
-    }
-    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
-    Ok((out.status.code(), stdout, stderr))
-}
-
-/// Lists Remote SSH server builds on the host. Read-only.
-pub fn host_servers(ssh_host: &str) -> Result<Vec<String>, String> {
-    // non-zero exit = ls missed one of the two dirs, which is normal.
-    let (_, out, _) = ssh_run(
-        ssh_host,
-        "ls -1 .vscode-server/cli/servers .vscode-server/bin",
-    )?;
-    Ok(parse_server_dirs(&out))
-}
-
-/// Lists Dev Containers server builds in the host's `vscode` volume. Read-only.
-/// Ok(None) = no such volume (Dev Containers not used).
-pub fn container_servers(ssh_host: &str) -> Result<Option<Vec<String>>, String> {
-    let cmd = "docker volume inspect vscode >/dev/null 2>&1 || exit 3; \
-        docker run --rm -v vscode:/vscode:ro alpine find /vscode/vscode-server/bin -mindepth 2 -maxdepth 2";
-    match ssh_run(ssh_host, cmd)? {
-        (Some(3), _, _) => Ok(None),
-        (Some(0), out, _) => Ok(Some(parse_server_dirs(&out))),
-        (_, _, err) => Err(format!("docker on {ssh_host} failed: {err}")),
-    }
-}
-
 pub fn on_home_lan(addr: &str) -> bool {
     addr.to_socket_addrs()
         .ok()
@@ -192,15 +129,6 @@ mod tests {
         assert_eq!(
             json_str(r#"{"a": "version", "version": "1.2"}"#, "version").as_deref(),
             Some("1.2")
-        );
-    }
-
-    #[test]
-    fn parses_ls_output() {
-        let ls = format!(".vscode-server/cli/servers:\nStable-{A}\nlru.json\n\n.vscode-server/bin:\n{B}\nnot-a-commit\nStable-{A}.staging-22b89a57-adaa\n/vscode/vscode-server/bin/linux-x64/{B}\n");
-        assert_eq!(
-            parse_server_dirs(&ls),
-            vec![A.to_string(), B.to_string(), B.to_string()]
         );
     }
 

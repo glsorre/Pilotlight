@@ -127,6 +127,20 @@ Set the host agent port in Settings first. Keep the main window open.
 | Mac asleep, then suspend the host, then wake the Mac | "Unreachable" | works, reported by Giuseppe (19 December 2026) |
 | Stop the agent, host awake | connection state as before, and the agent line gives the reason | not tested |
 
+## Server builds (issue #9)
+
+On the Mac, `pilotlight --config pilotlight.json vscode <host>` shows the builds that the host agent reports. On the host, `spike/watch-vscode-server.sh` lists them independently.
+
+| Case | Expected | Result |
+|---|---|---|
+| Remote SSH, the Mac's version installed | "ready", and the same number of builds as in the host's folders | not tested |
+| `pilotlight agent <host>` open during the first connection after a VS Code update | a new `ServerBuilds` message within about 35 s of the install | not tested |
+| Dev Containers, normal Docker | "unknown: the agent's account cannot read Docker's volumes" | not tested |
+| Dev Containers, rootless Docker or Podman | the same builds as in the `vscode` volume | not tested |
+| VS Code Insiders | its builds are found. The folder names are not confirmed on a host yet | not tested |
+| Older host agent | "Update the host agent" | not tested |
+| App from before this change, new host agent | "Host agent: connected" and "Asleep" work as before | not tested |
+
 ## Sandbox (issue #2)
 
 Command: `spike/sandbox-check/run.sh`.

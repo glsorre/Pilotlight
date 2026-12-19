@@ -1,6 +1,6 @@
 # Set up the host agent
 
-The host agent is a small program on each host. It tells your Mac that the host is awake, and when the host is about to suspend or hibernate. Without it, connection status and wake still work, but a sleeping host shows as "unreachable".
+The host agent is a small program on each host. It tells your Mac that the host is awake, when the host is about to suspend or hibernate, and which VS Code Server builds are installed. Without it, connection status and wake still work, but a sleeping host shows as "unreachable".
 
 It listens only on the host's Tailscale address, answers only the devices you list, and never acts on anything they send. It changes nothing on the host. It only holds back a suspend for a moment, 2 seconds at most, so that the message gets out.
 
@@ -105,6 +105,18 @@ The command line shows the single messages. In the Mac's checkout, with `"agent_
 ```sh
 cargo run --bin pilotlight -- agent laptop
 ```
+
+## Server builds
+
+The agent reports the builds that Remote SSH and Dev Containers installed for VS Code and VS Code Insiders. It reads only folder names, every 30 seconds while a Mac is connected. The app does not show them yet. To see them, run this in the Mac's checkout. The host needs `agent_port` and `lan_address` in `pilotlight.json`:
+
+```sh
+cargo run --bin pilotlight -- vscode laptop
+```
+
+- **Dev Containers are "unknown" on most Docker hosts.** Docker keeps its volumes where only root can read them. This is normal, and everything else works. With rootless Docker or Podman, the agent can read them.
+- It looks only in the default folders. Builds in a folder from `remote.SSH.serverInstallPath`, or in a moved Docker or Podman storage folder, do not show up.
+- It sees only the builds of the account that it runs as. Use the account that you connect with.
 
 ## Change or update it
 

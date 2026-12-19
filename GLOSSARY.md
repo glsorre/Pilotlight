@@ -31,6 +31,14 @@ Whether the Mac is on the home LAN or not.
 The message a host agent sends right before its host suspends or hibernates. Power off and reboot send none.
 _Avoid_: Sleep event, sleep signal
 
+**Server build**:
+One installed version of the VS Code Server on a host, named by its commit. Remote SSH and Dev Containers keep separate ones.
+_Avoid_: Server version, remote server
+
+**Pending update**:
+A VS Code update that exists but is not installed on the Mac. It may not be downloaded yet.
+_Avoid_: New version, available download
+
 **Asleep**:
 The state of a host that announced it was going to sleep and has not answered since.
 _Avoid_: Offline, down

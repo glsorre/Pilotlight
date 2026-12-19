@@ -1,7 +1,9 @@
-//! The host agent: tells the listed Macs that its host is awake, and when it goes to sleep.
+//! The host agent: tells the listed Macs that its host is awake, when it goes to sleep, and which
+//! VS Code Server builds it has.
 //! One JSON message per line, from the agent to the Mac only.
 
 use crate::config::{read, unknown_key, Access};
+use crate::server_builds::{EditorBuilds, Folders};
 use crate::settings::HostSettings;
 use crate::status::{limited, resolve};
 use serde::{Deserialize, Serialize};
@@ -19,6 +21,8 @@ const SILENCE: Duration = Duration::from_secs(12);
 /// How long the host's sleep may wait for the Macs. logind itself allows 5 s.
 const RECEIPT_LIMIT: Duration = Duration::from_secs(2);
 const CONNECT_LIMIT: Duration = Duration::from_secs(3);
+/// How often the agent looks for new VS Code Server builds, for each connected Mac.
+const READ_BUILDS: Duration = Duration::from_secs(30);
 const MAX_CONNECTIONS: usize = 8;
 const MAX_MESSAGE: u64 = 64 * 1024;
 
@@ -30,6 +34,10 @@ pub enum Message {
         protocol: u32,
     },
     Heartbeat,
+    /// Comes right after the hello, and again after each change.
+    ServerBuilds {
+        editors: Vec<EditorBuilds>,
+    },
     /// The host is about to suspend or hibernate. Always last.
     Sleep,
     /// From a newer agent.
@@ -50,6 +58,8 @@ fn parse_config(text: &str) -> Result<Access, String> {
 pub struct Agent {
     state: Mutex<State>,
     changed: Condvar,
+    /// None = does not report server builds.
+    folders: Option<Folders>,
 }
 
 #[derive(Default)]
@@ -62,6 +72,13 @@ struct State {
 }
 
 impl Agent {
+    pub fn new(folders: Folders) -> Agent {
+        Agent {
+            folders: Some(folders),
+            ..Default::default()
+        }
+    }
+
     /// Answers for as long as the program runs. `listener` is bound to the config's address.
     pub fn serve(self: &Arc<Agent>, listener: &TcpListener, allow: &[IpAddr]) {
         for stream in listener.incoming() {
@@ -130,9 +147,13 @@ impl Agent {
 
     fn talk_to_greeted(&self, stream: &TcpStream) -> &'static str {
         let mut next = Message::Hello { protocol: PROTOCOL };
+        let mut builds = self.folders.as_ref().map(BuildsReader::new);
         loop {
-            if send(stream, &next).is_err() {
-                return "disconnected";
+            let news = builds.as_mut().and_then(|b| b.news(Instant::now()));
+            for message in std::iter::once(next).chain(news) {
+                if send(stream, &message).is_err() {
+                    return "disconnected";
+                }
             }
             let state = self.lock();
             let wait = self
@@ -152,6 +173,37 @@ impl Agent {
 
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap()
+    }
+}
+
+/// What one Mac was told about the server builds.
+struct BuildsReader<'a> {
+    folders: &'a Folders,
+    read: Option<Instant>,
+    told: Option<Vec<EditorBuilds>>,
+}
+
+impl<'a> BuildsReader<'a> {
+    fn new(folders: &'a Folders) -> BuildsReader<'a> {
+        BuildsReader {
+            folders,
+            read: None,
+            told: None,
+        }
+    }
+
+    /// The message to send now, if there is one.
+    fn news(&mut self, now: Instant) -> Option<Message> {
+        if self.read.is_some_and(|t| now < t + READ_BUILDS) {
+            return None;
+        }
+        self.read = Some(now);
+        let editors = self.folders.read();
+        if self.told.as_ref() == Some(&editors) {
+            return None;
+        }
+        self.told = Some(editors.clone());
+        Some(Message::ServerBuilds { editors })
     }
 }
 
@@ -246,6 +298,25 @@ pub(crate) fn greet(address: &str) -> Result<(), End> {
     read_hello(&mut connect(address, SILENCE)?).map(|_| ())
 }
 
+/// Connects, and closes again once it has the server builds. The error is written for the user.
+pub fn server_builds(address: &str) -> Result<Vec<EditorBuilds>, String> {
+    let mut reader = connect(address, SILENCE).map_err(|end| end.to_string())?;
+    read_hello(&mut reader).map_err(|end| end.to_string())?;
+    loop {
+        match next_message(&mut reader) {
+            Ok(Some(Message::ServerBuilds { editors })) => return Ok(editors),
+            // The builds come before the first heartbeat.
+            Ok(Some(Message::Heartbeat)) => {
+                return Err("Update the host agent: it does not report server builds.".into())
+            }
+            Ok(Some(Message::Sleep)) => return Err(End::Sleep.to_string()),
+            Ok(Some(_)) => {}
+            Ok(None) => return Err(End::Lost("the host agent closed it".into()).to_string()),
+            Err(e) => return Err(End::Lost(reason(&e)).to_string()),
+        }
+    }
+}
+
 fn connect(address: &str, silence: Duration) -> Result<BufReader<TcpStream>, End> {
     let to = address.to_string();
     let connect = limited(move || {
@@ -324,6 +395,9 @@ fn next_message(reader: &mut impl BufRead) -> std::io::Result<Option<Message>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::server_builds::tests::{host, A};
+    use crate::server_builds::Builds;
+    use crate::test_dir::TestDir;
     use std::sync::mpsc::{channel, Receiver};
 
     const ME: &str = "127.0.0.1";
@@ -353,7 +427,11 @@ mod tests {
     }
 
     fn start(allow: &str) -> (Arc<Agent>, String) {
-        let agent = Arc::new(Agent::default());
+        start_agent(Agent::default(), allow)
+    }
+
+    fn start_agent(agent: Agent, allow: &str) -> (Arc<Agent>, String) {
+        let agent = Arc::new(agent);
         // Not a Tailscale address: the tests have none. `parse_config` is what refuses it.
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap().to_string();
@@ -428,6 +506,51 @@ mod tests {
         assert!(messages.recv_timeout(Duration::from_millis(300)).is_err());
         agent.awake();
         assert_eq!(messages.recv_timeout(SILENCE), Ok(HELLO));
+    }
+
+    #[test]
+    fn a_mac_gets_the_server_builds_after_the_hello() {
+        let dir = TestDir::new();
+        let build = format!("home/.vscode-server/cli/servers/Stable-{A}");
+        let (_, address) = start_agent(Agent::new(host(&dir, &[&build])), ME);
+        let editors = server_builds(&address).unwrap();
+        assert_eq!(editors[0].editor, "stable");
+        assert_eq!(editors[0].ssh, Builds::Known(vec![A.into()]));
+        let (messages, _) = mac(&address);
+        assert_eq!(messages.recv().unwrap(), HELLO);
+        assert_eq!(messages.recv().unwrap(), Message::ServerBuilds { editors });
+    }
+
+    #[test]
+    fn server_builds_are_sent_again_only_after_a_change() {
+        let dir = TestDir::new();
+        let folders = host(&dir, &[]);
+        let mut reader = BuildsReader::new(&folders);
+        let start = Instant::now();
+        assert!(reader.news(start).is_some());
+        assert_eq!(reader.news(start + READ_BUILDS), None, "no change");
+        host(&dir, &[&format!("home/.vscode-server/bin/{A}")]);
+        let soon = start + READ_BUILDS + Duration::from_secs(1);
+        assert_eq!(reader.news(soon), None, "too early to read again");
+        let Some(Message::ServerBuilds { editors }) = reader.news(start + READ_BUILDS * 2) else {
+            panic!("the new build is missing");
+        };
+        assert_eq!(editors[0].ssh, Builds::Known(vec![A.into()]));
+    }
+
+    #[test]
+    fn an_old_agent_without_server_builds_is_named() {
+        let text = "{\"type\":\"hello\",\"protocol\":1}\n{\"type\":\"heartbeat\"}\n";
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let fake = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.write_all(text.as_bytes()).unwrap();
+            stream
+        });
+        let e = server_builds(&address).unwrap_err();
+        assert!(e.contains("Update the host agent"), "{e}");
+        drop(fake.join());
     }
 
     #[test]
