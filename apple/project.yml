@@ -19,10 +19,16 @@ targets:
         embed: false
     entitlements:
       path: Pilotlight/Pilotlight.entitlements
+      # XcodeGen writes the file from this list.
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.network.client: true
     info:
       path: Pilotlight/Info.plist
       properties:
         CFBundleDisplayName: Pilotlight
+        # No Dock icon at launch: the app shows it while the main window is open.
+        LSUIElement: true
         LSApplicationCategoryType: public.app-category.productivity
         # Only true while the app uses no encryption beyond Apple's HTTPS.
         ITSAppUsesNonExemptEncryption: false

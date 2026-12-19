@@ -16,7 +16,7 @@ Command: `pilotlight --config pilotlight.json status`. An example file is in `sp
 | Same LAN, host suspended, no relay configured | host `unreachable`, home LAN `not confirmed` | as expected, 6.1 s (18 December 2026) |
 | Another VPN on, Tailscale on | the Tailscale state | not tested |
 | Another VPN on, Tailscale off, `outside_address` set | host `other VPN` | not tested |
-| Tailscale off, public `outside_address` set | host `internet` | not tested |
+| Tailscale off, public `outside_address` set | host `internet` | as expected in the app, reported by Giuseppe (19 December 2026) |
 | Another network with the same address range | not `LAN`, home LAN `not confirmed` | not tested |
 
 First run on the same LAN, 18 December 2026: `Tailscale relayed`, 3.6 s, after three pongs over DERP. It is not recorded whether the DERP block below was active. The check now looks longer for a direct path before it says "relayed". Not tested yet: the new version after a quiet period.
@@ -41,6 +41,27 @@ Tailscale 1.106.6, away from the relay's LAN. Not a substitute for the Mac.
 | Offline device, no SSH address | `unreachable` |
 
 One run with eight devices took 6.5 s. An offline device needs about that long, because three pings have to time out.
+
+## The app (issue #4)
+
+First run on the Mac, 19 December 2026, reported by Giuseppe: apart from the Settings problem below, "everything seems to work properly". He confirmed these cases: home LAN, phone hotspot, forced DERP, host suspended and internet. The macOS version and exact timings are not recorded.
+
+| Check | Expected | Result on the Mac |
+|---|---|---|
+| Each case in the first table above | the same state in the menu bar, the panel and the main window | right state for home LAN, phone hotspot, forced DERP, host suspended and internet (19 December 2026). Not recorded: whether all three places agreed. Other cases not tested |
+| Switch from Wi-Fi to a phone hotspot | new state within seconds | "seems to work properly", reported by Giuseppe (19 December 2026). Direct or relayed not recorded |
+| Wake the Mac | new state within seconds | as expected (19 December 2026) |
+| Forced DERP | `Tailscale relayed` after the first answer | `Tailscale relayed` (19 December 2026). Time not recorded |
+| Remove the DERP block while relayed | corrected to the direct state | "seems to work properly", reported by Giuseppe (19 December 2026) |
+| Open, then close the main window | Dock icon shows, then goes; the app keeps running | not tested |
+| Open Settings from the panel, with the main window closed | the window comes to the front | as expected (19 December 2026), since Settings became a normal window. Before that, it could not be opened |
+| Open Settings from the panel, with the main window open | the window comes to the front | not tested |
+| Close the main window while Settings is open | Settings stays visible | not tested |
+| Leave the app alone for 10 minutes, then change network | new state within seconds | "seems to work properly", reported by Giuseppe (19 December 2026) |
+| Save, quit, open again | hosts, relay and primary host are still there | not tested |
+| Settings, SSH login test on a Linux host with the key added | "Works", also the second time | the login works (19 December 2026). Second time not recorded |
+| Settings, relay test: relay on, relay program stopped, this Mac not allowed | works, then one message for each failure | not tested |
+| Open at login | off at first; on opens the app after a login | "seems to work properly", reported by Giuseppe (19 December 2026) |
 
 ## Sandbox (issue #2)
 
@@ -84,6 +105,6 @@ Command: `spike/sandbox-check/own-key.sh <ssh name>`. The sandboxed app creates 
 |---|---|---|---|
 | GitHub's macOS 15 runner, to itself | works | works | works |
 | The Mac, to itself, 18 December 2026 | works | works | works |
-| The Mac, to a Linux host | not tested | not tested | not tested |
+| The Mac, to a Linux host | works, in the app (19 December 2026) | works, in the app | not recorded |
 
 The Linux host used in these tests ignores `~/.ssh/authorized_keys`: its SSH server reads only a system file. So the setup steps cannot assume where a host keeps its allowed keys.

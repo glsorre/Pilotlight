@@ -1,0 +1,139 @@
+import SwiftUI
+
+extension Path {
+    var label: String {
+        switch self {
+        case .lan: "LAN"
+        case .tailscaleDirect: "Tailscale direct"
+        case .tailscaleRelayed: "Tailscale relayed"
+        case .otherVpn: "Other VPN"
+        case .internet: "Internet"
+        case .unreachable: "Unreachable"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .lan: "house"
+        case .tailscaleDirect: "bolt.horizontal"
+        case .tailscaleRelayed: "arrow.triangle.branch"
+        case .otherVpn: "lock.shield"
+        case .internet: "globe"
+        case .unreachable: "wifi.slash"
+        }
+    }
+}
+
+extension Status? {
+    var label: String { self?.path.label ?? "Checking…" }
+    var symbol: String { self?.path.symbol ?? "ellipsis.circle" }
+}
+
+struct MenuBarIcon: View {
+    let host: HostSettings?
+    let status: Status?
+
+    var body: some View {
+        if let host {
+            Image(systemName: status.symbol)
+                .accessibilityLabel("Pilotlight, \(host.name): \(status.label)")
+        } else {
+            Image(systemName: "questionmark.circle")
+                .accessibilityLabel("Pilotlight, no hosts")
+        }
+    }
+}
+
+struct HostRow: View {
+    let host: HostSettings
+    let status: Status?
+
+    var body: some View {
+        HStack {
+            Image(systemName: status.symbol).frame(width: 20)
+            Text(host.name)
+            Spacer()
+            Text(status.label).foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// What the menu-bar icon opens.
+struct PanelView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let error = model.loadError {
+                Text(error).foregroundStyle(.red)
+            } else if model.settings.hosts.isEmpty {
+                Text("No hosts yet. Add one in Settings.").foregroundStyle(.secondary)
+            }
+            ForEach(model.settings.hosts, id: \.id) { host in
+                HostRow(host: host, status: model.statuses[host.id])
+            }
+            Divider()
+            // Without a Dock icon the app is not active, and its windows would open behind others.
+            Button("Open Pilotlight") {
+                NSApp.activate(ignoringOtherApps: true)
+                openWindow(id: MainView.windowID)
+            }
+            Button("Settings") {
+                NSApp.activate(ignoringOtherApps: true)
+                openWindow(id: SettingsView.windowID)
+            }
+            Button("Quit Pilotlight") { NSApp.terminate(nil) }
+        }
+        .buttonStyle(.borderless)
+        .padding(12)
+        .frame(width: 280)
+    }
+}
+
+struct MainView: View {
+    static let windowID = "main"
+    @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
+    @State private var selection: String?
+
+    private var selected: HostSettings? {
+        model.settings.hosts.first { $0.id == selection } ?? model.primaryHost
+    }
+
+    var body: some View {
+        NavigationSplitView {
+            List(model.settings.hosts, id: \.id, selection: $selection) { host in
+                Label(host.name, systemImage: model.statuses[host.id].symbol)
+            }
+            .navigationSplitViewColumnWidth(min: 160, ideal: 200)
+        } detail: {
+            if let host = selected {
+                let status = model.statuses[host.id]
+                ContentUnavailableView {
+                    Label(status.label, systemImage: status.symbol)
+                } description: {
+                    Text(status?.detail ?? "").textSelection(.enabled)
+                }
+                .navigationTitle(host.name)
+            } else {
+                ContentUnavailableView {
+                    Label("No hosts", systemImage: "questionmark.circle")
+                } description: {
+                    Text(model.loadError ?? "Add a host to see how this Mac reaches it.")
+                } actions: {
+                    Button("Open Settings") { openWindow(id: SettingsView.windowID) }
+                }
+            }
+        }
+        .frame(minWidth: 520, minHeight: 300)
+        // The Dock icon shows only while this window is open.
+        .onAppear {
+            selection = selection ?? model.primaryHost?.id
+            NSApp.setActivationPolicy(.regular)
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        .onDisappear { NSApp.setActivationPolicy(.accessory) }
+    }
+}

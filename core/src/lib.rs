@@ -6,12 +6,6 @@ pub mod status;
 pub mod vscode;
 pub mod wake;
 
-/// Used by the scaffold app until it has a real window.
-#[uniffi::export]
-pub fn greet(name: String) -> String {
-    format!("Hello, {name}! (from Rust)")
-}
-
 /// The text is written for the user.
 #[derive(Debug, uniffi::Error)]
 #[uniffi(flat_error)]
