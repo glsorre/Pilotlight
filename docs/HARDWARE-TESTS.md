@@ -44,24 +44,24 @@ One run with eight devices took 6.5 s. An offline device needs about that long, 
 
 ## The app (issue #4)
 
-First run on the Mac, 19 December 2026, reported by Giuseppe: apart from the Settings problem below, "everything seems to work properly". He confirmed these cases: home LAN, phone hotspot, forced DERP, host suspended and internet. The macOS version and the timings are not recorded.
+First run on the Mac, 19 December 2026, reported by Giuseppe: apart from the Settings problem below, "everything seems to work properly". He confirmed these cases: home LAN, phone hotspot, forced DERP, host suspended and internet. The macOS version and exact timings are not recorded.
 
 | Check | Expected | Result on the Mac |
 |---|---|---|
 | Each case in the first table above | the same state in the menu bar, the panel and the main window | right state for home LAN, phone hotspot, forced DERP, host suspended and internet (19 December 2026). Not recorded: whether all three places agreed. Other cases not tested |
-| Switch from Wi-Fi to a phone hotspot | new state within seconds | right state (19 December 2026). Time, and direct or relayed, not recorded |
+| Switch from Wi-Fi to a phone hotspot | new state within seconds | "seems to work properly", reported by Giuseppe (19 December 2026). Direct or relayed not recorded |
 | Wake the Mac | new state within seconds | as expected (19 December 2026) |
 | Forced DERP | `Tailscale relayed` after the first answer | `Tailscale relayed` (19 December 2026). Time not recorded |
-| Remove the DERP block while relayed | corrected to the direct state | not tested |
+| Remove the DERP block while relayed | corrected to the direct state | "seems to work properly", reported by Giuseppe (19 December 2026) |
 | Open, then close the main window | Dock icon shows, then goes; the app keeps running | not tested |
 | Open Settings from the panel, with the main window closed | the window comes to the front | as expected (19 December 2026), since Settings became a normal window. Before that, it could not be opened |
 | Open Settings from the panel, with the main window open | the window comes to the front | not tested |
 | Close the main window while Settings is open | Settings stays visible | not tested |
-| Leave the app alone for 10 minutes, then change network | new state within seconds | not tested |
+| Leave the app alone for 10 minutes, then change network | new state within seconds | "seems to work properly", reported by Giuseppe (19 December 2026) |
 | Save, quit, open again | hosts, relay and primary host are still there | not tested |
 | Settings, SSH login test on a Linux host with the key added | "Works", also the second time | the login works (19 December 2026). Second time not recorded |
 | Settings, relay test: relay on, relay program stopped, this Mac not allowed | works, then one message for each failure | not tested |
-| Open at login | off at first; on opens the app after a login | not tested |
+| Open at login | off at first; on opens the app after a login | "seems to work properly", reported by Giuseppe (19 December 2026) |
 
 ## Sandbox (issue #2)
 
