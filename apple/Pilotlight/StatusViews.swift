@@ -63,7 +63,6 @@ struct HostRow: View {
 struct PanelView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
-    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -83,7 +82,7 @@ struct PanelView: View {
             }
             Button("Settings") {
                 NSApp.activate(ignoringOtherApps: true)
-                openSettings()
+                openWindow(id: SettingsView.windowID)
             }
             Button("Quit Pilotlight") { NSApp.terminate(nil) }
         }
@@ -96,6 +95,7 @@ struct PanelView: View {
 struct MainView: View {
     static let windowID = "main"
     @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
     @State private var selection: String?
 
     private var selected: HostSettings? {
@@ -123,7 +123,7 @@ struct MainView: View {
                 } description: {
                     Text(model.loadError ?? "Add a host to see how this Mac reaches it.")
                 } actions: {
-                    SettingsLink { Text("Open Settings") }
+                    Button("Open Settings") { openWindow(id: SettingsView.windowID) }
                 }
             }
         }

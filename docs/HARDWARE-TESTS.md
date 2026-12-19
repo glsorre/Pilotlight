@@ -44,6 +44,8 @@ One run with eight devices took 6.5 s. An offline device needs about that long, 
 
 ## The app (issue #4)
 
+First run on the Mac, 19 December 2026, reported by Giuseppe: apart from the Settings problem below, "everything seems to work properly". Which cases were run and the macOS version are not recorded, so the other rows stay "not tested".
+
 | Check | Expected | Result on the Mac |
 |---|---|---|
 | Each case in the first table above | the same state in the menu bar, the panel and the main window | not tested |
@@ -52,11 +54,12 @@ One run with eight devices took 6.5 s. An offline device needs about that long, 
 | Forced DERP | `Tailscale relayed` after the first answer | not tested |
 | Remove the DERP block while relayed | corrected to the direct state | not tested |
 | Open, then close the main window | Dock icon shows, then goes; the app keeps running | not tested |
-| Open Settings from the panel, with the main window closed, then open | the window comes to the front | not tested |
+| Open Settings from the panel, with the main window closed | the window comes to the front | **failed**: Settings could not be opened (19 December 2026). Settings is now a normal window; the new version is not tested |
+| Open Settings from the panel, with the main window open | the window comes to the front | not tested |
 | Close the main window while Settings is open | Settings stays visible | not tested |
 | Leave the app alone for 10 minutes, then change network | new state within seconds | not tested |
 | Save, quit, open again | hosts, relay and primary host are still there | not tested |
-| Settings, SSH login test on a Linux host with the key added | "Works", also the second time | not tested |
+| Settings, SSH login test on a Linux host with the key added | "Works", also the second time | the login works (19 December 2026). Second time not recorded |
 | Settings, relay test: relay on, relay program stopped, this Mac not allowed | works, then one message for each failure | not tested |
 | Open at login | off at first; on opens the app after a login | not tested |
 
@@ -102,6 +105,6 @@ Command: `spike/sandbox-check/own-key.sh <ssh name>`. The sandboxed app creates 
 |---|---|---|---|
 | GitHub's macOS 15 runner, to itself | works | works | works |
 | The Mac, to itself, 18 December 2026 | works | works | works |
-| The Mac, to a Linux host | not tested | not tested | not tested |
+| The Mac, to a Linux host | works, in the app (19 December 2026) | works, in the app | not recorded |
 
 The Linux host used in these tests ignores `~/.ssh/authorized_keys`: its SSH server reads only a system file. So the setup steps cannot assume where a host keeps its allowed keys.

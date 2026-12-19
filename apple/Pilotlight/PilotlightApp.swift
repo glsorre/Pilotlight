@@ -4,6 +4,7 @@ import SwiftUI
 struct PilotlightApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var model = AppModel()
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
         // First, because an app whose first scene is a Window quits when that window closes.
@@ -18,8 +19,16 @@ struct PilotlightApp: App {
             MainView().environment(model)
         }
 
-        Settings {
+        // Not a `Settings` scene: the menu-bar panel cannot open that while the main window is closed.
+        Window("Pilotlight Settings", id: SettingsView.windowID) {
             SettingsView().environment(model)
+        }
+        .windowResizability(.contentSize)
+        .commandsReplaced {
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") { openWindow(id: SettingsView.windowID) }
+                    .keyboardShortcut(",")
+            }
         }
     }
 }

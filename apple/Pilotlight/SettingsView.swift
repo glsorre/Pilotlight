@@ -2,6 +2,7 @@ import ServiceManagement
 import SwiftUI
 
 struct SettingsView: View {
+    static let windowID = "settings"
     @Environment(AppModel.self) private var model
     @State private var draft = AppSettings(tailscale: nil, hosts: [], primaryHost: nil, relay: nil)
     @State private var saveError: String?
@@ -30,7 +31,10 @@ struct SettingsView: View {
             .padding()
         }
         .frame(width: 640, height: 520)
-        .onAppear { revert() }
+        .onAppear {
+            revert()
+            NSApp.activate(ignoringOtherApps: true)
+        }
     }
 
     private func revert() {
