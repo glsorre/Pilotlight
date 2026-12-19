@@ -58,7 +58,27 @@ sudo nano /etc/pilotlight/host-agent.conf
 | `listen` | The host's Tailscale address, from `tailscale ip -4` on the host, and a port: `100.64.0.3:7778` |
 | `allow` | Your Mac's Tailscale address, from the Tailscale menu on the Mac. One line for each device |
 
-## 4. Start it
+## 4. Open the port in the firewall
+
+Skip this if the host has no firewall. `systemctl is-active firewalld ufw` shows which one runs.
+
+With firewalld, the default on Fedora (replace `7778` if your `listen` line has another port):
+
+```sh
+ZONE=$(sudo firewall-cmd --get-zone-of-interface=tailscale0 2>/dev/null || sudo firewall-cmd --get-default-zone)
+sudo firewall-cmd --permanent --zone="$ZONE" --add-port=7778/tcp
+sudo firewall-cmd --reload
+```
+
+With ufw:
+
+```sh
+sudo ufw allow in on tailscale0 to any port 7778 proto tcp
+```
+
+The agent still listens only on the Tailscale address and answers only the devices in its `allow` lines.
+
+## 5. Start it
 
 The name after the `@` is the account that the agent runs as. `$USER` is yours, so run this without `sudo -i`:
 
@@ -70,7 +90,7 @@ systemctl status pilotlight-host-agent@$USER
 
 The status must say `active (running)`, and the log `listening on 100.…`. `systemd-inhibit --list` must show a line with `Pilotlight`, `sleep` and `delay`. The agent now also starts when the host starts.
 
-## 5. Try it from the Mac
+## 6. Try it from the Mac
 
 The app does not use the agent yet, but the command line does. In the Mac's checkout, with `"agent_port": 7778` added to the host in `pilotlight.json`:
 
@@ -97,4 +117,4 @@ It prints `Hello`, then a `Heartbeat` every 5 seconds. Suspend the host: it must
 | `cannot hear from logind` | The host does not use systemd-logind, or its policy does not let this account delay sleep |
 | `refused: not in the allow list` | Add that address as an `allow` line if it is your device |
 | `did not confirm the sleep notice` | The network went down first, or the Mac was asleep |
-| The Mac prints `cannot be reached`, and the log shows no connection | A firewall on the host may block the port. With firewalld: `sudo firewall-cmd --permanent --add-port=7778/tcp && sudo firewall-cmd --reload`. With ufw: `sudo ufw allow in on tailscale0 to any port 7778 proto tcp` |
+| The Mac prints `Connection refused`, but the agent runs and its log shows no connection | The firewall blocks the port: see step 4. Or the host's name leads to its LAN address on the Mac: use the Tailscale address as `tailnet_name` |
