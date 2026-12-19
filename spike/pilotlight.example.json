@@ -7,7 +7,8 @@
       "lan_address": "192.168.1.10",
       "mac_address": "aa:bb:cc:dd:ee:01",
       "ssh_name": "me@laptop",
-      "outside_address": "home.example.com:22"
+      "outside_address": "home.example.com:22",
+      "agent_port": 7778
     },
     { "id": "2", "name": "mac", "tailnet_name": "my-mac", "ssh_name": "me@my-mac", "is_mac": true }
   ],

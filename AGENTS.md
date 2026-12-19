@@ -57,18 +57,23 @@ Starts after the core prototype works.
 |---|---|
 | `core/src/settings.rs` | The client's settings: hosts and relay, one JSON file |
 | `core/src/ssh.rs` | Pilotlight's own SSH key, the login check, and keeping a Mac awake |
+| `core/src/config.rs` | What the relay and host agent configs share: `listen`, `allow`, and their checks |
 | `core/src/relay.rs` | The relay: its config, who may ask, and answering wake requests |
+| `core/src/host_agent.rs` | The host agent: its messages, who may connect, the sleep notice; also the Mac's side of the connection |
+| `core/src/sleep.rs` | Linux only: hears about suspend and hibernate from logind |
 | `core/src/wake.rs` | Magic packet, one `tailscale ping`, commands with a time limit |
 | `core/src/wake_host.rs` | One wake of a host: home or away, waiting, keeping a Mac awake, its result |
 | `core/src/status.rs` | How the Mac reaches a host: ping and route parsing, classification; also the request to the relay |
 | `core/src/vscode.rs` | Local build, update check, server builds (spike code) |
-| `core/src/bin/pilotlight.rs` | Client CLI: `wake <host>`, `status` and `vscode <host>` |
+| `core/src/bin/pilotlight.rs` | Client CLI: `wake <host>`, `status`, `agent <host>` and `vscode <host>` |
 | `core/src/bin/pilotlight-relay.rs` | Relay |
+| `core/src/bin/pilotlight-host-agent.rs` | Host agent |
 | `apple/` | SwiftUI app: menu-bar panel, main window, Settings; XcodeGen makes the Xcode project |
 | `relay/` | Relay setup steps, example config, service file |
+| `host-agent/` | Host agent setup steps, example config, service file |
 | `spike/` | Example client config, sandbox check, VS Code Server watcher |
 
-The host agent does not exist yet: the spike lists server builds over SSH. The spike code was written to be thrown away, so review it before building on it.
+The host agent runs only on Linux and sends only the sleep notice so far. The app does not use it yet, and the spike lists server builds over SSH. The spike code was written to be thrown away, so review it before building on it.
 
 Checks, as in CI:
 
@@ -85,7 +90,7 @@ The app builds only on macOS: see `README.md`. Cross-compile tasks are in `mise.
 ## 5. Hard rules
 
 - **Relay trust boundary.** The relay listens only on its Tailscale address, accepts requests only from the owner's tailnet peers, and only wakes MAC addresses in its own config. It never takes a MAC address from the request. No shell built from request input.
-- **Host agent trust boundary.** The agent is read-only: it reports state and never changes the host. It has the same network limits as the relay: its Tailscale address only, the owner's peers only, no shell built from request input.
+- **Host agent trust boundary.** The agent is read-only: it reports state and never changes the host. One exception: it may hold a logind *delay* lock, so that its sleep notice gets out before the host sleeps (2 s at most). It only pushes messages and never acts on what it receives. It has the same network limits as the relay: its Tailscale address only, the owner's peers only, no shell built from request input.
 - **Never touch the VS Code Server binary.** Do not download, bundle, pre-stage, pin, patch or fake the version of Microsoft's VS Code Server. Its licence forbids working around its limits and using it with other clients. Reading which server builds are installed on the host is fine.
 - **Observe, do not change** the user's network: no route, DNS or VPN changes.
 - **Nothing leaves the user's devices and tailnet.** No Flatlock server, no telemetry, no accounts. The one outside request is the check against VS Code's own update endpoint. Ask Giuseppe before adding another.

@@ -1,0 +1,21 @@
+# Setup steps: host-agent/README.md. The name after the @ is the account that the agent runs as.
+[Unit]
+Description=Pilotlight host agent
+After=tailscaled.service network-online.target
+Wants=network-online.target
+
+[Service]
+User=%i
+ExecStart=/usr/local/bin/pilotlight-host-agent --config /etc/pilotlight/host-agent.conf
+# Tries again until Tailscale has the address that the agent listens on.
+Restart=on-failure
+RestartSec=5
+# Wrong config: trying again does not help.
+RestartPreventExitStatus=2
+# The agent only reads.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+
+[Install]
+WantedBy=multi-user.target
