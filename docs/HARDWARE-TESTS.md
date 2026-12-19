@@ -63,6 +63,24 @@ First run on the Mac, 19 December 2026, reported by Giuseppe: apart from the Set
 | Settings, relay test: relay on, relay program stopped, this Mac not allowed | works, then one message for each failure | not tested |
 | Open at login | off at first; on opens the app after a login | "seems to work properly", reported by Giuseppe (19 December 2026) |
 
+## Wake (issue #5)
+
+In the app, or with `pilotlight --config pilotlight.json wake <host>`. The command line uses your own SSH setup, the app uses Pilotlight's key. For a Mac host, turn on "This host is a Mac" in Settings (`"is_mac": true` in the file). Before the app's first wake at home, macOS may ask to allow the local network.
+
+| Case | Expected | Result on the Mac |
+|---|---|---|
+| Home, Linux host suspended, by cable | "This Mac sent the wake packet", then "is up" | wake from home works in the app, reported by Giuseppe (19 December 2026). Sleep state, connection, message and time not recorded |
+| Home, Mac host asleep, on Wi-Fi, AC power | the same, and it stays awake | not tested: no Mac host available |
+| Home, Mac host asleep, on a cable, with the MAC address of the cable's interface | the same | not tested: no Mac host available |
+| Away, relay on, Linux host suspended | "The relay sent the wake packet", then "is up" | wake from away through the relay works, reported by Giuseppe (19 December 2026). Sleep state, connection, message and time not recorded |
+| Away, relay on, Mac host asleep | the same, and it stays awake | not tested: no Mac host available |
+| Away, relay program stopped | "The relay cannot be reached, and the direct attempt got no answer" after 3 minutes | works, reported by Giuseppe (19 December 2026). Exact message and time not recorded |
+| Home, host unplugged | "did not answer within 180 seconds" | works, reported by Giuseppe (19 December 2026). Exact message and time not recorded |
+| Mac host asleep, SSH name removed from its settings | "went back to sleep" | not tested: no Mac host available |
+| Cancel while waiting | the progress goes away at once, no notification | not tested |
+| Result with the main window in front, then with another app in front | no notification, then one | "notifications work", reported by Giuseppe (19 December 2026). Not recorded: whether none showed with the main window in front |
+| Local network not allowed for Pilotlight, home, no relay | a message that names the Local Network setting | not tested |
+
 ## Sandbox (issue #2)
 
 Command: `spike/sandbox-check/run.sh`.

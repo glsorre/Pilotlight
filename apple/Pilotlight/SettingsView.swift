@@ -92,7 +92,7 @@ private struct HostsTab: View {
     private func add() {
         let host = HostSettings(
             id: UUID().uuidString, name: "", tailnetName: "", lanAddress: nil, macAddress: nil,
-            sshName: nil, outsideAddress: nil)
+            sshName: nil, outsideAddress: nil, isMac: false)
         draft.hosts.append(host)
         selection = host.id
     }
@@ -118,6 +118,11 @@ private struct HostForm: View {
                 TextField("SSH name", text: optional($host.sshName), prompt: Text("user@laptop"))
                 TextField("SSH address outside Tailscale", text: optional($host.outsideAddress),
                           prompt: Text("home.example.com:22"))
+                Toggle("This host is a Mac", isOn: $host.isMac)
+            } footer: {
+                if host.isMac {
+                    Text("After a wake, Pilotlight uses the SSH name to keep this Mac awake. A Mac on battery may not wake.")
+                }
             }
             Section("Test") {
                 TestButton(title: "Connection") { [host, tailscale] in

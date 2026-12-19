@@ -5,6 +5,7 @@ pub mod ssh;
 pub mod status;
 pub mod vscode;
 pub mod wake;
+pub mod wake_host;
 
 /// The text is written for the user.
 #[derive(Debug, uniffi::Error)]

@@ -29,6 +29,8 @@ targets:
         CFBundleDisplayName: Pilotlight
         # No Dock icon at launch: the app shows it while the main window is open.
         LSUIElement: true
+        # macOS asks the user before the app may send a wake packet on the local network.
+        NSLocalNetworkUsageDescription: Pilotlight sends wake packets to your hosts on the home LAN.
         LSApplicationCategoryType: public.app-category.productivity
         # Only true while the app uses no encryption beyond Apple's HTTPS.
         ITSAppUsesNonExemptEncryption: false

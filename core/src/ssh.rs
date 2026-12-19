@@ -45,9 +45,22 @@ pub fn check_ssh(folder: String, ssh_name: String) -> Result<(), CoreError> {
     if !is_argument(&ssh_name) {
         return Err("The SSH name is missing or wrong.".to_string().into());
     }
+    run(ssh_command(Some(&folder)), &ssh_name, "true")?;
+    Ok(())
+}
+
+/// Makes a Mac that a wake packet woke stay awake: `-u` acts as a user, which also turns the
+/// display on. `folder` None = the user's own SSH setup, for the command line.
+pub(crate) fn keep_awake(folder: Option<&str>, ssh_name: &str) -> Result<(), String> {
+    run(ssh_command(folder), ssh_name, "caffeinate -u -t 1")
+}
+
+fn ssh_command(folder: Option<&str>) -> Command {
     let mut cmd = Command::new("/usr/bin/ssh");
+    cmd.args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]);
+    let Some(folder) = folder else { return cmd };
     // No personal config, keys, agent or known hosts.
-    cmd.args(["-F", "/dev/null", "-i", &key_path(&folder)]);
+    cmd.args(["-F", "/dev/null", "-i", &key_path(folder)]);
     for option in [
         "IdentitiesOnly=yes",
         "IdentityAgent=none",
@@ -56,12 +69,15 @@ pub fn check_ssh(folder: String, ssh_name: String) -> Result<(), CoreError> {
         &format!("UserKnownHostsFile=\"{folder}/known_hosts\""),
         // Trust the host's key the first time, refuse a changed one.
         "StrictHostKeyChecking=accept-new",
-        "BatchMode=yes",
-        "ConnectTimeout=5",
     ] {
         cmd.args(["-o", option]);
     }
-    cmd.args(["--", &ssh_name, "true"]);
+    cmd
+}
+
+/// `command` is fixed text, never input.
+fn run(mut cmd: Command, ssh_name: &str, command: &str) -> Result<(), String> {
+    cmd.args(["--", ssh_name, command]);
     let out = run_limited(&mut cmd, SSH_LIMIT)
         .map_err(|e| format!("cannot run ssh: {e}"))?
         .ok_or_else(|| format!("{ssh_name}: ssh did not finish in time"))?;
@@ -70,7 +86,7 @@ pub fn check_ssh(folder: String, ssh_name: String) -> Result<(), CoreError> {
     }
     let text = String::from_utf8_lossy(&out.stderr);
     // ssh names the host itself.
-    Err(format!("SSH login failed: {}", text.trim()).into())
+    Err(format!("SSH login failed: {}", text.trim()))
 }
 
 fn key_path(folder: &str) -> String {
