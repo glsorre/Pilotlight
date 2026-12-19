@@ -23,10 +23,10 @@ On the relay, run `uname -m` and pick the target:
 | `aarch64` | `aarch64-unknown-linux-musl` |
 | `armv7l` | `armv7-unknown-linux-musleabihf` |
 
-In the devcontainer, in the root of the repository:
+In the devcontainer, in the root of the repository, with your target from the table in the first line:
 
 ```sh
-TARGET=x86_64-unknown-linux-musl   # from the table
+TARGET=x86_64-unknown-linux-musl
 rustup target add $TARGET
 cargo zigbuild --release --bin pilotlight-relay --target $TARGET
 ```
@@ -81,7 +81,13 @@ The status must say `active (running)`, and the log `listening on 100.…`. The 
 
 ## 5. Connect the app
 
-In Pilotlight on the Mac, open Settings → Relay, enter the address from the `listen` line and press the test button. The test wakes nothing. Then suspend a host, take the Mac off the home LAN, for example with a phone hotspot, and press Wake.
+In Pilotlight on the Mac, open Settings:
+
+1. **Hosts:** add each host, if it is not there yet. Its name must be the same as in the relay's config.
+2. **Relay:** enter the address from the `listen` line, with the port, and press **Test**. The test wakes nothing.
+3. Press **Save**. Without it, Wake does not use the relay.
+
+Then try it: suspend a host and take the Mac off the home LAN, for example with a phone hotspot. When Pilotlight shows the host as unreachable, press **Wake**.
 
 ## Change or update it
 

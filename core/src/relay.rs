@@ -8,6 +8,8 @@ use std::time::Duration;
 
 /// In bytes, with the line end.
 const MAX_REQUEST: usize = 64;
+/// The client explains this answer to the user.
+pub(crate) const UNKNOWN_HOST: &str = "unknown host";
 const READ_LIMIT: Duration = Duration::from_secs(2);
 const DEFAULT_BROADCAST: &str = "255.255.255.255:9";
 
@@ -31,7 +33,7 @@ impl RelayConfig {
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
-            let mut read_line = || {
+            let mut parse_line = || {
                 let (key, value) = line.split_once('=').ok_or("expected key = value")?;
                 let value = value.trim();
                 match key.split_whitespace().collect::<Vec<_>>()[..] {
@@ -55,7 +57,7 @@ impl RelayConfig {
                     _ => Err(format!("unknown key {:?}", key.trim())),
                 }
             };
-            read_line().map_err(|e| format!("line {}: {e}", n + 1))?;
+            parse_line().map_err(|e| format!("line {}: {e}", n + 1))?;
         }
         if allow.is_empty() {
             return Err("there is no allow line, so nobody could use the relay".into());
@@ -120,8 +122,8 @@ fn parse_broadcast(value: &str) -> Result<SocketAddrV4, String> {
 }
 
 /// Answers requests for as long as the program runs. `listener` is bound to `cfg.listen`.
-// shortcut: one request at a time, so a stuck client blocks the others for `READ_LIMIT`. Fine for
-// one owner.
+// shortcut: one request at a time, so a stuck peer blocks the others for `READ_LIMIT`, or longer if
+// it sends byte by byte. Only allowed peers can do that, so it is fine for one owner.
 pub fn serve(listener: &TcpListener, cfg: &RelayConfig) {
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
@@ -160,8 +162,7 @@ fn requested_mac(line: &str, cfg: &RelayConfig) -> Result<[u8; 6], String> {
         return Err("expected: wake <host>".into());
     };
     let host = cfg.hosts.iter().find(|(n, _)| n == name);
-    // The client knows this text: see `wake_host.rs`.
-    host.map(|(_, mac)| *mac).ok_or("unknown host".into())
+    host.map(|(_, mac)| *mac).ok_or(UNKNOWN_HOST.into())
 }
 
 #[cfg(test)]
@@ -233,7 +234,7 @@ mod tests {
 
     /// Runs a relay that allows `allow`, sends it one request and returns the answer (None =
     /// refused without one) and the packet it sent, if any.
-    fn request(allow: &str, request: &str) -> (Option<String>, Option<Vec<u8>>) {
+    fn ask(allow: &str, request: &str) -> (Option<String>, Option<Vec<u8>>) {
         let lan = UdpSocket::bind("127.0.0.1:0").unwrap();
         // A packet on loopback is there as soon as it is sent, and it is sent before the answer.
         lan.set_nonblocking(true).unwrap();
@@ -264,7 +265,7 @@ mod tests {
 
     #[test]
     fn wakes_a_configured_host_for_an_allowed_peer() {
-        let (answer, packet) = request(ME, "wake laptop");
+        let (answer, packet) = ask(ME, "wake laptop");
         assert_eq!(answer.as_deref(), Some("ok"));
         let mut expected = vec![0xff; 6];
         expected.extend([0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0x0f].repeat(16));
@@ -273,7 +274,7 @@ mod tests {
 
     #[test]
     fn refuses_a_peer_that_is_not_allowed() {
-        assert_eq!(request("100.64.0.2", "wake laptop"), (None, None));
+        assert_eq!(ask("100.64.0.2", "wake laptop"), (None, None));
     }
 
     #[test]
@@ -289,7 +290,7 @@ mod tests {
             ("test", "err expected: wake <host>"),
             ("", "err expected: wake <host>"),
         ] {
-            let (answer, packet) = request(ME, text);
+            let (answer, packet) = ask(ME, text);
             assert_eq!(answer.as_deref(), Some(expected), "{text:?}");
             assert_eq!(packet, None, "{text:?}");
         }
