@@ -1,6 +1,7 @@
-//! Wake-from-away spike: relay config, magic packet, relay request check, tailnet wait.
+//! Relay config, magic packet, relay request check, and running commands with a time limit.
 
-use std::net::{IpAddr, UdpSocket};
+use socket2::{Domain, Socket, Type};
+use std::net::{IpAddr, ToSocketAddrs};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
@@ -86,10 +87,13 @@ pub fn handle_request(line: &str, cfg: &RelayConfig) -> Result<[u8; 6], String> 
     }
 }
 
-pub fn send_packet(mac: &[u8; 6], broadcast: &str) -> std::io::Result<()> {
-    let sock = UdpSocket::bind("0.0.0.0:0")?;
-    sock.set_broadcast(true)?;
-    sock.send_to(&magic_packet(mac), broadcast)?;
+pub fn send_packet(mac: &[u8; 6], broadcast: impl ToSocketAddrs) -> std::io::Result<()> {
+    let to = broadcast.to_socket_addrs()?.next();
+    let to = to.ok_or(std::io::ErrorKind::NotFound)?;
+    // Not `UdpSocket`, which always binds: the sandbox check on the Mac sent without binding.
+    let socket = Socket::new(Domain::for_address(to), Type::DGRAM, None)?;
+    socket.set_broadcast(true)?;
+    socket.send_to(&magic_packet(mac), &to.into())?;
     Ok(())
 }
 
@@ -120,7 +124,7 @@ pub fn run_limited(cmd: &mut Command, limit: Duration) -> std::io::Result<Option
 }
 
 /// One `tailscale ping`, killed if it outlives its own --timeout (the CLI can hang).
-fn ping_once(tailscale: &str, name: &str) -> Result<(bool, String), String> {
+pub(crate) fn ping_once(tailscale: &str, name: &str) -> Result<(bool, String), String> {
     // --until-direct=false: a DERP pong also counts as awake.
     let mut cmd = tailscale_cmd(tailscale);
     cmd.args(["ping", "-c", "1", "--timeout", "2s"]);
@@ -141,36 +145,6 @@ fn ping_once(tailscale: &str, name: &str) -> Result<(bool, String), String> {
     Ok((out.status.success(), text.trim().to_string()))
 }
 
-/// Polls `tailscale ping` until a pong or timeout. Returns elapsed time and the pong text.
-pub fn wait_for_tailnet(
-    tailscale: &str,
-    name: &str,
-    timeout: Duration,
-) -> Result<(Duration, String), String> {
-    let start = Instant::now();
-    let mut last = String::new();
-    let mut reported = Instant::now();
-    while start.elapsed() < timeout {
-        let (ok, text) = ping_once(tailscale, name)?;
-        if ok {
-            return Ok((start.elapsed(), text));
-        }
-        last = text;
-        if reported.elapsed() >= Duration::from_secs(10) {
-            println!(
-                "  waiting for {name} ({}s): {last}",
-                start.elapsed().as_secs()
-            );
-            reported = Instant::now();
-        }
-        std::thread::sleep(Duration::from_secs(1));
-    }
-    Err(format!(
-        "no pong from {name} after {}s; last: {last}",
-        timeout.as_secs()
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,16 +161,6 @@ mod tests {
         assert_eq!(c.host("laptop"), Some("aa:bb:cc:dd:ee:0f"));
         assert!(RelayConfig::parse("nonsense").is_err());
         assert!(RelayConfig::parse("bogus = 1").is_err());
-    }
-
-    #[test]
-    fn hung_tailscale_cli_times_out() {
-        let dir = crate::test_dir::TestDir::new();
-        let path = dir.script("tailscale", "exec sleep 30");
-        let start = Instant::now();
-        let err = wait_for_tailnet(&path, "x", Duration::from_secs(1)).unwrap_err();
-        assert!(err.contains("hung"), "{err}");
-        assert!(start.elapsed() < Duration::from_secs(15));
     }
 
     #[test]

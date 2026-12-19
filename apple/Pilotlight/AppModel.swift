@@ -1,6 +1,12 @@
 import AppKit
 import Network
 import Observation
+import UserNotifications
+
+enum WakeState {
+    case running(String)
+    case finished(WakeResult)
+}
 
 /// The settings and the latest state of each host. The checks themselves are in the Rust core.
 @MainActor @Observable
@@ -10,13 +16,17 @@ final class AppModel {
     private(set) var loadError: String?
     /// By host id. No entry = still checking.
     private(set) var statuses: [String: Status] = [:]
+    /// By host id. No entry = no wake, or its result was dismissed.
+    private(set) var wakes: [String: WakeState] = [:]
     private(set) var publicKey: Result<String, any Error>?
 
     nonisolated static let folder = URL.applicationSupportDirectory.appending(path: "Pilotlight").path
     nonisolated static let sshFolder = folder + "/ssh"
     private nonisolated static let settingsFile = folder + "/settings.json"
 
-    @ObservationIgnored private var checks: [Task<Void, Never>] = []
+    @ObservationIgnored var mainWindowInFront = false
+    @ObservationIgnored private var wakeRuns: [String: WakeRun] = [:]
+    @ObservationIgnored private var checks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private let network = NWPathMonitor()
 
     var primaryHost: HostSettings? {
@@ -49,32 +59,99 @@ final class AppModel {
     func save(_ new: AppSettings) throws {
         try saveSettings(path: Self.settingsFile, settings: new)
         settings = new
+        for id in wakes.keys where !new.hosts.contains(where: { $0.id == id }) { endWake(id) }
         restartChecks(after: .zero)
     }
 
-    /// Forgets every state, because the old one may be wrong now. The delay joins several network
-    /// changes in a row into one check.
-    private func restartChecks(after delay: Duration) {
-        checks.forEach { $0.cancel() }
-        statuses = [:]
-        let tailscale = settings.tailscale
-        checks = settings.hosts.map { host in
-            Task { [weak self] in
-                // Tailscale may need a moment after a change, so look again soon at first.
-                var pauses: [Duration] = [.seconds(2), .seconds(5), .seconds(10)]
-                try? await Task.sleep(for: delay)
-                while !Task.isCancelled {
-                    for await (status, isFinal) in states(of: host, tailscale: tailscale) {
-                        // A cancelled check must not overwrite a newer one.
-                        guard !Task.isCancelled, let self else { return }
-                        // A first "relayed" is better than nothing, but not than a settled state.
-                        if isFinal || statuses[host.id] == nil { statuses[host.id] = status }
-                    }
-                    try? await Task.sleep(for: pauses.isEmpty ? .seconds(30) : pauses.removeFirst())
-                }
+    func wake(_ host: HostSettings) {
+        endWake(host.id)
+        let run = WakeRun()
+        wakeRuns[host.id] = run
+        Task { try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) }
+        Task {
+            for await state in states(of: run, host: host, settings: settings) {
+                // Cancelled, and maybe started again.
+                guard wakeRuns[host.id] === run else { return }
+                wakes[host.id] = state
+                guard case .finished(let result) = state else { continue }
+                wakeRuns[host.id] = nil
+                if !mainWindowInFront { notify(host.name, result.message) }
+                restartCheck(of: host, after: .zero)
             }
         }
     }
+
+    /// Cancels a running wake, or dismisses its result.
+    func endWake(_ id: String) {
+        wakeRuns.removeValue(forKey: id)?.cancel()
+        wakes[id] = nil
+    }
+
+    /// The delay joins several network changes in a row into one check.
+    private func restartChecks(after delay: Duration) {
+        checks.values.forEach { $0.cancel() }
+        checks = [:]
+        statuses = [:]
+        settings.hosts.forEach { restartCheck(of: $0, after: delay) }
+    }
+
+    /// Forgets the state, because the old one may be wrong now.
+    private func restartCheck(of host: HostSettings, after delay: Duration) {
+        checks[host.id]?.cancel()
+        statuses[host.id] = nil
+        let tailscale = settings.tailscale
+        checks[host.id] = Task { [weak self] in
+            // Tailscale may need a moment after a change, so look again soon at first.
+            var pauses: [Duration] = [.seconds(2), .seconds(5), .seconds(10)]
+            try? await Task.sleep(for: delay)
+            while !Task.isCancelled {
+                for await (status, isFinal) in states(of: host, tailscale: tailscale) {
+                    // A cancelled check must not overwrite a newer one.
+                    guard !Task.isCancelled, let self else { return }
+                    // A first "relayed" is better than nothing, but not than a settled state.
+                    if isFinal || statuses[host.id] == nil { statuses[host.id] = status }
+                    if isFinal { dropOldResult(host.id, status) }
+                }
+                try? await Task.sleep(for: pauses.isEmpty ? .seconds(30) : pauses.removeFirst())
+            }
+        }
+    }
+
+    /// A wake result that no longer matches the host's state would mislead.
+    private func dropOldResult(_ id: String, _ status: Status) {
+        if case .finished(let result) = wakes[id], (result.outcome == .up) == (status.path == .unreachable) {
+            wakes[id] = nil
+        }
+    }
+}
+
+/// Shows nothing if the user does not allow notifications.
+private func notify(_ title: String, _ text: String) {
+    let content = UNMutableNotificationContent()
+    content.title = title
+    content.body = text
+    content.sound = .default
+    let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+    UNUserNotificationCenter.current().add(request)
+}
+
+/// One wake: progress texts, then the result.
+private func states(of run: WakeRun, host: HostSettings, settings: AppSettings) -> AsyncStream<WakeState> {
+    AsyncStream { continuation in
+        DispatchQueue.global(qos: .userInitiated).async {
+            let listener = WakeProgressListener { continuation.yield(.running($0)) }
+            let result = run.run(
+                settings: settings, hostId: host.id, sshFolder: AppModel.sshFolder, listener: listener)
+            continuation.yield(.finished(result))
+            continuation.finish()
+        }
+    }
+}
+
+final class WakeProgressListener: WakeListener {
+    private let report: @Sendable (String) -> Void
+    init(_ report: @escaping @Sendable (String) -> Void) { self.report = report }
+    func onProgress(text: String) { report(text) }
 }
 
 /// One check: possibly "relayed" first, then the final state.

@@ -31,6 +31,9 @@ pub struct HostSettings {
     pub ssh_name: Option<String>,
     /// SSH address outside Tailscale, as `name:port`: shows another VPN or the internet.
     pub outside_address: Option<String>,
+    /// A Mac sleeps again right after a wake packet, unless Pilotlight keeps it awake over SSH.
+    #[serde(default)]
+    pub is_mac: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
@@ -143,6 +146,7 @@ mod tests {
                     mac_address: Some("aa:bb:cc:dd:ee:01".into()),
                     ssh_name: Some("me@laptop".into()),
                     outside_address: Some("home.example.com:22".into()),
+                    is_mac: true,
                 },
                 HostSettings {
                     id: "2".into(),

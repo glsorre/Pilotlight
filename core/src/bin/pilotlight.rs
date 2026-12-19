@@ -4,11 +4,10 @@ use pilotlight_core::status::{
     check_host, on_home_lan, parse_lan, probe_relay, tailscale_path, CheckListener, Status,
 };
 use pilotlight_core::vscode;
-use pilotlight_core::wake::wait_for_tailnet;
-use std::io::{BufRead, BufReader, Write};
-use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use pilotlight_core::wake_host::{WakeListener, WakeOutcome, WakeRun};
+use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 const USAGE: &str = "usage: pilotlight [--config <path>] (wake <host> | status | vscode <host>)";
 
@@ -28,7 +27,7 @@ fn main() {
         found.unwrap_or_else(|| die(&format!("unknown host {name:?} in {path}")))
     };
     match rest {
-        [cmd, name] if cmd == "wake" => wake(&settings, host(name)),
+        [cmd, name] if cmd == "wake" => wake(settings.clone(), host(name)),
         [cmd] if cmd == "status" => status(&settings),
         [cmd, name] if cmd == "vscode" => vscode_check(host(name)),
         _ => die(USAGE),
@@ -176,87 +175,26 @@ fn vscode_check(host: &HostSettings) {
     }
 }
 
-fn wake(settings: &AppSettings, host: &HostSettings) {
-    let relay = settings
-        .relay
-        .as_ref()
-        .map(|r| r.address.as_str())
-        .unwrap_or_else(|| die("the settings need a relay"));
-    let tailscale = tailscale_path(settings.tailscale.as_deref());
-    let name = &host.name;
-
-    let start = Instant::now();
-    let mut s = connect(relay).unwrap_or_else(|e| {
-        eprintln!("RELAY DOWN: cannot reach relay at {relay}: {e}");
-        eprintln!(
-            "  check: is the Pi on, is Tailscale up on it and here, is pilotlight-relay running?"
-        );
-        std::process::exit(2)
-    });
-    let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
-    let mut reply = String::new();
-    let sent = writeln!(s, "wake {name}");
-    if sent.is_err() || BufReader::new(&s).read_line(&mut reply).is_err() || reply.is_empty() {
-        die(&format!(
-            "RELAY NO ANSWER: relay at {relay} accepted the connection but sent no reply.\n  Most likely this client's tailnet IP is not in the relay's allow list.\n  check on the Pi: journalctl -u pilotlight-relay -n 20"
-        ));
+struct PrintProgress;
+impl WakeListener for PrintProgress {
+    fn on_progress(&self, text: String) {
+        println!("  {text}");
     }
-    let reply = reply.trim();
-    if reply != "ok" {
-        die(&format!("relay refused: {reply}"));
-    }
-    println!(
-        "relay {relay}: packet sent for {name} ({:.1}s)",
-        start.elapsed().as_secs_f32()
-    );
-
-    match wait_for_tailnet(&tailscale, &host.tailnet_name, Duration::from_secs(180)) {
-        Ok((_, pong)) => println!(
-            "{name} awake on tailnet after {:.1}s: {pong}",
-            start.elapsed().as_secs_f32()
-        ),
-        Err(e) => die(&format!("TIMEOUT: {e}")),
-    }
-
-    // A Mac woken by a magic packet is in dark wake and sleeps again in seconds;
-    // `caffeinate -u` declares a user, which turns it into a full wake.
-    if let Some(ssh) = host.ssh_name.as_deref() {
-        let mut res = Err(String::new());
-        for _ in 0..3 {
-            res = match vscode::ssh_run(ssh, "caffeinate -u -t 1") {
-                Ok((Some(0), _, _)) => Ok(()),
-                Ok((code, _, err)) => Err(format!("exit {code:?}: {err}")),
-                Err(e) => Err(e),
-            };
-            if res.is_ok() {
-                break;
-            }
-            std::thread::sleep(Duration::from_secs(2));
-        }
-        match res {
-            Ok(()) => println!("keep-awake: sent (ssh {ssh})"),
-            Err(e) => println!("keep-awake: failed: {e}"),
-        }
-    }
-
-    std::thread::sleep(Duration::from_secs(15));
-    if wait_for_tailnet(&tailscale, &host.tailnet_name, Duration::from_secs(5)).is_err() {
-        eprintln!("WENT BACK TO SLEEP: {name} answered once, then stopped (dark wake).");
-        eprintln!("  check: ssh_name of {name} in the settings, Remote Login on in the host's Sharing settings");
-        std::process::exit(3)
-    }
-    println!(
-        "{name} stayed awake (checked 15s after first pong, {:.1}s total)",
-        start.elapsed().as_secs_f32()
-    );
 }
 
-fn connect(relay: &str) -> std::io::Result<TcpStream> {
-    let addr = relay
-        .to_socket_addrs()?
-        .next()
-        .ok_or(std::io::ErrorKind::NotFound)?;
-    TcpStream::connect_timeout(&addr, Duration::from_secs(3))
+fn wake(settings: AppSettings, host: &HostSettings) {
+    let start = Instant::now();
+    let result = WakeRun::new().run(settings, host.id.clone(), None, Arc::new(PrintProgress));
+    let code = match result.outcome {
+        WakeOutcome::Up => 0,
+        WakeOutcome::Failed | WakeOutcome::Cancelled => 1,
+        WakeOutcome::RelayDown => 2,
+        WakeOutcome::BackToSleep => 3,
+        WakeOutcome::NoAnswer => 4,
+    };
+    println!("{}", result.message);
+    println!("took {:.1}s", start.elapsed().as_secs_f32());
+    std::process::exit(code)
 }
 
 fn die(msg: &str) -> ! {

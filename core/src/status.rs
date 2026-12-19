@@ -3,7 +3,7 @@
 use crate::settings::{is_argument, HostSettings, RelaySettings};
 use crate::wake::{run_limited, tailscale_cmd};
 use crate::CoreError;
-use std::io::{ErrorKind, Read, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::process::Command;
 use std::sync::Arc;
@@ -14,6 +14,7 @@ const FIRST_PINGS: [u32; 2] = [1, 2];
 /// More pings after a relayed answer: after a quiet period Tailscale answers over DERP until it
 /// has found the direct path again.
 const MORE_PINGS: u32 = 12;
+const QUICK_PINGS: u32 = 3;
 /// Mac App Store and standalone app, then the installer's link and Homebrew.
 const TAILSCALE_PLACES: [&str; 3] = [
     "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
@@ -22,6 +23,7 @@ const TAILSCALE_PLACES: [&str; 3] = [
 ];
 const ROUTE_LIMIT: Duration = Duration::from_secs(2);
 const CONNECT_LIMIT: Duration = Duration::from_secs(3);
+const MAX_ANSWER: u64 = 256;
 const ADDRESS_LIMIT: Duration = Duration::from_secs(8);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -128,7 +130,7 @@ fn is_public(ip: IpAddr) -> bool {
     }
 }
 
-fn is_tunnel(interface: &str) -> bool {
+pub(crate) fn is_tunnel(interface: &str) -> bool {
     ["utun", "tun", "tap", "wg", "ppp", "ipsec"]
         .iter()
         .any(|p| interface.starts_with(p))
@@ -209,6 +211,12 @@ pub fn probe_tailnet(
     on_progress(first.clone());
     let more = ping(tailscale, name, MORE_PINGS).unwrap_or_default();
     Ok(tailnet_status(&more, lan).unwrap_or(first))
+}
+
+/// A short look, for a decision that can wait a few seconds. None = no pong.
+pub(crate) fn quick_path(tailscale: &str, name: &str, lan: Option<IpAddr>) -> Option<Path> {
+    let text = ping(tailscale, name, QUICK_PINGS).ok()?;
+    Some(tailnet_status(&text, lan)?.path)
 }
 
 fn tailnet_status(ping_output: &str, lan: Option<IpAddr>) -> Option<Status> {
@@ -300,7 +308,7 @@ fn limited<T: Send + 'static>(
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || tx.send(check()));
     let result = rx.recv_timeout(ADDRESS_LIMIT);
-    result.map_err(|_| "The check timed out.".to_string())?
+    result.map_err(|_| "The check timed out".to_string())?
 }
 
 fn resolve(address: &str) -> Result<SocketAddr, String> {
@@ -330,33 +338,66 @@ pub fn check_outside_address(address: String) -> Result<Status, CoreError> {
 pub fn check_relay(tailscale: Option<String>, relay: RelaySettings) -> Result<Status, CoreError> {
     let status = probe_relay(&tailscale_path(tailscale.as_deref()), &relay)?;
     let address = relay.address;
-    limited(move || relay_answers(&address))?;
-    Ok(status)
+    // The relay refuses every request other than `wake <host>`.
+    match ask_relay(&address, "test") {
+        Ok(_) => Ok(status),
+        Err(RelayError::Refused(e)) => Err(e.into()),
+        Err(RelayError::Down(e)) => {
+            Err(format!("The device answers, but the relay program does not: {e}").into())
+        }
+    }
 }
 
 /// Asks Tailscale only, not the relay itself.
 pub fn probe_relay(tailscale: &str, relay: &RelaySettings) -> Result<Status, String> {
-    let address = &relay.address;
-    let name = address.rsplit_once(':').map_or(&address[..], |(n, _)| n);
-    probe_tailnet(tailscale, name, parse_lan(&relay.lan_address), |_| {})
+    let lan = parse_lan(&relay.lan_address);
+    probe_tailnet(tailscale, relay_name(relay), lan, |_| {})
 }
 
-fn relay_answers(address: &str) -> Result<(), String> {
-    let addr = resolve(address)?;
-    let mut s = TcpStream::connect_timeout(&addr, CONNECT_LIMIT).map_err(|e| {
-        format!("The device answers, but the relay program does not: {address}: {e}")
-    })?;
-    let _ = s.set_read_timeout(Some(CONNECT_LIMIT));
-    let mut answer = [0u8; 3];
-    // The relay refuses every request other than `wake <host>`.
-    match s.write_all(b"test\n").and_then(|_| s.read_exact(&mut answer)) {
-        Ok(()) if &answer == b"err" => Ok(()),
-        Ok(()) => Err(format!("{address} is not a Pilotlight relay.")),
-        Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
-            Err(format!("{address} did not answer in time."))
+/// The relay's address without the port.
+pub(crate) fn relay_name(relay: &RelaySettings) -> &str {
+    let address = &relay.address;
+    address.rsplit_once(':').map_or(address, |(name, _)| name)
+}
+
+#[derive(Debug)]
+pub(crate) enum RelayError {
+    /// No connection, or no answer in time.
+    Down(String),
+    /// Something answered, but not as a relay that allows this Mac.
+    Refused(String),
+}
+
+/// Sends one line and returns the relay's answer: `ok` or `err <reason>`.
+pub(crate) fn ask_relay(address: &str, request: &str) -> Result<String, RelayError> {
+    let (to, line) = (address.to_string(), format!("{request}\n"));
+    // Ok(Err) = refused.
+    let answer = limited(move || {
+        let down = |e: std::io::Error| format!("{to}: {e}");
+        let mut s = TcpStream::connect_timeout(&resolve(&to)?, CONNECT_LIMIT).map_err(down)?;
+        s.set_read_timeout(Some(CONNECT_LIMIT)).map_err(down)?;
+        let mut answer = String::new();
+        let read = s
+            .write_all(line.as_bytes())
+            .and_then(|_| BufReader::new(s.take(MAX_ANSWER)).read_line(&mut answer));
+        match read {
+            Ok(n) if n > 0 => Ok(Ok(answer.trim().to_string())),
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                Err(format!("{to} did not answer in time"))
+            }
+            Err(e) if e.kind() == ErrorKind::InvalidData => Ok(Ok(String::new())),
+            _ => Ok(Err("The relay closed the connection. This Mac's Tailscale IP is probably not in its allow list.".to_string())),
         }
-        Err(_) => Err("The relay closed the connection. This Mac's Tailscale IP is probably not in its allow list.".into()),
+    });
+    let answer = answer
+        .map_err(RelayError::Down)?
+        .map_err(RelayError::Refused)?;
+    if answer == "ok" || answer.starts_with("err ") {
+        return Ok(answer);
     }
+    Err(RelayError::Refused(format!(
+        "{address} is not a Pilotlight relay."
+    )))
 }
 
 pub fn parse_lan(address: &Option<String>) -> Option<IpAddr> {

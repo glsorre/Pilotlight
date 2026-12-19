@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 
 @main
 struct PilotlightApp: App {
@@ -33,6 +34,15 @@ struct PilotlightApp: App {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+    func applicationDidFinishLaunching(_: Notification) {
+        UNUserNotificationCenter.current().delegate = self
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_: NSApplication) -> Bool { false }
+
+    /// Without this, macOS hides notifications while the app is active, for example in Settings.
+    nonisolated func userNotificationCenter(
+        _: UNUserNotificationCenter, willPresent _: UNNotification
+    ) async -> UNNotificationPresentationOptions { [.banner, .sound] }
 }

@@ -57,7 +57,8 @@ Starts after the core prototype works.
 |---|---|
 | `core/src/settings.rs` | The client's settings: hosts and relay, one JSON file |
 | `core/src/ssh.rs` | Pilotlight's own SSH key, and the login check |
-| `core/src/wake.rs` | Relay config, magic packet, relay request check, tailnet wait (spike code) |
+| `core/src/wake.rs` | Relay config, magic packet, relay request check (spike code) |
+| `core/src/wake_host.rs` | One wake of a host: home or away, waiting, keeping a Mac awake, its result |
 | `core/src/status.rs` | How the Mac reaches a host: ping and route parsing, classification |
 | `core/src/vscode.rs` | Local build, update check, server builds (spike code) |
 | `core/src/bin/pilotlight.rs` | Client CLI: `wake <host>`, `status` and `vscode <host>` |

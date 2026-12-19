@@ -59,6 +59,39 @@ struct HostRow: View {
     }
 }
 
+/// The Wake button, then the progress, then the result.
+struct WakeView: View {
+    let host: HostSettings
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        switch model.wakes[host.id] {
+        case .running(let text):
+            HStack {
+                ProgressView().controlSize(.small)
+                message(text)
+                Spacer()
+                Button("Cancel") { model.endWake(host.id) }
+            }
+        case .finished(let result):
+            message(result.message).foregroundStyle(result.outcome == .up ? Color.primary : Color.red)
+            HStack {
+                if result.outcome != .up { Button("Wake again") { model.wake(host) } }
+                Button("OK") { model.endWake(host.id) }
+            }
+        case nil:
+            if model.statuses[host.id]?.path == .unreachable {
+                Button("Wake") { model.wake(host) }
+                    .accessibilityLabel("Wake \(host.name)")
+            }
+        }
+    }
+
+    private func message(_ text: String) -> some View {
+        Text(text).font(.callout).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 /// What the menu-bar icon opens.
 struct PanelView: View {
     @Environment(AppModel.self) private var model
@@ -73,6 +106,7 @@ struct PanelView: View {
             }
             ForEach(model.settings.hosts, id: \.id) { host in
                 HostRow(host: host, status: model.statuses[host.id])
+                WakeView(host: host)
             }
             Divider()
             // Without a Dock icon the app is not active, and its windows would open behind others.
@@ -96,6 +130,7 @@ struct MainView: View {
     static let windowID = "main"
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.controlActiveState) private var activeState
     @State private var selection: String?
 
     private var selected: HostSettings? {
@@ -115,6 +150,8 @@ struct MainView: View {
                     Label(status.label, systemImage: status.symbol)
                 } description: {
                     Text(status?.detail ?? "").textSelection(.enabled)
+                } actions: {
+                    WakeView(host: host).frame(maxWidth: 400)
                 }
                 .navigationTitle(host.name)
             } else {
@@ -134,6 +171,10 @@ struct MainView: View {
             NSApp.setActivationPolicy(.regular)
             NSApp.activate(ignoringOtherApps: true)
         }
-        .onDisappear { NSApp.setActivationPolicy(.accessory) }
+        .onChange(of: activeState, initial: true) { model.mainWindowInFront = activeState == .key }
+        .onDisappear {
+            model.mainWindowInFront = false
+            NSApp.setActivationPolicy(.accessory)
+        }
     }
 }
