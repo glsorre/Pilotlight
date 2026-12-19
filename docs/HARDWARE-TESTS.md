@@ -109,6 +109,24 @@ Setup steps: `host-agent/README.md`. On the Mac, `pilotlight --config pilotlight
 | Wake the host, connect again | `Hello` | not tested |
 | A tailnet device that is not in the allow list | refused, and the log says so | not tested |
 
+### In the app
+
+Set the host agent port in Settings first. Keep the main window open.
+
+| Case | Expected | Result |
+|---|---|---|
+| Settings, host agent test | "Works" | not tested |
+| Same test, agent stopped on the host | a message that it cannot be reached | not tested |
+| Port saved, host awake | "Host agent: connected" in the main window | not tested |
+| Suspend the host | "Asleep" with the time of the notice, within about 10 s, in all three places | not tested |
+| Hibernate the host | the same | not tested |
+| Wake the host | the connection state again, and "Host agent: connected" | not tested |
+| Pull the host's network cable | "Unreachable" within about 20 s | not tested |
+| Power off the host | "Unreachable" | not tested |
+| Host asleep, then sleep and wake the Mac | still "Asleep", with the same time | not tested |
+| Mac asleep, then suspend the host, then wake the Mac | "Unreachable" | not tested |
+| Stop the agent, host awake | connection state as before, and the agent line gives the reason | not tested |
+
 ## Sandbox (issue #2)
 
 Command: `spike/sandbox-check/run.sh`.

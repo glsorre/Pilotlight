@@ -2,6 +2,7 @@ uniffi::setup_scaffolding!();
 
 pub mod config;
 pub mod host_agent;
+pub mod host_watch;
 pub mod relay;
 pub mod settings;
 #[cfg(target_os = "linux")]

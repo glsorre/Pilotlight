@@ -118,6 +118,7 @@ private struct HostForm: View {
                 TextField("SSH name", text: optional($host.sshName), prompt: Text("user@laptop"))
                 TextField("SSH address outside Tailscale", text: optional($host.outsideAddress),
                           prompt: Text("home.example.com:22"))
+                TextField("Host agent port", text: port, prompt: Text("7778, or empty without a host agent"))
                 Toggle("This host is a Mac", isOn: $host.isMac)
             } footer: {
                 if host.isMac {
@@ -127,6 +128,12 @@ private struct HostForm: View {
             Section("Test") {
                 TestButton(title: "Connection") { [host, tailscale] in
                     try describe(checkHost(tailscale: tailscale, host: host, listener: ProgressListener { _ in }))
+                }
+                if host.agentPort != nil {
+                    TestButton(title: "Host agent") { [host] in
+                        try checkAgent(host: host)
+                        return "Works"
+                    }
                 }
                 if let name = host.sshName {
                     TestButton(title: "SSH login") {
@@ -144,6 +151,16 @@ private struct HostForm: View {
             .id(host)
         }
         .formStyle(.grouped)
+    }
+
+    /// Ignores what is not a port, such as letters.
+    private var port: Binding<String> {
+        Binding {
+            host.agentPort.map(String.init) ?? ""
+        } set: { new in
+            let digits = new.trimmingCharacters(in: .whitespacesAndNewlines)
+            if digits.isEmpty { host.agentPort = nil } else if let port = UInt16(digits) { host.agentPort = port }
+        }
     }
 }
 

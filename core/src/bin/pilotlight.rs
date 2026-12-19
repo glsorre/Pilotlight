@@ -1,5 +1,5 @@
 //! Client: `pilotlight [--config <path>] wake <host>` | `status` | `agent <host>` | `vscode <host>`.
-use pilotlight_core::host_agent::follow;
+use pilotlight_core::host_agent::{agent_address, follow};
 use pilotlight_core::settings::{load_settings, AppSettings, HostSettings};
 use pilotlight_core::status::{
     check_host, on_home_lan, parse_lan, probe_relay, tailscale_path, CheckListener, Status,
@@ -89,13 +89,15 @@ fn status(settings: &AppSettings) {
 
 /// Prints each message of the host agent as it comes, until the connection ends.
 fn agent(host: &HostSettings) {
-    let port = host
-        .agent_port
-        .unwrap_or_else(|| die("the host needs an agent_port"));
+    let address = agent_address(host).unwrap_or_else(|| die("the host needs an agent_port"));
     let start = Instant::now();
-    let end = follow(&format!("{}:{port}", host.tailnet_name), |message| {
-        println!("{:7.1}s  {message:?}", start.elapsed().as_secs_f32());
-    });
+    let end = follow(
+        &address,
+        |_| (),
+        |message| {
+            println!("{:7.1}s  {message:?}", start.elapsed().as_secs_f32());
+        },
+    );
     println!("{:7.1}s  {end}", start.elapsed().as_secs_f32());
 }
 

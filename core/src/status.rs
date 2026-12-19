@@ -7,7 +7,7 @@ use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::process::Command;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// One ping first, so that "relayed" shows at once. Two more if nothing answered.
 const FIRST_PINGS: [u32; 2] = [1, 2];
@@ -33,8 +33,12 @@ pub enum Path {
     TailscaleRelayed,
     OtherVpn,
     Internet,
-    /// Not "asleep": that needs a sleep notice from the host agent.
+    /// Does not answer. `check_host` cannot tell why.
     Unreachable,
+    /// Does not answer, and announced its sleep at `since`. Only from `HostWatch`.
+    Asleep {
+        since: SystemTime,
+    },
 }
 
 impl std::fmt::Display for Path {
@@ -46,6 +50,7 @@ impl std::fmt::Display for Path {
             Path::OtherVpn => "other VPN",
             Path::Internet => "internet",
             Path::Unreachable => "unreachable",
+            Path::Asleep { .. } => "asleep",
         })
     }
 }

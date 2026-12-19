@@ -2,10 +2,11 @@
 //! One JSON message per line, from the agent to the Mac only.
 
 use crate::config::{read, unknown_key, Access};
+use crate::settings::HostSettings;
 use crate::status::{limited, resolve};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
-use std::net::{IpAddr, Shutdown, TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv6Addr, Shutdown, TcpListener, TcpStream};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -207,46 +208,81 @@ pub enum End {
 impl std::fmt::Display for End {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
-            End::Sleep => f.write_str("the host goes to sleep"),
-            End::NotReachable(e) => write!(f, "the host agent cannot be reached: {e}"),
+            End::Sleep => f.write_str("The host goes to sleep."),
+            End::NotReachable(e) => write!(f, "The host agent cannot be reached: {e}"),
             End::NotAllowed => f.write_str(
-                "the host agent closed the connection: this Mac's Tailscale IP is probably not in its allow list",
+                "The host agent closed the connection. This Mac's Tailscale IP is probably not in its allow list.",
             ),
-            End::NotAnAgent => f.write_str("this is not a Pilotlight host agent"),
-            End::OtherProtocol(v) if *v > PROTOCOL => f.write_str("update Pilotlight: the host agent is newer"),
-            End::OtherProtocol(_) => f.write_str("update the host agent: Pilotlight is newer"),
-            End::Lost(e) => write!(f, "the connection to the host agent was lost: {e}"),
+            End::NotAnAgent => f.write_str("This is not a Pilotlight host agent."),
+            End::OtherProtocol(v) if *v > PROTOCOL => f.write_str("Update Pilotlight: the host agent is newer."),
+            End::OtherProtocol(_) => f.write_str("Update the host agent: Pilotlight is newer."),
+            End::Lost(e) => write!(f, "The connection to the host agent was lost: {e}"),
         }
     }
 }
 
-/// Connects to `address` (`name:port`) and reports each message until the connection ends.
-/// Returning closes the connection, which confirms a sleep notice.
-pub fn follow(address: &str, on_message: impl FnMut(&Message)) -> End {
-    follow_within(address, SILENCE, on_message)
+/// `name:port`, or None for a host without an agent.
+pub fn agent_address(host: &HostSettings) -> Option<String> {
+    let (name, port) = (&host.tailnet_name, host.agent_port?);
+    Some(match name.parse::<Ipv6Addr>() {
+        Ok(ip) => format!("[{ip}]:{port}"),
+        Err(_) => format!("{name}:{port}"),
+    })
 }
 
-fn follow_within(address: &str, silence: Duration, mut on_message: impl FnMut(&Message)) -> End {
+/// Connects to `address` (`name:port`) and reports each message until the connection ends.
+/// Closing the connection confirms a sleep notice, so a handle that `on_connect` keeps must not
+/// outlive this call for long.
+pub fn follow(
+    address: &str,
+    on_connect: impl FnOnce(&TcpStream),
+    on_message: impl FnMut(&Message),
+) -> End {
+    follow_within(address, SILENCE, on_connect, on_message)
+}
+
+/// Connects, and closes again after the hello.
+pub(crate) fn greet(address: &str) -> Result<(), End> {
+    read_hello(&mut connect(address, SILENCE)?).map(|_| ())
+}
+
+fn connect(address: &str, silence: Duration) -> Result<BufReader<TcpStream>, End> {
     let to = address.to_string();
     let connect = limited(move || {
         TcpStream::connect_timeout(&resolve(&to)?, CONNECT_LIMIT).map_err(|e| format!("{to}: {e}"))
     });
-    let stream = match connect {
-        Ok(stream) => stream,
-        Err(e) => return End::NotReachable(e),
-    };
-    if let Err(e) = stream.set_read_timeout(Some(silence)) {
-        return End::NotReachable(e.to_string());
+    let stream = connect.map_err(End::NotReachable)?;
+    let limit = stream.set_read_timeout(Some(silence));
+    limit.map_err(|e| End::NotReachable(e.to_string()))?;
+    Ok(BufReader::new(stream))
+}
+
+fn read_hello(reader: &mut impl BufRead) -> Result<Message, End> {
+    match next_message(reader) {
+        Ok(Some(hello @ Message::Hello { protocol: PROTOCOL })) => Ok(hello),
+        Ok(Some(Message::Hello { protocol })) => Err(End::OtherProtocol(protocol)),
+        Ok(None) => Err(End::NotAllowed),
+        Err(e) if e.kind() == ErrorKind::ConnectionReset => Err(End::NotAllowed),
+        Ok(Some(_)) => Err(End::NotAnAgent),
+        Err(e) if e.kind() == ErrorKind::InvalidData => Err(End::NotAnAgent),
+        Err(e) => Err(End::NotReachable(reason(&e))),
     }
-    let mut reader = BufReader::new(stream);
-    match next_message(&mut reader) {
-        Ok(Some(hello @ Message::Hello { protocol: PROTOCOL })) => on_message(&hello),
-        Ok(Some(Message::Hello { protocol })) => return End::OtherProtocol(protocol),
-        Ok(None) => return End::NotAllowed,
-        Err(e) if e.kind() == ErrorKind::ConnectionReset => return End::NotAllowed,
-        Ok(Some(_)) => return End::NotAnAgent,
-        Err(e) if e.kind() == ErrorKind::InvalidData => return End::NotAnAgent,
-        Err(e) => return End::NotReachable(reason(&e)),
+}
+
+fn follow_within(
+    address: &str,
+    silence: Duration,
+    on_connect: impl FnOnce(&TcpStream),
+    mut on_message: impl FnMut(&Message),
+) -> End {
+    let mut reader = match connect(address, silence) {
+        Ok(reader) => reader,
+        Err(end) => return end,
+    };
+    on_connect(reader.get_ref());
+    match read_hello(&mut reader) {
+        Ok(hello) => on_message(&hello),
+        Err(end) => return end,
     }
     loop {
         match next_message(&mut reader) {
@@ -330,8 +366,23 @@ mod tests {
     fn mac(address: &str) -> (Receiver<Message>, std::thread::JoinHandle<End>) {
         let (tx, rx) = channel();
         let address = address.to_string();
-        let end = std::thread::spawn(move || follow(&address, |m| tx.send(m.clone()).unwrap()));
+        let end =
+            std::thread::spawn(move || follow(&address, |_| (), |m| tx.send(m.clone()).unwrap()));
         (rx, end)
+    }
+
+    #[test]
+    fn an_ipv6_address_gets_brackets() {
+        let address = |name: &str| {
+            agent_address(&HostSettings {
+                tailnet_name: name.into(),
+                agent_port: Some(7778),
+                ..Default::default()
+            })
+        };
+        assert_eq!(address("laptop").unwrap(), "laptop:7778");
+        let v6 = "[fd7a:115c:a1e0::1]:7778";
+        assert_eq!(address("fd7a:115c:a1e0::1").unwrap(), v6);
     }
 
     const HELLO: Message = Message::Hello { protocol: PROTOCOL };
@@ -382,7 +433,7 @@ mod tests {
     #[test]
     fn refuses_a_peer_that_is_not_allowed() {
         let (_, address) = start("100.64.0.2");
-        assert_eq!(follow(&address, |_| panic!()), End::NotAllowed);
+        assert_eq!(follow(&address, |_| (), |_| panic!()), End::NotAllowed);
     }
 
     /// Follows a fake agent that sends `text` and then closes, or stays silent.
@@ -397,7 +448,7 @@ mod tests {
         });
         let mut messages = Vec::new();
         let silence = Duration::from_millis(300);
-        let end = follow_within(&address, silence, |m| messages.push(m.clone()));
+        let end = follow_within(&address, silence, |_| (), |m| messages.push(m.clone()));
         drop(fake.join());
         (messages, end)
     }
@@ -441,6 +492,9 @@ mod tests {
         let nobody = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = nobody.local_addr().unwrap().to_string();
         drop(nobody);
-        assert!(matches!(follow(&address, |_| ()), End::NotReachable(_)));
+        assert!(matches!(
+            follow(&address, |_| (), |_| ()),
+            End::NotReachable(_)
+        ));
     }
 }

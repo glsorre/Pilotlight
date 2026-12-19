@@ -9,6 +9,7 @@ extension Path {
         case .otherVpn: "Other VPN"
         case .internet: "Internet"
         case .unreachable: "Unreachable"
+        case .asleep: "Asleep"
         }
     }
 
@@ -20,7 +21,33 @@ extension Path {
         case .otherVpn: "lock.shield"
         case .internet: "globe"
         case .unreachable: "wifi.slash"
+        case .asleep: "moon.zzz"
         }
+    }
+
+    var answers: Bool {
+        switch self {
+        case .unreachable, .asleep: false
+        default: true
+        }
+    }
+
+    /// The host agent listens only there.
+    var isTailscale: Bool {
+        switch self {
+        case .lan, .tailscaleDirect, .tailscaleRelayed: true
+        default: false
+        }
+    }
+}
+
+extension Status {
+    /// The evidence behind the state.
+    var explanation: String {
+        guard case .asleep(let since) = path else { return detail }
+        let today = Calendar.current.isDateInToday(since)
+        let time = since.formatted(date: today ? .omitted : .abbreviated, time: .shortened)
+        return "Announced at \(time). \(detail)"
     }
 }
 
@@ -80,7 +107,7 @@ struct WakeView: View {
                 Button("OK") { model.endWake(host.id) }
             }
         case nil:
-            if model.statuses[host.id]?.path == .unreachable {
+            if model.statuses[host.id]?.path.answers == false {
                 Button("Wake") { model.wake(host) }
                     .accessibilityLabel("Wake \(host.name)")
             }
@@ -149,7 +176,11 @@ struct MainView: View {
                 ContentUnavailableView {
                     Label(status.label, systemImage: status.symbol)
                 } description: {
-                    Text(status?.detail ?? "").textSelection(.enabled)
+                    Text(status?.explanation ?? "").textSelection(.enabled)
+                    // While the host does not answer, its agent cannot either.
+                    if status?.path.answers == true, let agent = model.agents[host.id] {
+                        Text(agent).textSelection(.enabled)
+                    }
                 } actions: {
                     WakeView(host: host).frame(maxWidth: 400)
                 }
