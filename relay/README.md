@@ -8,6 +8,7 @@ It listens only on its Tailscale address, answers only the devices you list, and
 
 - A Linux device with systemd that is always on and on the same LAN as your hosts, such as a Raspberry Pi or a small container. A container must be bridged to the LAN.
 - Tailscale running on it, in the same tailnet as your Mac. Tailscale's userspace networking mode does not work, because the relay needs the Tailscale address on the device itself.
+- An SSH login to it, to copy the files. Only the setup needs it: the relay and the app do not.
 - Wake-on-LAN turned on in each host.
 - A computer with this repository and its devcontainer, to build the program.
 

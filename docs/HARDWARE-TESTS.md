@@ -87,7 +87,7 @@ Setup steps: `relay/README.md`.
 
 | Case | Expected | Result |
 |---|---|---|
-| Fresh relay, set up from the written steps alone | the app's relay test works | not tested |
+| Fresh relay, set up from the written steps alone | the app's relay test works | install completed, reported by Giuseppe (19 December 2026). He needed extra help to set up SSH for the copy step, which the steps did not mention; they now list it. Not recorded: the app's relay test |
 | Wake from away through the new relay version | "The relay sent the wake packet", then "is up" | not tested |
 | Restart the device that the relay runs on | the relay runs again without help | not tested |
 | A tailnet device that is not in the allow list | refused, and the log says so | not tested |
