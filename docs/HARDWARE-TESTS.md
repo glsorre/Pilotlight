@@ -50,11 +50,11 @@ First run on the Mac, 19 December 2026, reported by Giuseppe: apart from the Set
 |---|---|---|
 | Each case in the first table above | the same state in the menu bar, the panel and the main window | right state for home LAN, phone hotspot, forced DERP and host suspended (19 December 2026). Not recorded: whether all three places agreed. Other cases not tested |
 | Switch from Wi-Fi to a phone hotspot | new state within seconds | right state (19 December 2026). Time, and direct or relayed, not recorded |
-| Wake the Mac | new state within seconds | not tested |
+| Wake the Mac | new state within seconds | as expected (19 December 2026) |
 | Forced DERP | `Tailscale relayed` after the first answer | `Tailscale relayed` (19 December 2026). Time not recorded |
 | Remove the DERP block while relayed | corrected to the direct state | not tested |
 | Open, then close the main window | Dock icon shows, then goes; the app keeps running | not tested |
-| Open Settings from the panel, with the main window closed | the window comes to the front | **failed**: Settings could not be opened (19 December 2026). Settings is now a normal window; the new version is not tested |
+| Open Settings from the panel, with the main window closed | the window comes to the front | as expected (19 December 2026), since Settings became a normal window. Before that, it could not be opened |
 | Open Settings from the panel, with the main window open | the window comes to the front | not tested |
 | Close the main window while Settings is open | Settings stays visible | not tested |
 | Leave the app alone for 10 minutes, then change network | new state within seconds | not tested |
