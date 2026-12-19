@@ -110,7 +110,7 @@ fn route_to(ip: IpAddr) -> Option<Route> {
     parse_route(&String::from_utf8_lossy(&out.stdout))
 }
 
-fn is_tailscale(ip: IpAddr) -> bool {
+pub(crate) fn is_tailscale(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v) => v.octets()[0] == 100 && (64..128).contains(&v.octets()[1]),
         IpAddr::V6(v) => v.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],

@@ -81,6 +81,18 @@ In the app, or with `pilotlight --config pilotlight.json wake <host>`. The comma
 | Result with the main window in front, then with another app in front | no notification, then one | "notifications work", reported by Giuseppe (19 December 2026). Not recorded: whether none showed with the main window in front |
 | Local network not allowed for Pilotlight, home, no relay | a message that names the Local Network setting | not tested |
 
+## Relay (issue #6)
+
+Setup steps: `relay/README.md`.
+
+| Case | Expected | Result |
+|---|---|---|
+| Fresh relay, set up from the written steps alone | the app's relay test works | not tested |
+| Wake from away through the new relay version | "The relay sent the wake packet", then "is up" | not tested |
+| Restart the device that the relay runs on | the relay runs again without help | not tested |
+| A tailnet device that is not in the allow list | refused, and the log says so | not tested |
+| `listen = 0.0.0.0:7777` | the service stays stopped, and the log says why | not tested |
+
 ## Sandbox (issue #2)
 
 Command: `spike/sandbox-check/run.sh`.
