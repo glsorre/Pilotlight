@@ -100,8 +100,8 @@ Setup steps: `host-agent/README.md`. On the Mac, `pilotlight --config pilotlight
 | Case | Expected | Result |
 |---|---|---|
 | Fresh host, set up from the written steps alone | `Hello`, then a `Heartbeat` every 5 s | works, reported by Giuseppe (19 December 2026), but not from the steps alone: firewalld blocked the port, and the Mac printed "connection refused". The steps now open the port |
-| Suspend, wired, Wake-on-LAN on | `Sleep` on the Mac; "going to sleep" without unconfirmed connections in the log | not tested |
-| Hibernate, wired, Wake-on-LAN on | the same | not tested |
+| Suspend, wired, Wake-on-LAN on | `Sleep` on the Mac; "going to sleep" without unconfirmed connections in the log | works, reported by Giuseppe (19 December 2026). Exact output, log and time not recorded |
+| Hibernate, wired, Wake-on-LAN on | the same | works, reported by Giuseppe (19 December 2026). Exact output, log and time not recorded |
 | Suspend, Wi-Fi without Wake-on-LAN | unknown: the network may go down first | not tested |
 | Suspend with the Mac away, over Tailscale | `Sleep` on the Mac | not tested |
 | Power off | no `Sleep`; the connection is lost | not tested |
