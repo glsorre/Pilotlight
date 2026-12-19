@@ -69,14 +69,14 @@ In the app, or with `pilotlight --config pilotlight.json wake <host>`. The comma
 
 | Case | Expected | Result on the Mac |
 |---|---|---|
-| Home, Linux host suspended, by cable | "This Mac sent the wake packet", then "is up" | not tested |
-| Home, Mac host asleep, on Wi-Fi, AC power | the same, and it stays awake | not tested |
-| Home, Mac host asleep, on a cable, with the MAC address of the cable's interface | the same | not tested |
+| Home, Linux host suspended, by cable | "This Mac sent the wake packet", then "is up" | wake from home works in the app, reported by Giuseppe (19 December 2026). Sleep state, connection, message and time not recorded |
+| Home, Mac host asleep, on Wi-Fi, AC power | the same, and it stays awake | not tested: no Mac host available |
+| Home, Mac host asleep, on a cable, with the MAC address of the cable's interface | the same | not tested: no Mac host available |
 | Away, relay on, Linux host suspended | "The relay sent the wake packet", then "is up" | not tested |
-| Away, relay on, Mac host asleep | the same, and it stays awake | not tested |
+| Away, relay on, Mac host asleep | the same, and it stays awake | not tested: no Mac host available |
 | Away, relay program stopped | "The relay cannot be reached, and the direct attempt got no answer" after 3 minutes | not tested |
 | Home, host unplugged | "did not answer within 180 seconds" | not tested |
-| Mac host asleep, SSH name removed from its settings | "went back to sleep" | not tested |
+| Mac host asleep, SSH name removed from its settings | "went back to sleep" | not tested: no Mac host available |
 | Cancel while waiting | the progress goes away at once, no notification | not tested |
 | Result with the main window in front, then with another app in front | no notification, then one | not tested |
 | Local network not allowed for Pilotlight, home, no relay | a message that names the Local Network setting | not tested |
