@@ -90,15 +90,21 @@ systemctl status pilotlight-host-agent@$USER
 
 The status must say `active (running)`, and the log `listening on 100.…`. `systemd-inhibit --list` must show a line with `Pilotlight`, `sleep` and `delay`. The agent now also starts when the host starts.
 
-## 6. Try it from the Mac
+## 6. Connect the app
 
-The app does not use the agent yet, but the command line does. In the Mac's checkout, with `"agent_port": 7778` added to the host in `pilotlight.json`:
+In Pilotlight on the Mac, open Settings, then **Hosts**, and select the host:
+
+1. Enter the port from the `listen` line in **Host agent port**.
+2. Press **Test** next to **Host agent**. It must say "Works".
+3. Press **Save**.
+
+The main window now shows "Host agent: connected" under the host's state. Suspend the host: within about 10 seconds, Pilotlight must show "Asleep".
+
+The command line shows the single messages. In the Mac's checkout, with `"agent_port": 7778` added to the host in `pilotlight.json`:
 
 ```sh
 cargo run --bin pilotlight -- agent laptop
 ```
-
-It prints `Hello`, then a `Heartbeat` every 5 seconds. Suspend the host: it must print `Sleep`, then `the host goes to sleep`.
 
 ## Change or update it
 
@@ -117,4 +123,4 @@ It prints `Hello`, then a `Heartbeat` every 5 seconds. Suspend the host: it must
 | `cannot hear from logind` | The host does not use systemd-logind, or its policy does not let this account delay sleep |
 | `refused: not in the allow list` | Add that address as an `allow` line if it is your device |
 | `did not confirm the sleep notice` | The network went down first, or the Mac was asleep |
-| The Mac prints `Connection refused`, but the agent runs and its log shows no connection | The firewall blocks the port: see step 4. Or the host's name leads to its LAN address on the Mac: use the Tailscale address as `tailnet_name` |
+| The Mac says "Connection refused", but the agent runs and its log shows no connection | The firewall blocks the port: see step 4. Or the host's name leads to its LAN address on the Mac: use the Tailscale address as the Tailscale name in Settings |

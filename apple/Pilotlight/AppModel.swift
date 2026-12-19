@@ -18,6 +18,8 @@ final class AppModel {
     private(set) var statuses: [String: Status] = [:]
     /// By host id. No entry = no wake, or its result was dismissed.
     private(set) var wakes: [String: WakeState] = [:]
+    /// By host id: what to show about its host agent. No entry = no agent, or not known yet.
+    private(set) var agents: [String: String] = [:]
     private(set) var publicKey: Result<String, any Error>?
 
     nonisolated static let folder = URL.applicationSupportDirectory.appending(path: "Pilotlight").path
@@ -27,6 +29,10 @@ final class AppModel {
     @ObservationIgnored var mainWindowInFront = false
     @ObservationIgnored private var wakeRuns: [String: WakeRun] = [:]
     @ObservationIgnored private var checks: [String: Task<Void, Never>] = [:]
+    /// By host id. They remember the sleep notices, so they stay until the host's settings change.
+    @ObservationIgnored private var watches: [String: HostWatch] = [:]
+    /// By host id: the connection to its host agent. An older one no longer counts.
+    @ObservationIgnored private var links: [String: UUID] = [:]
     @ObservationIgnored private let network = NWPathMonitor()
 
     var primaryHost: HostSettings? {
@@ -58,6 +64,10 @@ final class AppModel {
 
     func save(_ new: AppSettings) throws {
         try saveSettings(path: Self.settingsFile, settings: new)
+        // A notice belongs to the machine it came from.
+        for old in settings.hosts where !new.hosts.contains(where: { $0.id == old.id && $0.sameAgent(as: old) }) {
+            watches.removeValue(forKey: old.id)?.stop()
+        }
         settings = new
         for id in wakes.keys where !new.hosts.contains(where: { $0.id == id }) { endWake(id) }
         restartChecks(after: .zero)
@@ -95,34 +105,64 @@ final class AppModel {
         checks.values.forEach { $0.cancel() }
         checks = [:]
         statuses = [:]
+        // The connections may be dead now, without a sign of it.
+        links = [:]
+        agents = [:]
+        watches.values.forEach { $0.stop() }
         settings.hosts.forEach { restartCheck(of: $0, after: delay) }
     }
 
-    /// Forgets the state, because the old one may be wrong now.
-    private func restartCheck(of host: HostSettings, after delay: Duration) {
+    /// Forgets the state by default, because the old one may be wrong now.
+    private func restartCheck(of host: HostSettings, after delay: Duration, keepState: Bool = false) {
         checks[host.id]?.cancel()
-        statuses[host.id] = nil
+        if !keepState { statuses[host.id] = nil }
+        let watch = watches[host.id] ?? HostWatch()
+        watches[host.id] = watch
         let tailscale = settings.tailscale
         checks[host.id] = Task { [weak self] in
             // Tailscale may need a moment after a change, so look again soon at first.
             var pauses: [Duration] = [.seconds(2), .seconds(5), .seconds(10)]
             try? await Task.sleep(for: delay)
             while !Task.isCancelled {
-                for await (status, isFinal) in states(of: host, tailscale: tailscale) {
+                for await (status, isFinal) in states(of: host, watch: watch, tailscale: tailscale) {
                     // A cancelled check must not overwrite a newer one.
                     guard !Task.isCancelled, let self else { return }
                     // A first "relayed" is better than nothing, but not than a settled state.
                     if isFinal || statuses[host.id] == nil { statuses[host.id] = status }
-                    if isFinal { dropOldResult(host.id, status) }
+                    if isFinal {
+                        dropOldResult(host.id, status)
+                        if status.path.isTailscale { followAgent(of: host, watch) }
+                    }
                 }
                 try? await Task.sleep(for: pauses.isEmpty ? .seconds(30) : pauses.removeFirst())
             }
         }
     }
 
+    /// Does nothing if there is no agent, or already a connection to it.
+    private func followAgent(of host: HostSettings, _ watch: HostWatch) {
+        guard host.agentPort != nil, links[host.id] == nil else { return }
+        let link = UUID()
+        links[host.id] = link
+        Task {
+            for await state in agentStates(of: host, watch: watch) {
+                guard links[host.id] == link else { return }
+                switch state {
+                case .connected:
+                    agents[host.id] = "Host agent: connected"
+                case .ended(let end):
+                    links[host.id] = nil
+                    agents[host.id] = end.message
+                    // The host goes to sleep, or its network is gone. One second later it no longer answers.
+                    if end.checkNow { restartCheck(of: host, after: .seconds(1), keepState: true) }
+                }
+            }
+        }
+    }
+
     /// A wake result that no longer matches the host's state would mislead.
     private func dropOldResult(_ id: String, _ status: Status) {
-        if case .finished(let result) = wakes[id], (result.outcome == .up) == (status.path == .unreachable) {
+        if case .finished(let result) = wakes[id], (result.outcome == .up) != status.path.answers {
             wakes[id] = nil
         }
     }
@@ -158,11 +198,13 @@ final class WakeProgressListener: WakeListener {
 }
 
 /// One check: possibly "relayed" first, then the final state.
-private func states(of host: HostSettings, tailscale: String?) -> AsyncStream<(Status, isFinal: Bool)> {
+private func states(
+    of host: HostSettings, watch: HostWatch, tailscale: String?
+) -> AsyncStream<(Status, isFinal: Bool)> {
     AsyncStream { continuation in
         DispatchQueue.global(qos: .utility).async {
             let listener = ProgressListener { continuation.yield(($0, isFinal: false)) }
-            let status = checkHost(tailscale: tailscale, host: host, listener: listener)
+            let status = watch.check(tailscale: tailscale, host: host, listener: listener)
             continuation.yield((status, isFinal: true))
             continuation.finish()
         }
@@ -173,6 +215,34 @@ final class ProgressListener: CheckListener {
     private let report: @Sendable (Status) -> Void
     init(_ report: @escaping @Sendable (Status) -> Void) { self.report = report }
     func onProgress(status: Status) { report(status) }
+}
+
+private enum AgentState {
+    case connected
+    case ended(AgentEnd)
+}
+
+/// One connection to a host agent. It can last for days, so it gets its own thread.
+private func agentStates(of host: HostSettings, watch: HostWatch) -> AsyncStream<AgentState> {
+    AsyncStream { continuation in
+        Thread.detachNewThread {
+            let listener = AgentConnectionListener { continuation.yield(.connected) }
+            continuation.yield(.ended(watch.follow(host: host, listener: listener)))
+            continuation.finish()
+        }
+    }
+}
+
+final class AgentConnectionListener: AgentListener {
+    private let report: @Sendable () -> Void
+    init(_ report: @escaping @Sendable () -> Void) { self.report = report }
+    func onConnected() { report() }
+}
+
+extension HostSettings {
+    fileprivate func sameAgent(as other: HostSettings) -> Bool {
+        tailnetName == other.tailnetName && agentPort == other.agentPort
+    }
 }
 
 /// The Rust calls block, and Swift's own threads are too few to block.

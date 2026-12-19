@@ -60,6 +60,7 @@ Starts after the core prototype works.
 | `core/src/config.rs` | What the relay and host agent configs share: `listen`, `allow`, and their checks |
 | `core/src/relay.rs` | The relay: its config, who may ask, and answering wake requests |
 | `core/src/host_agent.rs` | The host agent: its messages, who may connect, the sleep notice; also the Mac's side of the connection |
+| `core/src/host_watch.rs` | One host over time: its checks, the connection to its agent, and "asleep" from the sleep notice |
 | `core/src/sleep.rs` | Linux only: hears about suspend and hibernate from logind |
 | `core/src/wake.rs` | Magic packet, one `tailscale ping`, commands with a time limit |
 | `core/src/wake_host.rs` | One wake of a host: home or away, waiting, keeping a Mac awake, its result |
@@ -73,7 +74,7 @@ Starts after the core prototype works.
 | `host-agent/` | Host agent setup steps, example config, service file |
 | `spike/` | Example client config, sandbox check, VS Code Server watcher |
 
-The host agent runs only on Linux and sends only the sleep notice so far. The app does not use it yet, and the spike lists server builds over SSH. The spike code was written to be thrown away, so review it before building on it.
+The host agent runs only on Linux and sends only the sleep notice so far. The spike still lists server builds over SSH. The spike code was written to be thrown away, so review it before building on it.
 
 Checks, as in CI:
 
