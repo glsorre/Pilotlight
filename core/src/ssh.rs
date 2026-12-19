@@ -69,7 +69,8 @@ pub fn check_ssh(folder: String, ssh_name: String) -> Result<(), CoreError> {
         return Ok(());
     }
     let text = String::from_utf8_lossy(&out.stderr);
-    Err(format!("{ssh_name}: {}", text.trim()).into())
+    // ssh names the host itself.
+    Err(format!("SSH login failed: {}", text.trim()).into())
 }
 
 fn key_path(folder: &str) -> String {

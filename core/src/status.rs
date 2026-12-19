@@ -235,6 +235,11 @@ fn ssh_answers(addr: &SocketAddr) -> bool {
 
 fn probe_address(address: &str) -> Result<Status, String> {
     let addr = resolve(address)?;
+    if is_tailscale(addr.ip()) {
+        return Err(format!(
+            "{address} is a Tailscale address. Enter one outside Tailscale, or leave the field empty."
+        ));
+    }
     if !ssh_answers(&addr) {
         return Err(format!("{address}: no SSH answer"));
     }
@@ -467,6 +472,12 @@ mod tests {
         let (seen, status) = check_with("echo no reply");
         assert_eq!((seen.len(), status.path), (0, Path::Unreachable));
         assert!(status.detail.contains("no reply"), "{}", status.detail);
+    }
+
+    #[test]
+    fn explains_a_tailscale_address_in_the_wrong_field() {
+        let e = check_outside_address("100.64.0.1:22".into()).unwrap_err();
+        assert!(e.to_string().contains("is a Tailscale address"), "{e}");
     }
 
     /// "Test" buttons check settings that are not saved yet, so not validated either.
