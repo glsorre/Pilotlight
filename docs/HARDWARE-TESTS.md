@@ -16,7 +16,7 @@ Command: `pilotlight --config pilotlight.json status`. An example file is in `sp
 | Same LAN, host suspended, no relay configured | host `unreachable`, home LAN `not confirmed` | as expected, 6.1 s (18 December 2026) |
 | Another VPN on, Tailscale on | the Tailscale state | not tested |
 | Another VPN on, Tailscale off, `outside_address` set | host `other VPN` | not tested |
-| Tailscale off, public `outside_address` set | host `internet` | not tested |
+| Tailscale off, public `outside_address` set | host `internet` | as expected in the app, reported by Giuseppe (19 December 2026) |
 | Another network with the same address range | not `LAN`, home LAN `not confirmed` | not tested |
 
 First run on the same LAN, 18 December 2026: `Tailscale relayed`, 3.6 s, after three pongs over DERP. It is not recorded whether the DERP block below was active. The check now looks longer for a direct path before it says "relayed". Not tested yet: the new version after a quiet period.
@@ -44,11 +44,11 @@ One run with eight devices took 6.5 s. An offline device needs about that long, 
 
 ## The app (issue #4)
 
-First run on the Mac, 19 December 2026, reported by Giuseppe: apart from the Settings problem below, "everything seems to work properly". He confirmed these cases: home LAN, phone hotspot, forced DERP and host suspended. The macOS version and the timings are not recorded.
+First run on the Mac, 19 December 2026, reported by Giuseppe: apart from the Settings problem below, "everything seems to work properly". He confirmed these cases: home LAN, phone hotspot, forced DERP, host suspended and internet. The macOS version and the timings are not recorded.
 
 | Check | Expected | Result on the Mac |
 |---|---|---|
-| Each case in the first table above | the same state in the menu bar, the panel and the main window | right state for home LAN, phone hotspot, forced DERP and host suspended (19 December 2026). Not recorded: whether all three places agreed. Other cases not tested |
+| Each case in the first table above | the same state in the menu bar, the panel and the main window | right state for home LAN, phone hotspot, forced DERP, host suspended and internet (19 December 2026). Not recorded: whether all three places agreed. Other cases not tested |
 | Switch from Wi-Fi to a phone hotspot | new state within seconds | right state (19 December 2026). Time, and direct or relayed, not recorded |
 | Wake the Mac | new state within seconds | as expected (19 December 2026) |
 | Forced DERP | `Tailscale relayed` after the first answer | `Tailscale relayed` (19 December 2026). Time not recorded |
