@@ -1,5 +1,6 @@
 uniffi::setup_scaffolding!();
 
+pub mod relay;
 pub mod settings;
 pub mod ssh;
 pub mod status;

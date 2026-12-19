@@ -1,60 +1,11 @@
-//! Relay config, magic packet, relay request check, and running commands with a time limit.
+//! Magic packet, one `tailscale ping`, and running commands with a time limit.
 
 use socket2::{Domain, Socket, Type};
-use std::net::{IpAddr, ToSocketAddrs};
+use std::net::ToSocketAddrs;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-pub const MAX_REQUEST: usize = 64;
 const PING_LIMIT: Duration = Duration::from_secs(5);
-
-/// The relay's hand-edited file. The client has its own settings: see `settings.rs`.
-#[derive(Debug, Default)]
-pub struct RelayConfig {
-    pub listen: Option<String>,
-    pub allow: Vec<IpAddr>,
-    pub broadcast: Option<String>,
-    /// name -> MAC
-    pub hosts: Vec<(String, String)>,
-}
-
-impl RelayConfig {
-    pub fn parse(text: &str) -> Result<RelayConfig, String> {
-        let mut c = RelayConfig::default();
-        for (n, raw) in text.lines().enumerate() {
-            let line = raw.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            let (k, v) = line
-                .split_once('=')
-                .ok_or(format!("line {}: expected key = value", n + 1))?;
-            let (k, v) = (k.trim(), v.trim().to_string());
-            match k.split_whitespace().collect::<Vec<_>>()[..] {
-                ["listen"] => c.listen = Some(v),
-                ["broadcast"] => c.broadcast = Some(v),
-                ["allow"] => c
-                    .allow
-                    .push(v.parse().map_err(|e| format!("line {}: {e}", n + 1))?),
-                ["host", name] => c.hosts.push((name.to_string(), v)),
-                _ => return Err(format!("line {}: unknown key {k:?}", n + 1)),
-            }
-        }
-        Ok(c)
-    }
-
-    pub fn load(path: &str) -> Result<RelayConfig, String> {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-        RelayConfig::parse(&text).map_err(|e| format!("{path}: {e}"))
-    }
-
-    pub fn host(&self, name: &str) -> Option<&str> {
-        self.hosts
-            .iter()
-            .find(|(n, _)| n == name)
-            .map(|(_, v)| v.as_str())
-    }
-}
 
 pub fn parse_mac(s: &str) -> Result<[u8; 6], String> {
     let parts: Vec<&str> = s.split([':', '-']).collect();
@@ -74,17 +25,6 @@ pub fn magic_packet(mac: &[u8; 6]) -> Vec<u8> {
         p.extend_from_slice(mac);
     }
     p
-}
-
-/// Trust boundary: the request names a host; the MAC comes only from config.
-pub fn handle_request(line: &str, cfg: &RelayConfig) -> Result<[u8; 6], String> {
-    if line.len() > MAX_REQUEST {
-        return Err("request too long".into());
-    }
-    match line.split_whitespace().collect::<Vec<_>>()[..] {
-        ["wake", name] => parse_mac(cfg.host(name).ok_or("unknown host")?),
-        _ => Err("expected: wake <host>".into()),
-    }
 }
 
 pub fn send_packet(mac: &[u8; 6], broadcast: impl ToSocketAddrs) -> std::io::Result<()> {
@@ -149,20 +89,6 @@ pub(crate) fn ping_once(tailscale: &str, name: &str) -> Result<(bool, String), S
 mod tests {
     use super::*;
 
-    fn cfg() -> RelayConfig {
-        RelayConfig::parse("# relay\nlisten = 127.0.0.1:7777\nallow = 127.0.0.1\nhost laptop = aa:bb:cc:dd:ee:0f\n").unwrap()
-    }
-
-    #[test]
-    fn parses_config() {
-        let c = cfg();
-        assert_eq!(c.listen.as_deref(), Some("127.0.0.1:7777"));
-        assert_eq!(c.allow, vec!["127.0.0.1".parse::<IpAddr>().unwrap()]);
-        assert_eq!(c.host("laptop"), Some("aa:bb:cc:dd:ee:0f"));
-        assert!(RelayConfig::parse("nonsense").is_err());
-        assert!(RelayConfig::parse("bogus = 1").is_err());
-    }
-
     #[test]
     fn builds_packet() {
         let mac = parse_mac("AA-BB-CC-DD-EE-0F").unwrap();
@@ -172,18 +98,5 @@ mod tests {
         assert_eq!(&p[96..], &mac);
         assert!(parse_mac("aa:bb:cc").is_err());
         assert!(parse_mac("zz:bb:cc:dd:ee:ff").is_err());
-    }
-
-    #[test]
-    fn checks_requests() {
-        let c = cfg();
-        assert_eq!(
-            handle_request("wake laptop\n", &c),
-            Ok([0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0x0f])
-        );
-        assert!(handle_request("wake mac\n", &c).is_err());
-        assert!(handle_request("wake aa:bb:cc:dd:ee:0f\n", &c).is_err());
-        assert!(handle_request("wake laptop extra\n", &c).is_err());
-        assert!(handle_request(&format!("wake {}", "x".repeat(64)), &c).is_err());
     }
 }

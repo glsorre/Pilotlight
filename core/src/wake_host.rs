@@ -1,5 +1,6 @@
 //! Wakes a host from home or away (issue #5). Only ever started by the user.
 
+use crate::relay::UNKNOWN_HOST;
 use crate::settings::{is_argument, AppSettings, HostSettings};
 use crate::ssh::keep_awake;
 use crate::status::{
@@ -200,7 +201,7 @@ impl WakeRun {
             Ok(answer) if answer == "ok" => Ok(Sent::ByRelay),
             Ok(answer) => {
                 let reason = answer.trim_start_matches("err ");
-                let hint = if reason == "unknown host" {
+                let hint = if reason == UNKNOWN_HOST {
                     " The name must be the same here and in the relay's config."
                 } else {
                     ""
