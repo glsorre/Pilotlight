@@ -16,7 +16,7 @@ mod tasks_json;
 
 use super::{
     find_program, plain_text, project_folders, quote, Plugin, QuickAction, QuickActionItem,
-    QuickActionResult, ACCOUNT, NOT_FOUND, READ_LIMIT,
+    QuickActionResult, QuickActionTone, ACCOUNT, NOT_FOUND, READ_LIMIT,
 };
 use crate::settings::HostSettings;
 use crate::ssh::{run_script, Script};
@@ -439,14 +439,24 @@ fn item(found: &Found, last: Option<&LastRun>, now: u64, host: &str) -> QuickAct
     if last.is_some() {
         actions.push(action(LOG, None, None));
     }
-    let details: Vec<_> = state.into_iter().chain(reason.cloned()).collect();
+    let tone = match last.map(|run| &run.state) {
+        Some(State::Ended { code, .. } | State::Leftover { code, .. }) if *code != 0 => {
+            QuickActionTone::Failed
+        }
+        Some(State::Running | State::Leftover { .. }) => QuickActionTone::Working,
+        _ => QuickActionTone::Quiet,
+    };
+    // The reason is the state of a task that never ran.
+    let (state, detail) = match (state, reason.cloned()) {
+        (Some(state), reason) => (state, reason.unwrap_or_default()),
+        (None, reason) => (reason.unwrap_or("not run yet".into()), String::new()),
+    };
     QuickActionItem {
         id: found.id.clone(),
         label: found.label.clone(),
-        detail: match details.is_empty() {
-            true => "not run yet".into(),
-            false => details.join(", "),
-        },
+        state,
+        tone,
+        detail,
         command,
         group: Some(found.group.clone()),
         is_active: is_running,
@@ -902,10 +912,11 @@ mod tests {
             assert_eq!(host.action("Run").question, None);
             let item = host.items().remove(0);
             assert!(
-                item.detail.starts_with("failed with exit code 3, "),
+                item.state.starts_with("failed with exit code 3, "),
                 "{item:?}"
             );
             assert!(!item.is_active);
+            assert_eq!(item.tone, QuickActionTone::Failed);
 
             let seen = host.action("Run");
             host.define("my app", "echo changed");
@@ -938,7 +949,7 @@ mod tests {
 
             let item = host.items().remove(0);
             assert!(
-                item.is_active && item.detail.starts_with("running for "),
+                item.is_active && item.state.starts_with("running for "),
                 "{item:?}"
             );
             let labels: Vec<_> = item.actions.iter().map(|a| a.label.as_str()).collect();
@@ -977,7 +988,7 @@ mod tests {
             assert!(end.starts_with("succeeded after "), "{end}");
             let item = host.items().remove(0);
             assert!(
-                item.is_active && item.detail.ends_with("still runs"),
+                item.is_active && item.state.ends_with("still runs"),
                 "{item:?}"
             );
             let labels: Vec<_> = item.actions.iter().map(|a| a.label.as_str()).collect();
@@ -1096,7 +1107,7 @@ mod tests {
             let rows: Vec<_> = host
                 .items()
                 .into_iter()
-                .map(|i| (i.group.unwrap(), i.detail, i.actions.len()))
+                .map(|i| (i.group.unwrap(), i.state, i.actions.len()))
                 .collect();
             let expected = [
                 ("~/code/inside", DEV_CONTAINER, 0),

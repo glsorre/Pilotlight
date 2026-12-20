@@ -117,7 +117,7 @@ Set the host agent port in Settings first. Keep the main window open.
 |---|---|---|
 | Settings, host agent test | "Works" | not tested |
 | Same test, agent stopped on the host | a message that it cannot be reached | not tested |
-| Port saved, host awake | "Host agent: connected" in the main window | not tested |
+| Port saved, host awake | "Host agent" with "connected" in the main window | not tested |
 | Suspend the host | "Asleep" with the time of the notice, within about 10 s, in all three places | works, reported by Giuseppe (19 December 2026). Exact time and whether all three places agreed not recorded |
 | Suspend and wake the host, with the rule that only the agent's hello ends "Asleep" (#8) | "Asleep", then the connection state within about 10 s of the wake | works with a Linux host, woken from the app, reported by Giuseppe (20 December 2026). Exact times not recorded |
 | Stop the agent while "Asleep" shows, then wake the host | the connection state, because the agent's port refuses | works with a Linux host, reported by Giuseppe (20 December 2026). The agent was stopped right after the wake, not during the sleep, so it may have said hello first |

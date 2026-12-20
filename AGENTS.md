@@ -68,7 +68,7 @@ Starts after the core prototype works.
 | `core/src/relay.rs` | The relay: its config, who may ask, and answering wake requests |
 | `core/src/host_agent.rs` | The host agent: its messages, who may connect, the sleep notice; also the Mac's side of the connection |
 | `core/src/server_builds.rs` | The VS Code Server builds on a host, read from the folder names; `PRODUCTS` lists the container products |
-| `core/src/vitals.rs` | The host's vitals: the message's sections, the plugin interface, and `PLUGINS`. One file for each plugin in `core/src/vitals/`, and `summary.rs`: what the app shows at a glance |
+| `core/src/vitals.rs` | The host's vitals: the message's sections, the plugin interface, and `PLUGINS`. One file for each plugin in `core/src/vitals/`, `summary.rs`: what the app shows at a glance, and `history.rs`: the graphs, only in the app's memory |
 | `core/src/host_watch.rs` | One host over time: its checks, the connection to its agent, and "asleep" from the sleep notice until the agent's hello |
 | `core/src/sleep.rs` | Linux only: hears about suspend and hibernate from logind |
 | `core/src/sleep_mac.rs` | macOS only: hears about sleep and wake from IOKit |

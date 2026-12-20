@@ -10,10 +10,13 @@ struct SettingsView: View {
     var body: some View {
         VStack(spacing: 0) {
             if let error = model.loadError {
-                Text("\(error)\nFix or delete this file, then open Pilotlight again.")
-                    .foregroundStyle(.red)
-                    .textSelection(.enabled)
-                    .padding()
+                Label {
+                    Text("\(error)\nFix or delete this file, then open Pilotlight again.").textSelection(.enabled)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding()
             }
             TabView {
                 HostsTab(draft: $draft).tabItem { Label("Hosts", systemImage: "desktopcomputer") }
@@ -21,16 +24,28 @@ struct SettingsView: View {
                 KeyTab(key: model.publicKey).tabItem { Label("SSH Key", systemImage: "key") }
                 GeneralTab(draft: $draft).tabItem { Label("General", systemImage: "gearshape") }
             }
-            HStack {
-                Text(saveError ?? "").foregroundStyle(.red)
+            Divider()
+            HStack(spacing: 8) {
+                if let saveError {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red).accessibilityHidden(true)
+                    Text(saveError).textSelection(.enabled)
+                } else if hasChanges {
+                    Image(systemName: "circle.fill").font(.system(size: 7)).foregroundStyle(.orange)
+                        .accessibilityHidden(true)
+                    Text("Unsaved changes").foregroundStyle(.secondary)
+                }
                 Spacer()
-                Button("Revert") { revert() }
-                Button("Save") { save() }.keyboardShortcut("s")
+                Group {
+                    Button("Revert") { revert() }
+                    Button("Save") { save() }
+                        .keyboardShortcut("s")
+                        .buttonStyle(.borderedProminent)
+                }
+                .disabled(!hasChanges || model.loadError != nil)
             }
-            .disabled(draft == model.settings || model.loadError != nil)
             .padding()
         }
-        .frame(width: 640, height: 520)
+        .frame(width: 680, height: 600)
         .onAppear {
             revert()
             NSApp.activate(ignoringOtherApps: true)
@@ -42,6 +57,8 @@ struct SettingsView: View {
             }
         }
     }
+
+    private var hasChanges: Bool { draft != model.settings }
 
     private func revert() {
         draft = model.settings
@@ -60,23 +77,42 @@ struct SettingsView: View {
 
 private struct HostsTab: View {
     @Binding var draft: AppSettings
+    @Environment(AppModel.self) private var model
     @State private var selection: String?
 
     var body: some View {
         HStack(spacing: 0) {
-            VStack(alignment: .leading) {
+            // The usual control of a Mac: a framed list, with its add and remove buttons joined below it.
+            VStack(spacing: 0) {
                 List(draft.hosts, id: \.id, selection: $selection) { host in
-                    Text(host.name.isEmpty ? "New host" : host.name)
+                    // The state of the saved host: a new one has none yet.
+                    Label {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(host.name.isEmpty ? "New host" : host.name)
+                            if !host.tailnetName.isEmpty {
+                                Text(host.tailnetName).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    } icon: {
+                        Image(systemName: model.statuses[host.id].symbol)
+                    }
                 }
-                HStack {
-                    Button("Add host", systemImage: "plus", action: add)
-                    Button("Remove host", systemImage: "minus", action: remove)
+                .listStyle(.plain)
+                Divider()
+                HStack(spacing: 0) {
+                    barButton("Add host", symbol: "plus", action: add)
+                    Divider()
+                    barButton("Remove host", symbol: "minus", action: remove)
                         .disabled(selection == nil)
+                    Divider()
+                    Spacer()
                 }
-                .labelStyle(.iconOnly)
-                .padding(8)
+                .frame(height: 22)
             }
-            .frame(width: 170)
+            .background(Color(nsColor: .controlBackgroundColor))
+            .overlay(Rectangle().strokeBorder(Color(nsColor: .separatorColor)))
+            .padding(12)
+            .frame(width: 214)
             if let host = draft.hosts.first(where: { $0.id == selection }) {
                 HostForm(host: binding(to: host), tailscale: draft.tailscale).id(host.id)
             } else {
@@ -84,6 +120,18 @@ private struct HostsTab: View {
             }
         }
         .onAppear { selection = selection ?? draft.hosts.first?.id }
+    }
+
+    private func barButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .medium))
+                .frame(width: 24, height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .help(title)
+        .accessibilityLabel(title)
     }
 
     /// Looks the host up by id: an index would crash when a host is removed.
@@ -118,50 +166,67 @@ private struct HostForm: View {
         Form {
             Section {
                 TextField("Name", text: $host.name, prompt: Text("As in the relay's config"))
-                TextField("Tailscale name", text: trimmed($host.tailnetName), prompt: Text("laptop or 100.64.0.2"))
-                TextField("LAN address", text: optional($host.lanAddress), prompt: Text("192.168.1.10"))
-                TextField("MAC address", text: optional($host.macAddress), prompt: Text("aa:bb:cc:dd:ee:ff"))
-                TextField("SSH name", text: optional($host.sshName), prompt: Text("user@laptop"))
-                TextField("SSH address outside Tailscale", text: optional($host.outsideAddress),
-                          prompt: Text("home.example.com:22"))
-                TextField("Host agent port", text: port, prompt: Text("7778, or empty without a host agent"))
                 Toggle("This host is a Mac", isOn: $host.isMac)
+            } header: {
+                SettingsHeader(title: "Host", symbol: "desktopcomputer")
             } footer: {
                 if host.isMac {
                     Text("After a wake, Pilotlight uses the SSH name to keep this Mac awake. A Mac on battery may not wake.")
                 }
             }
-            if host.sshName != nil { ProjectFoldersSection(host: $host) }
-            Section("Test") {
-                TestButton(title: "Connection") { [host, tailscale] in
-                    try describe(checkHost(tailscale: tailscale, host: host, listener: ProgressListener { _ in }))
-                }
-                if host.agentPort != nil {
-                    TestButton(title: "Host agent") { [host] in
-                        try checkAgent(host: host)
-                        return "Works"
+            Section {
+                TextField("Tailscale name", text: trimmed($host.tailnetName), prompt: Text("laptop or 100.64.0.2"))
+                TextField("Host agent port", text: port, prompt: Text("7778, or empty without a host agent"))
+                // A result belongs to the values it was tested with.
+                Group {
+                    TestButton(title: "Connection") { [host, tailscale] in
+                        try describe(checkHost(tailscale: tailscale, host: host, listener: ProgressListener { _ in }))
                     }
-                }
-                if host.sshName != nil {
-                    TestButton(title: "SSH login") { [host] in
-                        try checkSsh(folder: AppModel.sshFolder, host: host, route: .mesh)
-                        return "Works"
-                    }
-                }
-                if let address = host.outsideAddress {
-                    TestButton(title: "SSH address outside Tailscale") {
-                        try describe(checkOutsideAddress(address: address))
-                    }
-                    if host.sshName != nil {
-                        TestButton(title: "SSH login outside Tailscale") { [host] in
-                            try checkSsh(folder: AppModel.sshFolder, host: host, route: .outside)
+                    if host.agentPort != nil {
+                        TestButton(title: "Host agent") { [host] in
+                            try checkAgent(host: host)
                             return "Works"
                         }
                     }
                 }
+                .id(host)
+            } header: {
+                SettingsHeader(title: "Tailscale", symbol: "point.3.connected.trianglepath.dotted")
             }
-            // A result belongs to the values it was tested with.
-            .id(host)
+            Section {
+                TextField("MAC address", text: optional($host.macAddress), prompt: Text("aa:bb:cc:dd:ee:ff"))
+                TextField("LAN address", text: optional($host.lanAddress), prompt: Text("192.168.1.10"))
+            } header: {
+                SettingsHeader(title: "Wake-on-LAN", symbol: "power")
+            }
+            Section {
+                TextField("SSH name", text: optional($host.sshName), prompt: Text("user@laptop"))
+                TextField("SSH address outside Tailscale", text: optional($host.outsideAddress),
+                          prompt: Text("home.example.com:22"))
+                Group {
+                    if host.sshName != nil {
+                        TestButton(title: "SSH login") { [host] in
+                            try checkSsh(folder: AppModel.sshFolder, host: host, route: .mesh)
+                            return "Works"
+                        }
+                    }
+                    if let address = host.outsideAddress {
+                        TestButton(title: "SSH address outside Tailscale") {
+                            try describe(checkOutsideAddress(address: address))
+                        }
+                        if host.sshName != nil {
+                            TestButton(title: "SSH login outside Tailscale") { [host] in
+                                try checkSsh(folder: AppModel.sshFolder, host: host, route: .outside)
+                                return "Works"
+                            }
+                        }
+                    }
+                }
+                .id(host)
+            } header: {
+                SettingsHeader(title: "SSH", symbol: "terminal")
+            }
+            if host.sshName != nil { ProjectFoldersSection(host: $host) }
         }
         .formStyle(.grouped)
     }
@@ -192,6 +257,7 @@ private struct ProjectFoldersSection: View {
                     Text(folder).textSelection(.enabled)
                     Spacer()
                     Button("Remove") { host.projectFolders.removeAll { $0 == folder } }
+                        .controlSize(.small)
                         .accessibilityLabel("Remove \(folder)")
                 }
             }
@@ -201,7 +267,8 @@ private struct ProjectFoldersSection: View {
             }
             LabeledContent("Folders in use on the host") {
                 // The host must answer. The main window shows whether it does.
-                Button("Look") { look() }.disabled(isLooking || model.actionRoute(of: host) == nil)
+                Button("Look", systemImage: "magnifyingglass") { look() }
+                    .disabled(isLooking || model.actionRoute(of: host) == nil)
             }
             switch suggestions {
             case .success(let folders):
@@ -211,7 +278,9 @@ private struct ProjectFoldersSection: View {
                     HStack {
                         Text(folder).foregroundStyle(.secondary).textSelection(.enabled)
                         Spacer()
-                        Button("Add") { add(folder) }.accessibilityLabel("Add \(folder)")
+                        Button("Add") { add(folder) }
+                            .controlSize(.small)
+                            .accessibilityLabel("Add \(folder)")
                     }
                 }
             case .failure(let error):
@@ -220,7 +289,7 @@ private struct ProjectFoldersSection: View {
                 if isLooking { ProgressView().controlSize(.small) }
             }
         } header: {
-            Text("Project folders")
+            SettingsHeader(title: "Project folders", symbol: "folder")
         } footer: {
             Text("Quick actions can run the tasks that these projects define. A * stands for any folder on one level, so it also approves projects that you add there later.")
         }
@@ -258,16 +327,16 @@ private struct RelayTab: View {
                 TextField("Address", text: address, prompt: Text("100.64.0.1:7777"))
                 TextField("LAN address", text: optional(lanAddress), prompt: Text("192.168.1.2"))
                     .disabled(draft.relay == nil)
-            } footer: {
-                Text("Leave the address empty if you have no relay.")
-            }
-            if let relay = draft.relay {
-                Section("Test") {
+                if let relay = draft.relay {
                     TestButton(title: "Relay") { [tailscale = draft.tailscale] in
                         try describe(checkRelay(tailscale: tailscale, relay: relay))
                     }
+                    .id(relay)
                 }
-                .id(relay)
+            } header: {
+                SettingsHeader(title: "Relay", symbol: "antenna.radiowaves.left.and.right")
+            } footer: {
+                Text("Leave the address empty if you have no relay.")
             }
         }
         .formStyle(.grouped)
@@ -294,29 +363,72 @@ private struct KeyTab: View {
 
     var body: some View {
         Form {
-            Section("Pilotlight's public key") {
+            Section {
                 switch key {
                 case .success(let text):
                     Text(text).font(.body.monospaced()).textSelection(.enabled)
-                    Button("Copy") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(text, forType: .string)
-                    }
+                    CopyButton(text: text)
                 case .failure(let error):
-                    Text(message(of: error)).foregroundStyle(.red)
+                    Label {
+                        Text(message(of: error)).textSelection(.enabled)
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                    }
                 case nil:
                     ProgressView()
                 }
+            } header: {
+                SettingsHeader(title: "Pilotlight's public key", symbol: "key")
             }
-            Section("Add it to each host") {
+            Section {
                 Text("1. Copy the key.")
-                Text("2. On the host, add it as a new line where the host keeps its allowed keys. Often that is ~/.ssh/authorized_keys, but some hosts use another file. To find it, run: sudo sshd -T | grep -i authorizedkeys")
-                    .textSelection(.enabled)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("2. On the host, add it as a new line where the host keeps its allowed keys. Often that is ~/.ssh/authorized_keys, but some hosts use another file. To find it, run:")
+                    HStack {
+                        Text(findCommand).font(.callout.monospaced()).textSelection(.enabled)
+                        Spacer()
+                        CopyButton(text: findCommand)
+                    }
+                }
                 Text("3. On a Mac host, also turn on Remote Login in System Settings > General > Sharing.")
                 Text("4. Enter the host's SSH name under Hosts, then press Test next to SSH login.")
+            } header: {
+                SettingsHeader(title: "Add it to each host", symbol: "list.number")
             }
         }
         .formStyle(.grouped)
+    }
+
+    private let findCommand = "sudo sshd -T | grep -i authorizedkeys"
+}
+
+/// Says for a moment that it worked.
+private struct CopyButton: View {
+    let text: String
+    @State private var copied = false
+
+    var body: some View {
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            copied = true
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                copied = false
+            }
+        } label: {
+            Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+        }
+    }
+}
+
+/// The title of a section, with a symbol that is only decoration.
+private struct SettingsHeader: View {
+    let title: String
+    let symbol: String
+
+    var body: some View {
+        Label(title, systemImage: symbol)
     }
 }
 
@@ -327,14 +439,24 @@ private struct GeneralTab: View {
 
     var body: some View {
         Form {
-            Picker("Host in the menu bar", selection: $draft.primaryHost) {
-                Text("First host").tag(String?.none)
-                ForEach(draft.hosts, id: \.id) { Text($0.name).tag(Optional($0.id)) }
+            Section {
+                Picker("Host in the menu bar", selection: $draft.primaryHost) {
+                    Text("First host").tag(String?.none)
+                    ForEach(draft.hosts, id: \.id) { Text($0.name).tag(Optional($0.id)) }
+                }
+            } header: {
+                SettingsHeader(title: "Menu bar", symbol: "menubar.rectangle")
             }
-            TextField("Tailscale program", text: optional($draft.tailscale), prompt: Text("Found automatically"))
+            Section {
+                TextField("Tailscale program", text: optional($draft.tailscale), prompt: Text("Found automatically"))
+            } header: {
+                SettingsHeader(title: "Tailscale", symbol: "point.3.connected.trianglepath.dotted")
+            }
             Section {
                 // Takes effect at once: macOS keeps this setting, not Pilotlight's file.
                 Toggle("Open at login", isOn: Binding { openAtLogin } set: { setOpenAtLogin($0) })
+            } header: {
+                SettingsHeader(title: "Startup", symbol: "power.circle")
             } footer: {
                 if let loginMessage { Text(loginMessage) }
             }
@@ -367,7 +489,7 @@ private struct TestButton: View {
     var body: some View {
         LabeledContent(title) {
             VStack(alignment: .trailing) {
-                Button("Test") {
+                Button("Test", systemImage: "play.circle") {
                     running = true
                     Task {
                         result = await inBackground(check)
@@ -380,8 +502,18 @@ private struct TestButton: View {
                     ProgressView().controlSize(.small)
                 } else {
                     switch result {
-                    case .success(let text): Label(text, systemImage: "checkmark.circle")
-                    case .failure(let error): Label(message(of: error), systemImage: "xmark.circle").foregroundStyle(.red)
+                    case .success(let text):
+                        Label {
+                            Text(text)
+                        } icon: {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                        }
+                    case .failure(let error):
+                        Label {
+                            Text(message(of: error))
+                        } icon: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
+                        }
                     case nil: EmptyView()
                     }
                 }

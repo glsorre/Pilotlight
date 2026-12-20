@@ -32,7 +32,7 @@ The message a host agent sends right before its host suspends or hibernates. Pow
 _Avoid_: Sleep event, sleep signal
 
 **Vitals**:
-What a host agent reports about the state of its host, such as CPU, memory and network. Always the current values, never a history.
+What a host agent reports about the state of its host, such as CPU, memory and network. The host agent always sends the current values, never a history. For its graphs, the app keeps the last 10 minutes of the current connection in memory.
 _Avoid_: Metrics, stats, telemetry
 
 **Plugin**:

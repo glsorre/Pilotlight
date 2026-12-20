@@ -19,7 +19,7 @@ struct PilotlightApp: App {
         Window("Pilotlight", id: MainView.windowID) {
             MainView().environment(model)
         }
-        .defaultSize(width: 780, height: 760)
+        .defaultSize(width: 1000, height: 760)
 
         // Not a `Settings` scene: the menu-bar panel cannot open that while the main window is closed.
         Window("Pilotlight Settings", id: SettingsView.windowID) {

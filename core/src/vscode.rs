@@ -15,7 +15,7 @@ const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 const CHECK_AT_MOST_EVERY: Duration = Duration::from_secs(60 * 60);
 /// After a failed check, unless the network changes first.
 const TRY_AGAIN: Duration = Duration::from_secs(10 * 60);
-const NOT_REACHABLE: &str = "VS Code Server: unknown: host agent not reachable";
+const NOT_REACHABLE: &str = "unknown: host agent not reachable";
 
 /// A VS Code on this Mac.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -56,6 +56,33 @@ pub struct UpdateWarning {
     pub quality: String,
     pub text: String,
     pub advice: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ServerState {
+    Ready,
+    WillDownload,
+    Unknown,
+}
+
+/// One kind of VS Code Server on a host.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ServerLine {
+    /// For the user, and unique for each host.
+    pub label: String,
+    pub state: ServerState,
+    /// The state for the user, with the reason if it is unknown.
+    pub text: String,
+}
+
+impl ServerLine {
+    fn unknown(label: String, text: &str) -> ServerLine {
+        ServerLine {
+            label,
+            state: ServerState::Unknown,
+            text: text.into(),
+        }
+    }
 }
 
 /// A notification to show now.
@@ -295,12 +322,15 @@ fn no_containers(builds: &EditorBuilds) -> bool {
 
 /// What to show for one host. `builds`: None = its agent is not connected.
 #[uniffi::export]
-pub fn server_lines(editors: Vec<Editor>, builds: Option<Vec<EditorBuilds>>) -> Vec<String> {
+pub fn server_lines(editors: Vec<Editor>, builds: Option<Vec<EditorBuilds>>) -> Vec<ServerLine> {
     if editors.is_empty() {
-        return vec!["VS Code not found in Applications".into()];
+        return vec![ServerLine::unknown(
+            "VS Code".into(),
+            "not found in Applications",
+        )];
     }
     let Some(builds) = builds else {
-        return vec![NOT_REACHABLE.into()];
+        return vec![ServerLine::unknown("VS Code Server".into(), NOT_REACHABLE)];
     };
     let several = editors.len() > 1;
     let mut lines = Vec::new();
@@ -310,19 +340,24 @@ pub fn server_lines(editors: Vec<Editor>, builds: Option<Vec<EditorBuilds>>) -> 
             false => String::new(),
         };
         let Some(found) = builds_of(&builds, &editor.quality) else {
-            lines.push(format!(
-                "{} Server: unknown: update the host agent",
-                editor.name
-            ));
+            let label = format!("{} Server", editor.name);
+            let text = "unknown: update the host agent";
+            lines.push(ServerLine::unknown(label, text));
             continue;
         };
         let mut line = |kind: &str, builds: &Builds| {
-            let state = match builds {
-                Builds::Known(c) if c.contains(&editor.commit) => "server ready".into(),
-                Builds::Known(_) => "server will download at the next connection".into(),
-                Builds::Unknown(reason) => format!("unknown: {reason}"),
+            let (state, text) = match builds {
+                Builds::Known(c) if c.contains(&editor.commit) => {
+                    (ServerState::Ready, "server ready".into())
+                }
+                Builds::Known(_) => (
+                    ServerState::WillDownload,
+                    "server will download at the next connection".into(),
+                ),
+                Builds::Unknown(reason) => (ServerState::Unknown, format!("unknown: {reason}")),
             };
-            lines.push(format!("{prefix}{kind}: {state}"));
+            let label = format!("{prefix}{kind}");
+            lines.push(ServerLine { label, state, text });
         };
         line("Remote SSH", &found.ssh);
         if !no_containers(found) {
@@ -530,7 +565,14 @@ mod tests {
     #[test]
     fn says_what_the_next_connection_needs() {
         let one = || vec![editor(0, A)];
-        let lines = |b| server_lines(one(), Some(b));
+        let texts = |lines: Vec<ServerLine>| -> Vec<String> {
+            let text = |l: &ServerLine| format!("{}: {}", l.label, l.text);
+            lines.iter().map(text).collect()
+        };
+        let lines = |b| texts(server_lines(one(), Some(b)));
+        let states = server_lines(one(), Some(builds(known(&[A]), known(&[B]))));
+        let states: Vec<_> = states.iter().map(|l| l.state).collect();
+        assert_eq!(states, [ServerState::Ready, ServerState::WillDownload]);
         assert_eq!(
             lines(builds(known(&[B, A]), known(&[B]))),
             [
@@ -547,17 +589,20 @@ mod tests {
             lines(builds(known(&[A]), unknown()))[1],
             "Dev Containers: unknown: no access"
         );
-        assert_eq!(server_lines(one(), None), [NOT_REACHABLE]);
         assert_eq!(
-            server_lines(vec![], None),
-            ["VS Code not found in Applications"]
+            texts(server_lines(one(), None)),
+            ["VS Code Server: unknown: host agent not reachable"]
+        );
+        assert_eq!(
+            texts(server_lines(vec![], None)),
+            ["VS Code: not found in Applications"]
         );
         // An agent that does not know Insiders.
         assert_eq!(
-            server_lines(
+            texts(server_lines(
                 vec![editor(0, A), editor(1, B)],
                 Some(builds(known(&[A]), known(&[])))
-            ),
+            )),
             [
                 "VS Code, Remote SSH: server ready",
                 "VS Code Insiders Server: unknown: update the host agent"
