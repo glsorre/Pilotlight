@@ -241,6 +241,8 @@ struct SshRouteSection: View {
 struct PanelView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
+    /// Its own window. Unlike a menu, it does not close by itself after a click.
+    @State private var panelWindow: NSWindow?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -276,19 +278,33 @@ struct PanelView: View {
             Divider()
             // Without a Dock icon the app is not active, and its windows would open behind others.
             VStack(spacing: 0) {
-                PanelCommand(title: "Open Pilotlight", symbol: "macwindow", key: "o") {
-                    NSApp.activate(ignoringOtherApps: true)
-                    openWindow(id: MainView.windowID)
-                }
-                PanelCommand(title: "Settings…", symbol: "gearshape", key: ",") {
-                    NSApp.activate(ignoringOtherApps: true)
-                    openWindow(id: SettingsView.windowID)
-                }
+                PanelCommand(title: "Open Pilotlight", symbol: "macwindow", key: "o") { open(MainView.windowID) }
+                PanelCommand(title: "Settings…", symbol: "gearshape", key: ",") { open(SettingsView.windowID) }
                 PanelCommand(title: "Quit Pilotlight", symbol: "power", key: "q") { NSApp.terminate(nil) }
             }
             .padding(6)
         }
         .frame(width: 300)
+        .background(WindowReader { panelWindow = $0 })
+    }
+
+    /// The panel closes first, as a menu would.
+    private func open(_ id: String) {
+        panelWindow?.close()
+        NSApp.activate(ignoringOtherApps: true)
+        openWindow(id: id)
+    }
+}
+
+/// Tells which window a view is in, once it is in one.
+private struct WindowReader: NSViewRepresentable {
+    let found: (NSWindow?) -> Void
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        // The view has no window yet while SwiftUI builds it.
+        DispatchQueue.main.async { found(view.window) }
     }
 }
 
