@@ -181,18 +181,25 @@ struct SshRouteSection: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        Section {
-            Picker("SSH route", selection: Binding { host.sshRoute } set: { model.setSshRoute($0, of: host.id) }) {
-                Text("Automatic").tag(SshRoute?.none)
-                ForEach([SshRoute.mesh, .outside], id: \.self) { Text($0.label).tag(Optional($0)) }
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("SSH route")
+                Spacer()
+                Picker("SSH route", selection: Binding { host.sshRoute } set: { model.setSshRoute($0, of: host.id) }) {
+                    Text("Automatic").tag(SshRoute?.none)
+                    ForEach([SshRoute.mesh, .outside], id: \.self) { Text($0.label).tag(Optional($0)) }
+                }
+                .labelsHidden()
+                .fixedSize()
             }
-        } footer: {
             VStack(alignment: .leading) {
-                Text(address)
+                Text(address).foregroundStyle(.secondary)
                 if let error = model.routeErrors[host.id] { Text(error).foregroundStyle(.red) }
             }
+            .font(.callout)
             .textSelection(.enabled)
         }
+        .panel()
     }
 
     private var address: String {
@@ -254,7 +261,7 @@ struct HostHeader: View {
         let answers = status?.path.answers == true
         // While the host does not answer, its agent cannot either.
         let facts = (answers ? [model.agents[host.id]].compactMap { $0 } : []) + model.vsCodeLines(for: host)
-        Section {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: status.symbol)
                     .font(.title)
@@ -262,17 +269,19 @@ struct HostHeader: View {
                     .frame(width: 36)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(status.label).font(.title2.weight(.semibold))
+                    Text(status.label).font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
                     if let status { Text(status.explanation).foregroundStyle(.secondary) }
                 }
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                // Only the button: the progress and the result need the whole width.
+                if model.wakes[host.id] == nil {
+                    WakeView(host: host).buttonStyle(.borderedProminent).controlSize(.large)
+                }
             }
-            .padding(.vertical, 4)
             if model.wakes[host.id] != nil {
-                WakeView(host: host)
-            } else if status?.path.answers == false {
-                WakeView(host: host).buttonStyle(.borderedProminent)
+                VStack(alignment: .leading, spacing: 8) { WakeView(host: host) }.panel()
             }
             if !facts.isEmpty {
                 VStack(alignment: .leading, spacing: 3) {
@@ -282,17 +291,59 @@ struct HostHeader: View {
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, 48)
             }
         }
     }
 }
 
-// SwiftUI can mix up rows with the same id in one form, also if they are in different sections.
-extension VitalsSummary {
-    fileprivate var pageId: String { "vitals/\(title)" }
+/// The host page: the state first, then the vitals and what the user can do.
+struct HostPage: View {
+    let host: HostSettings
+    @Binding var asked: AskedAction?
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                HostHeader(host: host)
+                // While the host does not answer, its agent cannot either.
+                if model.statuses[host.id]?.path.answers == true, let vitals = model.vitals[host.id] {
+                    let shown = vitals.filter { !model.offersActions(for: $0, on: host.id) }
+                    VitalsView(summaries: summarizeVitals(sections: shown))
+                }
+                if host.sshName != nil { QuickActionsView(host: host, asked: $asked) }
+                if host.outsideAddress != nil { SshRouteSection(host: host) }
+            }
+            .padding(20)
+            .frame(maxWidth: 1200)
+            .frame(maxWidth: .infinity)
+        }
+    }
+}
+
+extension View {
+    /// The surface of one group on the host page. In a `TileGrid`, it fills its tile.
+    fileprivate func panel() -> some View {
+        padding(12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(.quinary, in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+/// The name of a vitals or quick actions section.
+private struct SectionTitle: View {
+    let title: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: symbol).foregroundStyle(.secondary).frame(width: 20).accessibilityHidden(true)
+            Text(title).fontWeight(.medium)
+        }
+    }
 
     /// Only decoration: a section that is new to the app gets the last one.
-    fileprivate var symbol: String {
+    private var symbol: String {
         switch title {
         case "CPU": "cpu"
         case "Memory": "memorychip"
@@ -302,84 +353,161 @@ extension VitalsSummary {
         case "Network": "network"
         case "Coding agents": "terminal"
         case "Containers": "shippingbox"
+        case "Tasks": "hammer"
         case "Uptime": "clock"
         default: "gauge.medium"
         }
     }
 }
 
-extension QuickActionSection {
-    fileprivate var pageId: String { "actions/\(title)" }
+/// Tiles in as few rows as fit, spread evenly: four tiles are 4 or 2 + 2, never 3 + 1. The tiles of a
+/// row have the same height and fill its width.
+struct TileGrid: Layout {
+    var minWidth: CGFloat = 200
+    var spacing: CGFloat = 12
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = min(proposal.width ?? minWidth, 10_000)
+        let rows = self.rows(subviews, width: width)
+        let height = rows.reduce(0) { $0 + $1.height } + spacing * CGFloat(max(rows.count - 1, 0))
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in rows(subviews, width: bounds.width) {
+            var x = bounds.minX
+            for tile in row.tiles {
+                tile.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: row.tileWidth, height: row.height))
+                x += row.tileWidth + spacing
+            }
+            y += row.height + spacing
+        }
+    }
+
+    private struct Row {
+        let tiles: ArraySlice<LayoutSubview>
+        let tileWidth: CGFloat
+        let height: CGFloat
+    }
+
+    private func rows(_ subviews: Subviews, width: CGFloat) -> [Row] {
+        guard !subviews.isEmpty else { return [] }
+        let all = Array(subviews)
+        let fitting = max(Int((width + spacing) / (minWidth + spacing)), 1)
+        let rowCount = (all.count + fitting - 1) / fitting
+        let columns = (all.count + rowCount - 1) / rowCount
+        return stride(from: 0, to: all.count, by: columns).map { start in
+            let tiles = all[start..<min(start + columns, all.count)]
+            let tileWidth = max((width - spacing * CGFloat(tiles.count - 1)) / CGFloat(tiles.count), 0)
+            let heights = tiles.map { $0.sizeThatFits(ProposedViewSize(width: tileWidth, height: nil)).height }
+            return Row(tiles: tiles, tileWidth: tileWidth, height: heights.max() ?? 0)
+        }
+    }
 }
 
-extension QuickActionItem {
-    fileprivate var pageId: String { "action/\(id)" }
-}
-
-private struct IdentifiedReading: Identifiable {
-    let section: String
-    let reading: VitalsReading
-    var id: String { "vitals/\(section)/\(reading.label)" }
-}
-
-/// What the host agent reports: one row for each section, and its details when the user wants them.
+/// What the host agent reports: a tile for each section with a meter, and one panel for the others.
 struct VitalsView: View {
     let summaries: [VitalsSummary]
-    /// Titles. They stay open when the user selects another host, to compare the two.
-    @State private var open: Set<String> = []
+    /// For all sections and hosts, to compare them.
+    @AppStorage("showsVitalsDetails") private var showsDetails = false
 
     var body: some View {
-        Section("Vitals") {
-            if summaries.isEmpty {
-                Text("Update the host agent to see vitals").foregroundStyle(.secondary)
+        let tiles = summaries.filter(\.hasMeter)
+        let others = summaries.filter { !$0.hasMeter }
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Vitals").font(.headline).accessibilityAddTraits(.isHeader)
+                Spacer()
+                if summaries.contains(where: { !$0.details.isEmpty }) {
+                    Toggle("Details", isOn: $showsDetails).toggleStyle(.button).controlSize(.small)
+                }
             }
-            ForEach(summaries, id: \.pageId) { summary in
-                row(summary)
-                if open.contains(summary.title) {
-                    ForEach(summary.details.map { IdentifiedReading(section: summary.title, reading: $0) }) {
-                        VitalsRow(reading: $0.reading).font(.callout).padding(.leading, 28)
+            if summaries.isEmpty {
+                Text("Update the host agent to see vitals").foregroundStyle(.secondary).panel()
+            }
+            if !tiles.isEmpty {
+                TileGrid {
+                    ForEach(tiles, id: \.title) { VitalsTile(summary: $0, showsDetails: showsDetails) }
+                }
+            }
+            if !others.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(others, id: \.title) { summary in
+                        if summary.title != others.first?.title { Divider() }
+                        row(summary)
                     }
                 }
+                .textSelection(.enabled)
+                .panel()
             }
         }
     }
 
+    @ViewBuilder
     private func row(_ summary: VitalsSummary) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 16) {
-            if summary.details.isEmpty {
-                title(summary)
-            } else {
-                let isOpen = open.contains(summary.title)
-                Button {
-                    open.formSymmetricDifference([summary.title])
-                } label: {
-                    HStack(spacing: 6) {
-                        title(summary)
-                        FoldMark(isOpen: isOpen)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("\(summary.title) details")
-                .accessibilityValue(isOpen ? "Shown" : "Hidden")
-            }
+            SectionTitle(title: summary.title)
             Spacer(minLength: 0)
             VStack(alignment: .trailing, spacing: 6) {
                 if let reason = summary.unavailable {
                     Text("Not available: \(reason)").foregroundStyle(.secondary)
                 }
-                ForEach(summary.lines, id: \.label) { VitalsLineView(line: $0) }
+                ForEach(summary.lines, id: \.label) { line in
+                    HStack(spacing: 8) {
+                        if !line.label.isEmpty { Text(line.label).foregroundStyle(.secondary) }
+                        Text(line.text).monospacedDigit()
+                    }
+                    .accessibilityElement(children: .combine)
+                }
             }
             .multilineTextAlignment(.trailing)
-            .textSelection(.enabled)
+        }
+        if showsDetails, !summary.details.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(summary.details, id: \.label) { VitalsRow(reading: $0) }
+            }
+            .font(.callout)
+            .padding(.leading, 26)
         }
     }
+}
 
-    private func title(_ summary: VitalsSummary) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: summary.symbol).foregroundStyle(.secondary).frame(width: 20).accessibilityHidden(true)
-            Text(summary.title)
+extension VitalsSummary {
+    fileprivate var hasMeter: Bool { lines.contains { $0.share != nil } }
+}
+
+extension VitalsReading {
+    fileprivate var percents: [Double]? {
+        if case .percents(let all) = value { all } else { nil }
+    }
+}
+
+/// One section at a glance. Small bars, such as the cores of the CPU, always show.
+struct VitalsTile: View {
+    let summary: VitalsSummary
+    let showsDetails: Bool
+
+    var body: some View {
+        let bars = summary.details.filter { $0.percents != nil }
+        let others = summary.details.filter { $0.percents == nil }
+        VStack(alignment: .leading, spacing: 10) {
+            SectionTitle(title: summary.title)
+            ForEach(summary.lines, id: \.label) { line in
+                // Lines with a label, such as two disks, are equally important.
+                VitalsLineView(line: line, leads: line.label.isEmpty || summary.lines.count == 1)
+            }
+            ForEach(bars, id: \.label) { VitalsRow(reading: $0) }
+            if showsDetails, !others.isEmpty {
+                Divider()
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(others, id: \.label) { VitalsRow(reading: $0) }
+                }
+                .font(.callout)
+            }
         }
+        .textSelection(.enabled)
+        .panel()
     }
 }
 
@@ -396,13 +524,29 @@ struct FoldMark: View {
     }
 }
 
-/// The meters are all at the right edge, so that they can be compared.
+/// The value, with its meter below.
 struct VitalsLineView: View {
     let line: VitalsLine
+    /// It is the main value of its tile.
+    let leads: Bool
 
     var body: some View {
-        HStack(spacing: 8) {
-            if !line.label.isEmpty { Text(line.label).foregroundStyle(.secondary) }
+        VStack(alignment: .leading, spacing: 5) {
+            if leads {
+                VStack(alignment: .leading, spacing: 2) {
+                    value.font(.title3.weight(.semibold))
+                    if !line.label.isEmpty { Text(line.label).font(.callout).foregroundStyle(.secondary) }
+                }
+            } else {
+                LabelAndValue(label: line.label) { value }.font(.callout)
+            }
+            if let share = line.share { Meter(share: share, isAlmostFull: line.isAlmostFull) }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var value: some View {
+        HStack(spacing: 6) {
             if line.isAlmostFull {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
@@ -410,29 +554,49 @@ struct VitalsLineView: View {
                     .accessibilityLabel("Almost full")
             }
             Text(line.text).monospacedDigit()
-            if let share = line.share { Meter(share: share, isAlmostFull: line.isAlmostFull) }
         }
-        .accessibilityElement(children: .combine)
     }
 }
 
-/// `share`: from 0 to 1. The text beside it says the same.
+/// Beside each other, or below each other if the tile is too narrow.
+struct LabelAndValue<Value: View>: View {
+    let label: String
+    @ViewBuilder let value: Value
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(label).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                value
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(label).foregroundStyle(.secondary)
+                value
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// `share`: from 0 to 1. The text above it says the same.
 struct Meter: View {
     let share: Double
     let isAlmostFull: Bool
-    private let width = 88.0
-    private let height = 6.0
+    private let height: CGFloat = 6
 
     var body: some View {
-        ZStack(alignment: .leading) {
-            Capsule().fill(.quaternary)
-            if share > 0 {
-                Capsule()
-                    .fill(isAlmostFull ? AnyShapeStyle(.orange) : AnyShapeStyle(.tint))
-                    .frame(width: max(width * min(share, 1), height))
+        GeometryReader { space in
+            ZStack(alignment: .leading) {
+                Capsule().fill(.quaternary)
+                if share > 0 {
+                    Capsule()
+                        .fill(isAlmostFull ? AnyShapeStyle(.orange) : AnyShapeStyle(.tint))
+                        .frame(width: max(space.size.width * CGFloat(min(share, 1)), height))
+                }
             }
         }
-        .frame(width: width, height: height)
+        .frame(height: height)
         .accessibilityHidden(true)
     }
 }
@@ -441,13 +605,17 @@ struct VitalsRow: View {
     let reading: VitalsReading
 
     var body: some View {
-        if case .percents(let all) = reading.value {
-            LabeledContent(reading.label) { Bars(percents: all) }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(reading.label)
-                .accessibilityValue(vitalsText(value: reading.value) ?? "")
+        if let all = reading.percents {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(reading.label).font(.callout).foregroundStyle(.secondary)
+                Bars(percents: all)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(reading.label)
+            .accessibilityValue(vitalsText(value: reading.value) ?? "")
         } else if let text = vitalsText(value: reading.value) {
-            LabeledContent(reading.label) { Text(text).monospacedDigit().textSelection(.enabled) }
+            LabelAndValue(label: reading.label) { Text(text).monospacedDigit() }
+                .accessibilityElement(children: .combine)
         }
     }
 }
@@ -458,13 +626,14 @@ struct Bars: View {
     private let height = 24.0
 
     var body: some View {
-        HStack(spacing: 2) {
+        // Also the cores of a very large host must fit into a tile.
+        HStack(spacing: percents.count > 64 ? 0 : percents.count > 32 ? 1 : 2) {
             ForEach(percents.indices, id: \.self) { i in
                 ZStack(alignment: .bottom) {
                     Rectangle().fill(.quaternary)
                     Rectangle().fill(.tint).frame(height: height * min(max(percents[i] / 100, 0), 1))
                 }
-                .frame(minWidth: 1, maxWidth: 10)
+                .frame(minWidth: 1, maxWidth: .infinity)
             }
         }
         .frame(height: height)
@@ -489,7 +658,8 @@ struct QuickActionsView: View {
     private var isBusy: Bool { model.runningActions[host.id] != nil || model.actionReads[host.id] != nil }
 
     var body: some View {
-        Section {
+        VStack(alignment: .leading, spacing: 12) {
+            header
             if let ended = model.actionResults[host.id], let problem = ended.problem {
                 HStack {
                     Label(problem, systemImage: "exclamationmark.triangle.fill")
@@ -499,50 +669,63 @@ struct QuickActionsView: View {
                     Spacer()
                     Button("OK") { model.dismissActionResult(host.id) }
                 }
+                .panel()
             }
             if let sections = model.quickActions[host.id] {
-                // Rows, not sections: what is below must keep its place when these come and go.
-                ForEach(sections, id: \.pageId) { section in
-                    switch section.content {
-                    case .unavailable(let reason):
-                        Text("\(section.title) not available: \(reason)")
-                            .foregroundStyle(.secondary).textSelection(.enabled)
-                    case .items(let items):
-                        rows(items.filter { $0.group == nil })
-                        groups(items)
-                    }
-                }
+                ForEach(sections, id: \.title) { panel(for: $0) }
             } else {
-                Text(missing).foregroundStyle(.secondary)
-            }
-        } header: {
-            HStack {
-                Text("Quick actions")
-                Spacer()
-                Group {
-                    if let action = model.runningActions[host.id] {
-                        Text("\(action.label): \(action.title)…")
-                    } else if let read = model.actionsReadAt[host.id] {
-                        Text("Read at \(read.formatted(date: .omitted, time: .shortened))")
-                    }
-                }
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                Button {
-                    Task { await model.refreshActions(of: host) }
-                } label: {
-                    // Both keep their place, so that the header does not move.
-                    ZStack {
-                        Image(systemName: "arrow.clockwise").opacity(isBusy ? 0 : 1)
-                        if isBusy { ProgressView().controlSize(.small) }
-                    }
-                }
-                .buttonStyle(.borderless)
-                .disabled(isBusy || model.actionRoute(of: host) == nil)
-                .help("Refresh")
-                .accessibilityLabel("Refresh the quick actions")
+                Text(missing).foregroundStyle(.secondary).panel()
             }
         }
+    }
+
+    private var header: some View {
+        HStack {
+            Text("Quick actions").font(.headline).accessibilityAddTraits(.isHeader)
+            Spacer()
+            Group {
+                if let action = model.runningActions[host.id] {
+                    Text("\(action.label): \(action.title)…")
+                } else if let read = model.actionsReadAt[host.id] {
+                    Text("Read at \(read.formatted(date: .omitted, time: .shortened))")
+                }
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            Button {
+                Task { await model.refreshActions(of: host) }
+            } label: {
+                // Both keep their place, so that the header does not move.
+                ZStack {
+                    Image(systemName: "arrow.clockwise").opacity(isBusy ? 0 : 1)
+                    if isBusy { ProgressView().controlSize(.small) }
+                }
+            }
+            .buttonStyle(.borderless)
+            .disabled(isBusy || model.actionRoute(of: host) == nil)
+            .help("Refresh")
+            .accessibilityLabel("Refresh the quick actions")
+        }
+    }
+
+    private func panel(for section: QuickActionSection) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            switch section.content {
+            case .unavailable(let reason):
+                SectionTitle(title: section.title)
+                Text("Not available: \(reason)").foregroundStyle(.secondary).textSelection(.enabled)
+            case .items(let items):
+                let active = items.filter(\.isActive).count
+                HStack {
+                    SectionTitle(title: section.title)
+                    Spacer()
+                    if active > 0 { Text("\(active) active").font(.callout).foregroundStyle(.secondary) }
+                }
+                rows(items.filter { $0.group == nil })
+                groups(items)
+            }
+        }
+        .panel()
     }
 
     /// Why there is no list.
@@ -558,7 +741,7 @@ struct QuickActionsView: View {
         let inactive = items.filter { !$0.isActive && !$0.actions.isEmpty }
         let others = items.filter { $0.isActive || $0.actions.isEmpty }
         let folds = inactive.count > 3 && others.contains { $0.isActive }
-        ForEach(others, id: \.pageId) { row($0) }
+        ForEach(others, id: \.id) { row($0) }
         if folds {
             Button { showsInactive.toggle() } label: {
                 HStack(spacing: 6) {
@@ -572,7 +755,7 @@ struct QuickActionsView: View {
             .accessibilityValue(showsInactive ? "Shown" : "Hidden")
         }
         if !folds || showsInactive {
-            ForEach(inactive, id: \.pageId) { row($0) }
+            ForEach(inactive, id: \.id) { row($0) }
         }
     }
 
@@ -592,7 +775,7 @@ struct QuickActionsView: View {
             }
             .buttonStyle(.plain)
             .accessibilityValue(isOpen ? "Shown" : "Hidden")
-            ForEach(all.filter { isOpen || $0.isActive }, id: \.pageId) { row($0) }
+            ForEach(all.filter { isOpen || $0.isActive }, id: \.id) { row($0) }
         }
     }
 
@@ -667,7 +850,7 @@ extension ActionResult {
 }
 
 /// Reads the quick actions while the host is shown, and shows their questions and logs. For the whole
-/// form, because its rows can come and go.
+/// page, because its rows can come and go.
 struct QuickActionDialogs: ViewModifier {
     let host: HostSettings
     @Binding var asked: AskedAction?
@@ -783,31 +966,10 @@ struct MainView: View {
             .navigationSplitViewColumnWidth(min: 160, ideal: 200)
         } detail: {
             if let host = selected {
-                Form {
-                    HostHeader(host: host)
-                    // While the host does not answer, its agent cannot either.
-                    if model.statuses[host.id]?.path.answers == true, let vitals = model.vitals[host.id] {
-                        let shown = vitals.filter { !model.offersActions(for: $0, on: host.id) }
-                        VitalsView(summaries: summarizeVitals(sections: shown))
-                    }
-                    if host.sshName != nil { QuickActionsView(host: host, asked: $asked) }
-                    if host.outsideAddress != nil { SshRouteSection(host: host) }
-                }
-                .formStyle(.grouped)
-                .modifier(QuickActionDialogs(host: host, asked: $asked))
-                .navigationTitle(host.name)
-                .safeAreaInset(edge: .bottom) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        UpdateWarnings(showsAdvice: true)
-                        ForEach(model.editors ?? [], id: \.editor.quality) { state in
-                            if let error = state.error {
-                                Text("\(state.editor.name) update check failed: \(error)")
-                                    .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
-                            }
-                        }
-                    }
-                    .padding()
-                }
+                HostPage(host: host, asked: $asked)
+                    .modifier(QuickActionDialogs(host: host, asked: $asked))
+                    .navigationTitle(host.name)
+                    .safeAreaInset(edge: .bottom, spacing: 0) { notices }
             } else {
                 ContentUnavailableView {
                     Label("No hosts", systemImage: "questionmark.circle")
@@ -829,6 +991,25 @@ struct MainView: View {
         .onDisappear {
             model.mainWindowInFront = false
             NSApp.setActivationPolicy(.accessory)
+        }
+    }
+
+    /// About this Mac, not about one host. The page scrolls behind it.
+    @ViewBuilder
+    private var notices: some View {
+        let failed = (model.editors ?? []).filter { $0.error != nil }
+        if !model.warnings.isEmpty || !failed.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                UpdateWarnings(showsAdvice: true)
+                ForEach(failed, id: \.editor.quality) { state in
+                    Text("\(state.editor.name) update check failed: \(state.error ?? "")")
+                        .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+            }
+            .padding()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.bar)
+            .overlay(alignment: .top) { Divider() }
         }
     }
 }
