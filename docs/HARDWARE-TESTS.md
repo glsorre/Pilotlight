@@ -119,8 +119,8 @@ Set the host agent port in Settings first. Keep the main window open.
 | Same test, agent stopped on the host | a message that it cannot be reached | not tested |
 | Port saved, host awake | "Host agent: connected" in the main window | not tested |
 | Suspend the host | "Asleep" with the time of the notice, within about 10 s, in all three places | works, reported by Giuseppe (19 December 2026). Exact time and whether all three places agreed not recorded |
-| Suspend and wake the host, with the rule that only the agent's hello ends "Asleep" (#8) | "Asleep", then the connection state within about 10 s of the wake | not tested |
-| Stop the agent while "Asleep" shows, then wake the host | the connection state, because the agent's port refuses | not tested |
+| Suspend and wake the host, with the rule that only the agent's hello ends "Asleep" (#8) | "Asleep", then the connection state within about 10 s of the wake | works with a Linux host, woken from the app, reported by Giuseppe (20 December 2026). Exact times not recorded |
+| Stop the agent while "Asleep" shows, then wake the host | the connection state, because the agent's port refuses | works with a Linux host, reported by Giuseppe (20 December 2026). The agent was stopped right after the wake, not during the sleep, so it may have said hello first |
 | Hibernate the host | the same | not tested |
 | Wake the host | the connection state again, and "Host agent: connected" | works, reported by Giuseppe (19 December 2026) |
 | Pull the host's network cable | "Unreachable" within about 20 s | works, reported by Giuseppe (19 December 2026). Exact time not recorded |
@@ -131,7 +131,7 @@ Set the host agent port in Settings first. Keep the main window open.
 
 ## Host agent on macOS (issue #8)
 
-Setup steps: `host-agent/README-macos.md`. The host is a second Mac, on AC power and on Wi-Fi. The client is the Mac with the app, on the home LAN. Waiting for that second Mac (20 December 2026). On the Mac, `/Library/Logs/pilotlight-host-agent.log` shows each message from macOS with its time.
+Setup steps: `host-agent/README-macos.md`. The host is a second Mac, on AC power and on Wi-Fi. The client is the Mac with the app, on the home LAN. Waiting for that second Mac (20 December 2026): the steps are in #19. On the Mac, `/Library/Logs/pilotlight-host-agent.log` shows each message from macOS with its time.
 
 CI runs the agent as a LaunchDaemon on GitHub's macOS 15 runner, without Tailscale and without sleep. That is not a substitute for the cases below.
 
