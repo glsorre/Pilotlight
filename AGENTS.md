@@ -46,7 +46,7 @@ Done means: the status and warning are right at home and away, before and after 
 Starts after the core prototype works.
 
 1. **Automatic connection-profile switching.** Per-machine profiles for LAN, VPN and internet, chosen from the connection status, with manual override. It switches Pilotlight's own profile only, never routes, DNS or VPN settings.
-2. **Host vitals.** CPU, memory, network, disk, GPU, temperature, uptime, containers and coding agents, reported by the host agent. Built so far: all but containers. The design is in #10.
+2. **Host vitals.** CPU, memory, network, disk, GPU, temperature, uptime, containers and coding agents, reported by the host agent. The design is in #10.
 3. **Quick actions** on the host, covering containers, agents, builds, notebooks and dev servers. **The exact subset is open: ask Giuseppe before building any.** They run over SSH from a fixed list, not through the host agent, which stays read-only.
 
 ## 4. Stack and layout
@@ -98,7 +98,8 @@ The app builds only on macOS: see `README.md`. Cross-compile tasks are in `mise.
 
 - **Relay trust boundary.** The relay listens only on its Tailscale address, accepts requests only from the owner's tailnet peers, and only wakes MAC addresses in its own config. It never takes a MAC address from the request. No shell built from request input.
 - **Host agent trust boundary.** The agent is read-only: it reports state and never changes the host. One exception: it may delay the host's sleep (2 s at most), so that its sleep notice gets out first: with a logind *delay* lock on Linux, and by answering macOS's sleep message late on a Mac. It never cancels a sleep. It only pushes messages and never acts on what it receives. It has the same network limits as the relay: its Tailscale address only, the owner's peers only, no shell built from request input.
-- **What vitals never contain:** command lines (they can contain prompts and passwords), environment variables, ports, connections, a list of top processes, and the sessions or output of coding agents. Coding agents are matched only by the name or the folder of their program. `sysinfo` must not list processes: on a Mac it reads their command lines.
+- **What vitals never contain:** command lines (they can contain prompts and passwords), environment variables, ports, connections, a list of top processes, and the sessions or output of coding agents. Coding agents are matched only by the name or the folder of their program. Containers show only name, image, state and time. `sysinfo` must not list processes: on a Mac it reads their command lines.
+- **Never start a container tool.** The agent runs `docker ps` and `podman ps` only if the tool already runs, at most every 15 s, and only for this list. Asking a stopped Docker can start it, and the first `podman ps` creates a process. Never tell the user to give the agent's account more access.
 - **Never touch the VS Code Server binary.** Do not download, bundle, pre-stage, pin, patch or fake the version of Microsoft's VS Code Server. Its licence forbids working around its limits and using it with other clients. Reading which server builds are installed on the host is fine.
 - **Observe, do not change** the user's network: no route, DNS or VPN changes.
 - **Nothing leaves the user's devices and tailnet.** No Flatlock server, no telemetry, no accounts. The one outside request is the check against VS Code's own update endpoint. Ask Giuseppe before adding another.

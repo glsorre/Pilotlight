@@ -2,11 +2,13 @@
 //! knowing where they come from. To add a source, write a plugin and add it to `PLUGINS`.
 
 mod coding_agents;
+mod containers;
 mod cpu;
 mod disk;
 mod gpu;
 mod memory;
 mod network;
+mod processes;
 #[cfg(feature = "temperature")]
 mod temperature;
 mod uptime;
@@ -146,6 +148,10 @@ const PLUGINS: &[Entry] = &[
     Entry {
         title: "Coding agents",
         start: coding_agents::start,
+    },
+    Entry {
+        title: "Containers",
+        start: containers::start,
     },
     Entry {
         title: "Uptime",

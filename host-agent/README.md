@@ -123,7 +123,7 @@ cargo run --bin pilotlight -- vscode laptop
 
 ## Vitals
 
-The main window shows the host's CPU, memory, GPU, temperature, disk, network, coding agents and uptime while the agent is connected. `pilotlight agent laptop`, as in step 6, prints the same.
+The main window shows the host's CPU, memory, GPU, temperature, disk, network, coding agents, containers and uptime while the agent is connected. `pilotlight agent laptop`, as in step 6, prints the same.
 
 - The agent reads them only while a Mac is connected.
 - "Used" memory is everything that is not "available" in `free`.
@@ -131,6 +131,8 @@ The main window shows the host's CPU, memory, GPU, temperature, disk, network, c
 - Temperature is the hottest sensor of the CPU and of the GPU.
 - Disk shows the disks with the system and with the home folder, or one line if they are the same.
 - Coding agents are Claude Code and Codex. The agent looks only at the names of running programs, never at their command lines. "Running" does not mean busy. Sessions in containers count too.
+- Containers come from `docker ps` and `podman ps`, at most every 15 seconds. The agent never starts Docker or Podman: "not running" and "not used since the start of the host" mean that it did not ask.
+- Containers show only if the agent's account can already list them. With a normal Docker installation it often cannot, and the app then says "not available". This is normal, and everything else works. Containers that Podman runs as root do not show.
 - Network shows the interface of the default route, and Tailscale's interface. Do not add them up: Tailscale's traffic passes through both. If all traffic goes through an exit node, only Tailscale's may show.
 - Totals count from the start of the interface, usually the start of the host.
 

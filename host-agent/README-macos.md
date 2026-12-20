@@ -96,6 +96,7 @@ As [on Linux](README.md#vitals), with these differences:
 - A GPU has no memory of its own, so only its usage shows.
 - Temperature may show as "Chip", because newer Macs do not tell which part of the chip a sensor is in.
 - Coding agents count only under the account that the agent runs as, and not in containers.
+- Containers come from OrbStack and Docker Desktop in `/Applications`, and only while they run. Podman, Colima and others are not looked for.
 
 ## Change or update it
 
