@@ -82,7 +82,8 @@ private struct HostsTab: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            VStack(alignment: .leading) {
+            // The usual control of a Mac: a framed list, with its add and remove buttons joined below it.
+            VStack(spacing: 0) {
                 List(draft.hosts, id: \.id, selection: $selection) { host in
                     // The state of the saved host: a new one has none yet.
                     Label {
@@ -96,15 +97,22 @@ private struct HostsTab: View {
                         Image(systemName: model.statuses[host.id].symbol)
                     }
                 }
-                HStack {
-                    Button("Add host", systemImage: "plus", action: add)
-                    Button("Remove host", systemImage: "minus", action: remove)
+                .listStyle(.plain)
+                Divider()
+                HStack(spacing: 0) {
+                    barButton("Add host", symbol: "plus", action: add)
+                    Divider()
+                    barButton("Remove host", symbol: "minus", action: remove)
                         .disabled(selection == nil)
+                    Divider()
+                    Spacer()
                 }
-                .labelStyle(.iconOnly)
-                .padding(8)
+                .frame(height: 22)
             }
-            .frame(width: 190)
+            .background(Color(nsColor: .controlBackgroundColor))
+            .overlay(Rectangle().strokeBorder(Color(nsColor: .separatorColor)))
+            .padding(12)
+            .frame(width: 214)
             if let host = draft.hosts.first(where: { $0.id == selection }) {
                 HostForm(host: binding(to: host), tailscale: draft.tailscale).id(host.id)
             } else {
@@ -112,6 +120,18 @@ private struct HostsTab: View {
             }
         }
         .onAppear { selection = selection ?? draft.hosts.first?.id }
+    }
+
+    private func barButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .medium))
+                .frame(width: 24, height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .help(title)
+        .accessibilityLabel(title)
     }
 
     /// Looks the host up by id: an index would crash when a host is removed.
@@ -236,10 +256,8 @@ private struct ProjectFoldersSection: View {
                 HStack {
                     Text(folder).textSelection(.enabled)
                     Spacer()
-                    Button("Remove", systemImage: "minus.circle") { host.projectFolders.removeAll { $0 == folder } }
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(.borderless)
-                        .help("Remove")
+                    Button("Remove") { host.projectFolders.removeAll { $0 == folder } }
+                        .controlSize(.small)
                         .accessibilityLabel("Remove \(folder)")
                 }
             }
@@ -260,10 +278,8 @@ private struct ProjectFoldersSection: View {
                     HStack {
                         Text(folder).foregroundStyle(.secondary).textSelection(.enabled)
                         Spacer()
-                        Button("Add", systemImage: "plus.circle") { add(folder) }
-                            .labelStyle(.iconOnly)
-                            .buttonStyle(.borderless)
-                            .help("Add")
+                        Button("Add") { add(folder) }
+                            .controlSize(.small)
                             .accessibilityLabel("Add \(folder)")
                     }
                 }
