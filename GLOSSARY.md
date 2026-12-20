@@ -74,3 +74,19 @@ _Avoid_: VPN, overlay, provider
 **SSH route**:
 Which address of a host quick actions use: its mesh network address or its address outside the mesh network. Automatic unless the user overrides it for that host. It never includes the Mac's own network settings.
 _Avoid_: Connection profile, network profile, VPN profile
+
+**Quick action**:
+Something the user starts on a host from Pilotlight, over SSH, such as restarting a container or running a task. Never a command that the user types.
+_Avoid_: Command, shortcut, remote command
+
+**Project folder**:
+A folder on a host that the user approved in Settings, directly or with a glob, so that Pilotlight can run its tasks.
+_Avoid_: Workspace, repository
+
+**Task**:
+A command that a project defines itself, such as a build or a dev server. It keeps running on the host when the Mac sleeps or changes network.
+_Avoid_: Job, script, build (for tasks in general)
+
+**Task runner**:
+The tool or file that defines the tasks of a project: mise, `package.json` or VS Code's `tasks.json`.
+_Avoid_: Build system, build tool
