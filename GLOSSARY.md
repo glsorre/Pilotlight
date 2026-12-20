@@ -90,3 +90,7 @@ _Avoid_: Job, script, build (for tasks in general)
 **Task runner**:
 The tool or file that defines the tasks of a project: mise, `package.json` or VS Code's `tasks.json`.
 _Avoid_: Build system, build tool
+
+**Notebook server**:
+A Jupyter server on the host, of JupyterLab or Notebook. Pilotlight starts one in a project folder, like a task, and stops any of them. Its access token never leaves the host.
+_Avoid_: Kernel (a kernel runs the code of one notebook, inside or next to a server)

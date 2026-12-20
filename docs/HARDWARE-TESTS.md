@@ -583,6 +583,43 @@ Prepare, with the app built from this change:
 
 Not done: a task that runs in a dev container whose project folder was later removed from Settings does not show, so it cannot be stopped from Pilotlight. A Mac as the host is not tested, see issue #19.
 
+## Quick actions: notebooks (issue #43)
+
+### On Linux, without a Mac
+
+The scripts that the app sends, run by `sh` in the devcontainer, without SSH, 20 December 2026. With JupyterLab 4.7.0 and Jupyter Server 2.21.3 in a project's `.venv`, installed with `uv`:
+
+| Case | Result |
+|---|---|
+| List | the project with `~/code/real/.venv/bin/jupyter lab --no-browser` and Start |
+| Start | "running on port 8888" within a second |
+| Log | Jupyter's lines, with each URL as `token=…`. The token, 48 characters, was in neither the list nor the log, nor in any file of `~/.local/state/pilotlight` |
+| Stop | "stopped", and the server's runtime file was gone |
+
+The tests in `core/src/quick_actions/notebooks.rs` run the same scripts with a fake Jupyter: also servers that Pilotlight did not start, a kernel whose number is in a runtime file that was left, a project with a dev container, a `.venv` removed while its server runs, and actions that are not on the list. On a SIGTERM, the real JupyterLab ended at once and removed its runtime file.
+
+### On the Mac
+
+Prepare, with the app built from this change:
+
+1. The host needs an SSH name in Settings, and Pilotlight's public key.
+2. On the host: `mkdir -p ~/pilotlight-test/nb && cd ~/pilotlight-test/nb && python3 -m venv .venv && .venv/bin/pip install jupyterlab`.
+3. In Settings, under the host, add the project folder `~/pilotlight-test/*` and save.
+
+| Case | How | Expected | Result |
+|---|---|---|---|
+| List | select the host, look under "Notebooks" | `~/pilotlight-test/nb` with "not running", its command, and Start | not tested |
+| Start | press Start, then Refresh | "running on port 8888, for …". `ss -ltnp \| grep 8888` on the host shows it on `127.0.0.1` only | not tested |
+| Token | press Log | the URLs end with `token=…`. Compare with `jupyter server list` on the host: its token is nowhere in the app | not tested |
+| Mac sleeps | sleep the Mac for a minute, wake it, Refresh | still running | not tested |
+| Stop | press Stop | it asks first, then "stopped". `jupyter server list` shows no server | not tested |
+| Not by Pilotlight | on the host: `cd /tmp && ~/pilotlight-test/nb/.venv/bin/jupyter lab --no-browser &`, then Refresh | a row for `/tmp`, "running on port …", with Stop and no Log. Stop asks, then the server ends | not tested |
+| Same project, not by Pilotlight | the same in `~/pilotlight-test/nb`, then Refresh | its row says "not started by Pilotlight", with Stop instead of Start | not tested |
+| Dev container | `mkdir ~/pilotlight-test/nb/.devcontainer`, then Refresh | no Start, and the reason. Remove the folder afterwards | not tested |
+| Phone hotspot | Start, Log and Stop | as at home | not tested |
+
+Not done: Jupyter in a dev container. A Mac as the host is not tested, see issue #19.
+
 ## Host page: the new layout
 
 On the Mac, in the main window. The layout was written without a Mac.
