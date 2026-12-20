@@ -283,3 +283,48 @@ Command: `spike/sandbox-check/own-key.sh <ssh name>`. The sandboxed app creates 
 | The Mac, to a Linux host | works, in the app (19 December 2026) | works, in the app | not recorded |
 
 The Linux host used in these tests ignores `~/.ssh/authorized_keys`: its SSH server reads only a system file. So the setup steps cannot assume where a host keeps its allowed keys.
+
+## NetBird in a sandboxed app (issue #34)
+
+If the sandbox blocks NetBird, stop: another second mesh network has to be chosen. The other cases are then not needed.
+
+### Prepare
+
+1. Install NetBird on the Mac, with the installer from <https://pkgs.netbird.io/macos/arm64>, and on one Linux host. Log in on both with `netbird up`, with the same account.
+2. Be at home, and keep a way into the host that does not use Tailscale, such as its keyboard or its LAN address: the next step ends every connection over Tailscale, also VS Code's.
+3. On the host run `sudo tailscale down`, and quit Tailscale on the Mac. Both networks use the same address range, and on Linux NetBird's traffic is reported to be blocked while Tailscale runs.
+4. `HOST` below is the host's NetBird name or address, and 22 a port that answers on it.
+
+Afterwards: `netbird down` on both, `sudo tailscale up` on the host, and start Tailscale on the Mac.
+
+### Sandbox
+
+Command, on the Mac: `spike/sandbox-check/netbird.sh HOST 22`. Only "host in the JSON" proves that NetBird's service answers: `netbird status` can also succeed without a login. If `--json` fails, the last two checks print nothing: write "not reached".
+
+| Check | No sandbox | Sandbox |
+|---|---|---|
+| `netbird status --detail` | not tested | not tested |
+| `netbird status --json` | not tested | not tested |
+| Host in the JSON | not tested | not tested |
+| TCP connection to the host's NetBird address | not tested | not tested |
+
+### What NetBird reports
+
+Command: `spike/sandbox-check/netbird-watch.pl example HOST`. It replaces names and addresses, so its output can go below this table. Only the JSON is kept, because the app would read that.
+
+| Case | How | Result |
+|---|---|---|
+| LAN | both at home | not tested |
+| Direct | the Mac on a phone hotspot. If it says `Relayed`, try another network | not tested |
+| Relayed | on the Mac `sudo netbird service reconfigure --service-env NB_FORCE_RELAY=true`. Afterwards the same with `false` | not tested |
+| Host asleep | at home, two minutes after the host suspended | not tested |
+
+### How long a sleeping host shows as connected
+
+Command: `spike/sandbox-check/netbird-watch.pl watch HOST 22`. Wait until it says "answers", suspend the host, and leave it running until the state is no longer `Connected`, or for 10 minutes. Each "NO ANSWER" line gives the seconds since the last answer, so the last one with `Connected` is the result, to within about 30 seconds.
+
+| Case | Result |
+|---|---|
+| Home, suspend the host | not tested |
+| Phone hotspot, suspend the host | not tested |
+| Wake the host: time until "answers" | not tested |

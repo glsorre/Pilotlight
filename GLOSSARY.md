@@ -64,9 +64,13 @@ The state of a host that does not answer and did not announce sleep. It may be a
 _Avoid_: Offline, asleep
 
 **Owner's peer**:
-A tailnet device whose address is on the explicit allow list of the relay or the host agent.
+A device on the mesh network whose address is on the explicit allow list of the relay or the host agent.
 _Avoid_: Trusted device, client
 
-**Connection profile**:
-A host's Pilotlight settings for one kind of connection: LAN, VPN or internet. It never includes the Mac's own network settings.
-_Avoid_: Network profile, VPN profile
+**Mesh network**:
+The private network that connects the Mac, the hosts and the relay at home and away: Tailscale or NetBird. One for the whole setup. The app shows its real name.
+_Avoid_: VPN, overlay, provider
+
+**SSH route**:
+Which address of a host quick actions use: its mesh network address or its address outside the mesh network. Automatic unless the user overrides it for that host. It never includes the Mac's own network settings.
+_Avoid_: Connection profile, network profile, VPN profile
