@@ -37,6 +37,8 @@ pub struct QuickActionItem {
     pub label: String,
     /// Its state, for the user.
     pub detail: String,
+    /// It runs now. The app shows the others after it, and less prominently.
+    pub is_active: bool,
     pub actions: Vec<QuickAction>,
 }
 

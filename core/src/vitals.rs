@@ -9,6 +9,7 @@ mod gpu;
 mod memory;
 mod network;
 mod processes;
+pub mod summary;
 #[cfg(feature = "temperature")]
 mod temperature;
 mod uptime;

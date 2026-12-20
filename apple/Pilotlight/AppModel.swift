@@ -41,6 +41,8 @@ final class AppModel {
     private(set) var routeErrors: [String: String] = [:]
     /// By host id: what quick actions offer. No entry = not read yet, or no SSH route.
     private(set) var quickActions: [String: [QuickActionSection]] = [:]
+    /// By host id: when `quickActions` was read. It does not follow changes on the host.
+    private(set) var actionsReadAt: [String: Date] = [:]
     /// By host id: the action that runs now. Only one at a time.
     private(set) var runningActions: [String: QuickAction] = [:]
     /// By host id: how the last action ended, until the user dismisses it.
@@ -163,6 +165,7 @@ final class AppModel {
     func refreshActions(of host: HostSettings) async {
         guard host.sshName != nil, let route = actionRoute(of: host) else {
             quickActions[host.id] = nil
+            actionsReadAt[host.id] = nil
             actionReads[host.id] = nil
             return
         }
@@ -173,6 +176,7 @@ final class AppModel {
         }
         guard actionReads[host.id] == read else { return }
         quickActions[host.id] = try? result.get()
+        actionsReadAt[host.id] = .now
         actionReads[host.id] = nil
     }
 

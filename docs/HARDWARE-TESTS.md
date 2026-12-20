@@ -412,3 +412,19 @@ Prepare, with the app built from this change:
 | Host asleep | suspend the host | "Not available while the host does not answer." | not tested |
 
 A Mac as the host is not tested, see issue #19.
+
+## Host page: the new layout
+
+On the Mac, in the main window. The layout was written without a Mac, so nobody has seen it yet.
+
+| Case | How | Expected | Result |
+|---|---|---|---|
+| Order | select a host | status, vitals, quick actions, SSH route | not tested |
+| Vitals | compare with the values of `pilotlight agent <host>` | one row for each section. CPU, memory, GPU and disk have a meter, and the meters line up at the right edge | not tested |
+| Details | click "CPU" and "Network" | cores, load and totals open below the row, and close again | not tested |
+| Almost full | a host with a disk at 90 % or more | orange meter and a warning sign | not tested |
+| Containers | a host with more than three stopped containers and a running one | the running ones show, the others are behind "… not running" | not tested |
+| Buttons | hold the pointer over Start, Stop and Restart | the name of the action and the container | not tested |
+| Asleep | suspend the host | "Wake" is the one prominent button | not tested |
+| Small window | the smallest size of the window, in light and dark | no text is cut off or overlaps | not tested |
+| VoiceOver | move through the page | each vitals row is read with its value, each button with its container | not tested |

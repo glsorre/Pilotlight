@@ -172,6 +172,7 @@ impl Plugin for Containers {
                 id: tool.into(),
                 label: tool.into(),
                 detail,
+                is_active: false,
                 actions: vec![],
             };
             if state != "runs" {
@@ -277,6 +278,7 @@ fn container(tool: &str, line: &str, host: &str) -> Option<QuickActionItem> {
     Some(QuickActionItem {
         label: format!("{tool}: {name}"),
         detail: details.collect::<Vec<_>>().join(", "),
+        is_active: matches!(state, "running" | "paused" | "restarting"),
         actions,
         id: item,
     })
@@ -383,6 +385,8 @@ mod tests {
             ("Podman", "not used since the start of the host", ""),
         ];
         assert_eq!(rows, expected.map(|(a, b, c)| (a, b, c.to_string())));
+        let active: Vec<_> = items.iter().map(|i| i.is_active).collect();
+        assert_eq!(active, [true, false, false]);
         let questions: Vec<_> = items[0].actions.iter().map(|a| &a.question).collect();
         let stop = Some("Stop the container db on laptop?".to_string());
         let restart = Some("Restart the container db on laptop?".to_string());
