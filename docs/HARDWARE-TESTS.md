@@ -290,7 +290,7 @@ If the sandbox blocks NetBird, stop: another second mesh network has to be chose
 
 ### Prepare
 
-1. Install NetBird on the Mac and on one Linux host, and log in on both with `netbird up`.
+1. Install NetBird on the Mac, with the installer from <https://pkgs.netbird.io/macos/arm64>, and on one Linux host. Log in on both with `netbird up`, with the same account.
 2. Be at home, and keep a way into the host that does not use Tailscale, such as its keyboard or its LAN address: the next step ends every connection over Tailscale, also VS Code's.
 3. On the host run `sudo tailscale down`, and quit Tailscale on the Mac. Both networks use the same address range, and on Linux NetBird's traffic is reported to be blocked while Tailscale runs.
 4. `HOST` below is the host's NetBird name or address, and 22 a port that answers on it.
