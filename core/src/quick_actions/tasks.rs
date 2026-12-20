@@ -274,7 +274,7 @@ fn ends(output: &str, items: Vec<String>) -> Vec<TaskEnd> {
     items.into_iter().filter_map(end).collect()
 }
 
-const LOST: &str = "ended without a result, for example because the host restarted";
+pub(super) const LOST: &str = "ended without a result, for example because the host restarted";
 const UNFOLLOWED: &str = "result unknown: its dev container does not answer";
 
 fn how_it_ended(code: u32) -> String {
@@ -285,7 +285,7 @@ fn how_it_ended(code: u32) -> String {
 }
 
 #[derive(Debug, PartialEq)]
-enum State {
+pub(super) enum State {
     Running,
     /// It has ended, but something that it started still runs, such as a server in the background.
     Leftover {
@@ -301,17 +301,17 @@ enum State {
 }
 
 impl State {
-    fn is_running(&self) -> bool {
+    pub(super) fn is_running(&self) -> bool {
         matches!(self, State::Running | State::Leftover { .. })
     }
 }
 
-struct LastRun {
-    started: u64,
-    state: State,
-    group: String,
-    label: String,
-    command: String,
+pub(super) struct LastRun {
+    pub(super) started: u64,
+    pub(super) state: State,
+    pub(super) group: String,
+    pub(super) label: String,
+    pub(super) command: String,
 }
 
 /// A row of the list.
@@ -343,7 +343,7 @@ struct Listing<'a> {
 
 /// What a script printed: lines that the script wrote itself, each with the text that follows it. That
 /// text comes from a project, so every line of it starts with a space: it cannot pass as the others.
-fn blocks(output: &str) -> Vec<(Vec<&str>, String)> {
+pub(super) fn blocks(output: &str) -> Vec<(Vec<&str>, String)> {
     let mut blocks: Vec<(Vec<&str>, String)> = Vec::new();
     for line in output.split('\n') {
         match (line.strip_prefix(' '), blocks.last_mut()) {
@@ -589,7 +589,7 @@ fn check(task: &Task) -> Result<(), String> {
     Ok(())
 }
 
-fn last_run(started: &str, state: &str, about: &str) -> Option<LastRun> {
+pub(super) fn last_run(started: &str, state: &str, about: &str) -> Option<LastRun> {
     let state = match state.split(' ').collect::<Vec<_>>()[..] {
         ["running"] => State::Running,
         ["running", code, at] => State::Leftover {
@@ -704,7 +704,7 @@ fn item(found: &Found, last: Option<&LastRun>, now: u64, host: &str) -> QuickAct
 }
 
 /// Names the folder of the last run, so it must not change: FNV-1a with 128 bits.
-fn key(runner: &str, folder: &str, task: &str) -> String {
+pub(super) fn key(runner: &str, folder: &str, task: &str) -> String {
     let text = format!("{runner}\n{folder}\n{task}");
     let hash = text.bytes().fold(
         0x6c62272e07bb014262b821756295c58d_u128,
@@ -714,15 +714,20 @@ fn key(runner: &str, folder: &str, task: &str) -> String {
 }
 
 /// Goes into a script, so nothing else is accepted.
-fn is_key(key: &str) -> bool {
+pub(super) fn is_key(key: &str) -> bool {
     key.len() == 32 && key.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 /// `sh`: `state_of FOLDER`, and `list_runs`. They only read.
 fn state_functions() -> String {
+    state_functions_in(STATE)
+}
+
+/// The same, for the last runs in `state`.
+pub(super) fn state_functions_in(state: &str) -> String {
     format!(
         r#"
-state="{STATE}"
+state="{state}"
 
 # What a project contains: never at the start of a line.
 indented() {{ LC_ALL=C sed 's/^/ /'; echo; }}
@@ -775,6 +780,16 @@ esac
     )
 }
 
+/// `sh`: `has_dev_container`, in the folder `$real` or one above it, up to the root of the repository.
+/// Sets `$above` to the folder that has it.
+pub(super) const HAS_DEV_CONTAINER: &str = r#"has_dev_container() {
+  above=$real
+  while [ ! -e "$above/.devcontainer" ] && [ ! -e "$above/.devcontainer.json" ]; do
+    if [ -e "$above/.git" ] || [ "$above" = / ]; then return 1; fi
+    above=$(dirname "$above")
+  done
+}"#;
+
 /// `sh`: `project FOLDER`, which prints the project and its tasks, and before that the programs and the
 /// last runs. On the host, a project with a dev container only says so. In a dev container,
 /// `project FOLDER SHOWN` also prints the folder on the host.
@@ -798,14 +813,7 @@ tab=$(printf '\t')
 # $1 = one word. The input is what defines the tasks.
 report() {{ printf 'tasks\t%s\t%s\n' "$runner" "$1"; indented; }}
 
-# Also in the folders above, up to the root of the repository.
-has_dev_container() {{
-  above=$real
-  while [ ! -e "$above/.devcontainer" ] && [ ! -e "$above/.devcontainer.json" ]; do
-    if [ -e "$above/.git" ] || [ "$above" = / ]; then return 1; fi
-    above=$(dirname "$above")
-  done
-}}
+{HAS_DEV_CONTAINER}
 
 project() {{ (
   cd "$1" 2>/dev/null || exit
@@ -825,6 +833,7 @@ list_runs
         find = find_program(PROGRAMS),
         state = state_functions(),
         programs = PROGRAMS.join(" "),
+        HAS_DEV_CONTAINER = HAS_DEV_CONTAINER,
     )
 }
 
@@ -863,6 +872,22 @@ if ! program=$(find_program {name}); then echo '{name}: {NOT_FOUND}'; return 1; 
         ),
     };
     let about = format!("{}\n{}\n{command}", found.group, found.label);
+    // Without the dev container: the folder is in there.
+    let key = place_of(&found.id).map(|(key, _)| key).unwrap_or_default();
+    detached_start(STATE, key, &about, folder, &run.script, &find)
+}
+
+/// `sh` that starts `script` detached in `folder`, as the last run `key` in `state`. `find` sets
+/// `$program` or returns 1. Its folder comes first in the PATH, and it can be empty. `about` as in
+/// `STATE`.
+pub(super) fn detached_start(
+    state: &str,
+    key: &str,
+    about: &str,
+    folder: &str,
+    script: &str,
+    find: &str,
+) -> String {
     // The tools of a project often start others of the same folder, such as `node`.
     let task = format!(
         r#"program=$(cat ./program)
@@ -871,7 +896,7 @@ cd {} || exit
 {}
 "#,
         quote(folder),
-        run.script
+        script
     );
     format!(
         r#"{find}
@@ -917,10 +942,8 @@ start
 status=$?
 rmdir "$dir.lock"
 return "$status""#,
-        state = state_functions(),
-        // Without the dev container: the folder is in there.
-        key = place_of(&found.id).map(|(key, _)| key).unwrap_or_default(),
-        about = quote(&about),
+        state = state_functions_in(state),
+        about = quote(about),
         task = quote(&task),
         WATCH = quote(WATCH),
     )
@@ -929,6 +952,11 @@ return "$status""#,
 /// The task and all that it started get the signal to end. What is left after 10 s is killed, as with
 /// containers. mise gives its tasks their own process groups, so one group is not enough.
 fn stop_script(key: &str) -> String {
+    stop_script_in(STATE, key)
+}
+
+/// The same, for the last run `key` in `state`.
+pub(super) fn stop_script_in(state: &str, key: &str) -> String {
     format!(
         r#"{state}
 dir=$state/{key}
@@ -971,7 +999,7 @@ kill -KILL $all 2>/dev/null
 wait_for_end 10
 if is_running "$dir"; then echo 'it did not stop'; return 1; fi
 return 0"#,
-        state = state_functions()
+        state = state_functions_in(state)
     )
 }
 
