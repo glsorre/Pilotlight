@@ -498,22 +498,22 @@ The Swift code was written without a Mac. The app builds on a Mac, reported by G
 
 | Case | How | Expected | Result |
 |---|---|---|---|
-| List | select the host, open the project under "Quick actions" | `mise: build` and `mise: dev`, each with its command and "not run yet" | not tested |
-| First run | Run on `build` | it asks first, and shows the whole command. After Cancel nothing runs | not tested |
-| Away, Mac asleep | on the phone hotspot, Run `build`, then close the Mac's lid for four minutes | after the Mac wakes and the host answers, within about a minute a notification: "mise: build in app on HOST", "succeeded after 3 min" | not tested |
-| Window closed | Run `build`, close the main window | the notification still comes | not tested |
-| App restarted | Run `build`, quit Pilotlight and open it again | the notification still comes | not tested |
-| Dev server | Run `dev`, then Log, then Stop | it shows as running, the log has the last 100 lines, Stop asks first. `pgrep -f pilotlight/tasks` on the host finds nothing. No notification | not tested |
-| Connection lost | Run `build` and turn the Mac's Wi-Fi off at once, then on again | "Result unknown" or a normal start. The list shows the real state, the task ran at most once, and the notification comes if it runs | not tested |
-| Second run | Run `build` again after it ended | it does not ask | not tested |
-| Changed command | change `build` in `mise.toml`, then Run, once with and once without Refresh | with Refresh, it says that the command has changed, and asks. Without, it refuses and reads the list again | not tested |
-| Two Macs, or a click on an old list | start `dev` on the host's list twice | the second one says that it changed or already runs. `pgrep -fc 'sleep 1'` shows one | not tested |
-| Dev container | `mkdir .devcontainer` in the project, then Refresh | the tasks have no Run, and say why | not tested |
-| Not approved | a project outside the folders in Settings | it does not show | not tested |
-| Wrong folder | add `~/code/**`, then Save | Settings says why not | not tested |
-| Suggestions | Settings, "Look", with a dev container and a Claude Code session in other projects | their folders, each with Add. Nothing is approved before Add and Save | not tested |
-| Host restarted | restart the host while `dev` runs | "ended without a result, for example because the host restarted" | not tested |
-| Last login ends | Run `dev`, with no other login on the host for a minute, then Refresh | it still runs. With `KillUserProcesses=yes` in `logind.conf`, systemd ends it with the login | not tested |
+| List | select the host, open the project under "Quick actions" | `mise: build` and `mise: dev`, each with its command and "not run yet" | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+| First run | Run on `build` | it asks first, and shows the whole command. After Cancel nothing runs | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+| Away, Mac asleep | on the phone hotspot, Run `build`, then close the Mac's lid for four minutes | after the Mac wakes and the host answers, within about a minute a notification: "mise: build in app on HOST", "succeeded after 3 min" | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+| Window closed | Run `build`, close the main window | the notification still comes | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+| App restarted | Run `build`, quit Pilotlight and open it again | the notification still comes | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+| Dev server | Run `dev`, then Log, then Stop | it shows as running, the log has the last 100 lines, Stop asks first. `pgrep -f pilotlight/tasks` on the host finds nothing. No notification | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+| Connection lost | Run `build` and turn the Mac's Wi-Fi off at once, then on again | "Result unknown" or a normal start. The list shows the real state, the task ran at most once, and the notification comes if it runs | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+| Second run | Run `build` again after it ended | it does not ask | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+| Changed command | change `build` in `mise.toml`, then Run, once with and once without Refresh | with Refresh, it says that the command has changed, and asks. Without, it refuses and reads the list again | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+| Two Macs, or a click on an old list | start `dev` on the host's list twice | the second one says that it changed or already runs. `pgrep -fc 'sleep 1'` shows one | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+| Dev container | `mkdir .devcontainer` in the project, then Refresh | the tasks have no Run, and say why | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+| Not approved | a project outside the folders in Settings | it does not show | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+| Wrong folder | add `~/code/**`, then Save | Settings says why not | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+| Suggestions | Settings, "Look", with a dev container and a Claude Code session in other projects | their folders, each with Add. Nothing is approved before Add and Save | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+| Host restarted | restart the host while `dev` runs | "ended without a result, for example because the host restarted" | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+| Last login ends | Run `dev`, with no other login on the host for a minute, then Refresh | it still runs. With `KillUserProcesses=yes` in `logind.conf`, systemd ends it with the login | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
 
 A Mac as the host is not tested, see issue #19. The tasks of projects with a dev container come with issue #42.
 
