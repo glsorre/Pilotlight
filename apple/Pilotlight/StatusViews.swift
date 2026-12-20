@@ -290,21 +290,37 @@ struct PanelView: View {
 
     /// The panel closes first, as a menu would.
     private func open(_ id: String) {
-        panelWindow?.close()
+        // Before the other window takes the focus: then the panel is still the key window.
+        (panelWindow ?? NSApp.keyWindow)?.close()
         NSApp.activate(ignoringOtherApps: true)
         openWindow(id: id)
     }
 }
 
-/// Tells which window a view is in, once it is in one.
+/// Tells which window a view is in, each time it moves into one. SwiftUI can build the view before
+/// the panel has a window, and need not update it afterwards.
 private struct WindowReader: NSViewRepresentable {
     let found: (NSWindow?) -> Void
 
-    func makeNSView(context: Context) -> NSView { NSView() }
+    func makeNSView(context: Context) -> NSView {
+        let view = Reporter()
+        view.found = found
+        return view
+    }
 
     func updateNSView(_ view: NSView, context: Context) {
-        // The view has no window yet while SwiftUI builds it.
-        DispatchQueue.main.async { found(view.window) }
+        (view as? Reporter)?.found = found
+    }
+
+    private final class Reporter: NSView {
+        var found: ((NSWindow?) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let window = self.window
+            // Not during the move itself: SwiftUI must not change its state then.
+            DispatchQueue.main.async { [found] in found?(window) }
+        }
     }
 }
 
