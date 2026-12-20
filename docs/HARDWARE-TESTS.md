@@ -335,9 +335,9 @@ Nothing visible should change. On the Mac, with the app built from this change:
 
 | Case | Expected | Result |
 |---|---|---|
-| Home | `LAN` | not tested |
-| Phone hotspot | `Tailscale direct` or `Tailscale relayed` | not tested |
-| Tailscale off, with an SSH address outside Tailscale | `Internet`, or `Other VPN` on a VPN | not tested |
-| Settings, "Test" for the connection and the relay | both work | not tested |
-| Home, host asleep: Wake | "This Mac sent the wake packet", then "is up" | not tested |
-| Phone hotspot, host asleep: Wake | "The relay sent the wake packet", then "is up" | not tested |
+| Home | `LAN` | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+| Phone hotspot | `Tailscale direct` or `Tailscale relayed` | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+| Tailscale off, with an SSH address outside Tailscale | `Internet`, or `Other VPN` on a VPN | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+| Settings, "Test" for the connection and the relay | both work | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+| Home, host asleep: Wake | "This Mac sent the wake packet", then "is up" | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+| Phone hotspot, host asleep: Wake | "The relay sent the wake packet", then "is up" | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
