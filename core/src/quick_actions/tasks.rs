@@ -19,7 +19,9 @@ mod mise;
 mod package_json;
 mod tasks_json;
 
-use super::containers::{self, in_item, in_place, place_of, Container, DevContainer, ANSWER};
+use super::containers::{
+    self, in_item, in_place, place_of, Container, DevContainer, ANSWER, ANSWERED,
+};
 use super::{
     find_program, plain_text, project_folders, quote, Plugin, QuickAction, QuickActionItem,
     QuickActionResult, QuickActionTone, ACCOUNT, NOT_FOUND, READ_LIMIT,
@@ -146,13 +148,8 @@ impl Plugin for Tasks {
             let calls = list
                 .iter()
                 .map(|(inner, shown)| format!("project {} {}", quote(inner), quote(shown)));
-            let script = format!(
-                "{}\n{}\n{}",
-                container.answer(""),
-                list_functions(false),
-                calls.collect::<Vec<_>>().join("\n")
-            );
-            container.exec_and_go_on(&script)
+            let calls = calls.collect::<Vec<_>>().join("\n");
+            container.list_in("", &format!("{}\n{calls}", list_functions(false)))
         });
         let script: String = scripts.collect();
         (!script.is_empty()).then_some(script)
@@ -244,8 +241,8 @@ fn ends_script(items: &[String]) -> String {
         let Some(container) = place.filter(|c| !seen.contains(c)) else {
             continue;
         };
-        let inner = format!("{}\n{}\nlist_runs", container.answer(""), state_functions());
-        script += &container.exec_and_go_on(&inner);
+        let inner = format!("{}\nlist_runs", state_functions());
+        script += &container.list_in("", &inner);
         seen.push(container);
     }
     script
@@ -365,6 +362,8 @@ fn read(output: &str) -> Listing<'_> {
     let (mut runs, mut found) = (HashMap::new(), Vec::new());
     let (mut in_dev_containers, mut dev_containers) = (Vec::new(), Vec::new());
     let (mut place, mut answered) = (None, HashSet::new());
+    // By tag: why a dev container did not answer, for the user.
+    let mut failures = HashMap::new();
     // The groups, in the order of the project folders.
     let mut order = Vec::new();
     for (line, text) in blocks(output) {
@@ -377,8 +376,15 @@ fn read(output: &str) -> Listing<'_> {
             // Only a container prints this, and what follows is from there.
             [ANSWER, tag, _] => {
                 place = Container::from_tag(tag);
-                answered.insert(tag.to_string());
                 programs.clear();
+            }
+            [ANSWERED] => {
+                answered.extend(place.as_ref().map(Container::tag));
+            }
+            [containers::NO_ANSWER] => {
+                if let Some(container) = &place {
+                    failures.insert(container.tag(), problem(&text, ACCOUNT));
+                }
             }
             ["run", key, started, state] => {
                 if let Some(run) = last_run(started, state, &text) {
@@ -444,9 +450,12 @@ fn read(output: &str) -> Listing<'_> {
     for &project in &in_dev_containers {
         let (start, reason) = match inside(project, &dev_containers) {
             Inside::Runs(container, _) if answered.contains(&container.tag()) => continue,
-            Inside::Runs(..) => (None, NO_ANSWER),
-            Inside::Stopped(container) => (Some(container.clone()), DEV_CONTAINER_STOPPED),
-            Inside::Unavailable(why) => (None, why),
+            Inside::Runs(container, _) => match failures.get(&container.tag()) {
+                Some(why) => (None, format!("{NO_ANSWER}: {why}")),
+                None => (None, NO_ANSWER.into()),
+            },
+            Inside::Stopped(container) => (Some(container.clone()), DEV_CONTAINER_STOPPED.into()),
+            Inside::Unavailable(why) => (None, why.into()),
         };
         found.push(Found {
             id: in_item(&key("dev container", project.real, ""), start.as_ref()),
@@ -1032,7 +1041,7 @@ mod tests {
         );
         let task = r#"[{"name": "build", "source": "/workspaces/Pilotlight/mise.toml", "run": ["cargo build"], "usage": ""}]"#;
         let second = format!(
-            "in dev container\tPodman/{running}/vscode\t\nsystem\tLinux\nprogram\tmise\n\
+            "\nin dev container\tPodman/{running}/vscode\t\nanswered\nsystem\tLinux\nprogram\tmise\n\
              project\t/workspaces/Pilotlight\t/workspaces/Pilotlight\n\
              shown\t/var/home/me/repo/Pilotlight\ntasks\tmise\ttrusted\n {task}\n"
         );
@@ -1046,6 +1055,19 @@ mod tests {
             .collect();
         assert_eq!(rows, [("mise: build", Some("~/repo/Pilotlight"), 1)]);
         assert!(items[0].id.ends_with(&format!("@Podman/{running}/vscode")));
+
+        // `podman exec` failed: the row says why.
+        let failed = format!(
+            "\nin dev container\tPodman/{running}/vscode\t\nno answer\n \
+             Error: crun: executable file `sh` not found: OCI runtime attempted to invoke a command that was not found\n"
+        );
+        let items = Tasks.items(&format!("{first}\n{failed}"), "host").unwrap();
+        let why = "not available: its dev container did not answer: Error: crun: executable file \
+                   `sh` not found: OCI runtime attempted to invoke a command that was not found";
+        assert_eq!(
+            (items[0].label.as_str(), items[0].state.as_str()),
+            ("Dev container", why)
+        );
     }
 
     #[test]

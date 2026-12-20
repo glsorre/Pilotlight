@@ -76,10 +76,7 @@ impl Plugin for CodingAgents {
     fn list_inside(&self, output: &str) -> Option<String> {
         let all = dev_containers_of(output);
         let running = all.iter().filter(|c| c.is_running && !c.has_unknown_user);
-        let scripts = running.map(|dev| {
-            let script = format!("{}\n{}", dev.container.answer(&dev.name), agents_script());
-            dev.container.exec_and_go_on(&script)
-        });
+        let scripts = running.map(|dev| dev.container.list_in(&dev.name, &agents_script()));
         let script: String = scripts.collect();
         (!script.is_empty()).then_some(script)
     }
@@ -120,12 +117,17 @@ impl Plugin for CodingAgents {
             }
         }
         // Running dev containers whose sessions are missing.
-        let answered: Vec<_> = places(output).into_iter().filter_map(|p| p.0).collect();
+        let places = places(output);
         for dev in dev_containers_of(output).iter().filter(|c| c.is_running) {
-            let why = match dev.has_unknown_user {
-                true => "Pilotlight cannot tell which user VS Code uses in it",
-                false if answered.iter().any(|(c, _)| *c == dev.container) => continue,
-                false => "it did not answer",
+            let answer = places.iter().find_map(|(place, text)| match place {
+                Some((container, _)) if *container == dev.container => Some(*text),
+                _ => None,
+            });
+            let why = match (dev.has_unknown_user, answer.map(failure)) {
+                (true, _) => "Pilotlight cannot tell which user VS Code uses in it".into(),
+                (false, Some(None)) => continue,
+                (false, Some(Some(why))) => format!("it did not answer: {why}"),
+                (false, None) => "it did not answer".into(),
             };
             items.push(QuickActionItem {
                 id: in_item("dev container", Some(&dev.container)),
@@ -210,6 +212,16 @@ fn places(output: &str) -> Vec<(Option<(Container, String)>, &str)> {
         }
     }
     places
+}
+
+/// Why a dev container did not answer, from its part of the output. None = it answered.
+fn failure(text: &str) -> Option<String> {
+    let mut lines = text.lines().skip_while(|l| l.is_empty());
+    if lines.next() != Some(containers::NO_ANSWER) {
+        return None;
+    }
+    let lines: Vec<_> = lines.map_while(|l| l.strip_prefix(' ')).collect();
+    Some(problem(&lines.join("\n"), ACCOUNT))
 }
 
 /// The dev containers in the output of `list`.

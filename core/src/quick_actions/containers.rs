@@ -467,9 +467,29 @@ tool exec{user} '{id}' sh -c {inner} sh"#,
         )
     }
 
-    /// Like `exec`, but the script goes on after it, whatever happened.
-    pub fn exec_and_go_on(&self, script: &str) -> String {
-        format!("inside() {{\n{}\n}}\ninside\n", self.exec(script))
+    /// `sh` for a list that goes on after it, whatever happened. It prints a line with `ANSWER`, the
+    /// tag and `name`, the name for the user. Then what `script` printed in the container, after a line
+    /// `ANSWERED`. If it did not get that far, a line `NO_ANSWER` and the end of what came back, each
+    /// line after a space.
+    pub fn list_in(&self, name: &str, script: &str) -> String {
+        let name: String = name.chars().filter(|c| !c.is_control()).collect();
+        format!(
+            r#"printf '\n{ANSWER}\t%s\t%s\n' {tag} {name}
+inside() {{
+{exec}
+}}
+answer=$(inside 2>&1)
+if printf '%s\n' "$answer" | grep -qx '{ANSWERED}'; then
+  printf '%s\n' "$answer"
+else
+  echo '{NO_ANSWER}'
+  printf '%s\n' "$answer" | tail -n 5 | sed 's/^/ /'
+fi
+"#,
+            tag = quote(&self.tag()),
+            name = quote(&name),
+            exec = self.exec(&format!("echo '{ANSWERED}'\n{script}")),
+        )
     }
 
     /// `sh` that starts the container, if its tool runs.
@@ -484,22 +504,15 @@ tool exec{user} '{id}' sh -c {inner} sh"#,
         )
     }
 
-    /// `sh` for the first line of the answer of the container in a list, before what runs in it.
-    /// `name`: of the container, for the user.
-    pub fn answer(&self, name: &str) -> String {
-        let name: String = name.chars().filter(|c| !c.is_control()).collect();
-        let tag = quote(&self.tag());
-        format!("printf '\\n{ANSWER}\\t%s\\t%s\\n' {tag} {}", quote(&name))
-    }
-
     fn tool(&self) -> &'static Tool {
         TOOLS.iter().find(|t| t.name == self.tool).unwrap()
     }
 }
 
-/// Starts the answer of a dev container in a list: `ANSWER`, its tag and its name, by `answer`. What
-/// follows comes from the container.
+/// The lines of `list_in`.
 pub(super) const ANSWER: &str = "in dev container";
+pub(super) const ANSWERED: &str = "answered";
+pub(super) const NO_ANSWER: &str = "no answer";
 
 /// The `id` of an item without its container, and the container if it has one. `item` as from `in_item`.
 pub(super) fn place_of(item: &str) -> Option<(&str, Option<Container>)> {
