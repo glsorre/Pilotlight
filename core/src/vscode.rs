@@ -225,7 +225,7 @@ fn parse_editor(kind: &EditorKind, product: &str, package: &str) -> Option<Edito
 }
 
 /// Asks VS Code's own update endpoint. Ok(None) = up to date.
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "update-check"))]
 fn fetch_update(editor: &Editor) -> Result<Option<Update>, String> {
     use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
     const LIMIT: Duration = Duration::from_secs(10);
@@ -254,12 +254,15 @@ fn fetch_update(editor: &Editor) -> Result<Option<Update>, String> {
 }
 
 /// The app exists only on the Mac, so the other programs stay free of HTTP and TLS code.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(all(target_os = "macos", feature = "update-check")))]
 fn fetch_update(_: &Editor) -> Result<Option<Update>, String> {
     Err("the update check works only on a Mac".into())
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(
+    not(all(target_os = "macos", feature = "update-check")),
+    allow(dead_code)
+)]
 fn parse_reply(status: u16, body: &str) -> Result<Option<Update>, String> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]

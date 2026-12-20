@@ -60,9 +60,10 @@ Starts after the core prototype works.
 | `core/src/config.rs` | What the relay and host agent configs share: `listen`, `allow`, and their checks |
 | `core/src/relay.rs` | The relay: its config, who may ask, and answering wake requests |
 | `core/src/host_agent.rs` | The host agent: its messages, who may connect, the sleep notice; also the Mac's side of the connection |
-| `core/src/server_builds.rs` | The VS Code Server builds on a host, read from the folder names |
+| `core/src/server_builds.rs` | The VS Code Server builds on a host, read from the folder names; `PRODUCTS` lists the container products |
 | `core/src/host_watch.rs` | One host over time: its checks, the connection to its agent, and "asleep" from the sleep notice |
 | `core/src/sleep.rs` | Linux only: hears about suspend and hibernate from logind |
+| `core/src/sleep_mac.rs` | macOS only: hears about sleep and wake from IOKit |
 | `core/src/wake.rs` | Magic packet, one `tailscale ping`, commands with a time limit |
 | `core/src/wake_host.rs` | One wake of a host: home or away, waiting, keeping a Mac awake, its result |
 | `core/src/status.rs` | How the Mac reaches a host: ping and route parsing, classification; also the request to the relay |
@@ -76,7 +77,7 @@ Starts after the core prototype works.
 | `host-agent/` | Host agent setup steps, example config, service file |
 | `spike/` | Example client config, sandbox check, VS Code Server watcher |
 
-The host agent runs only on Linux. It sends the sleep notice and the server builds. The update check is in Mac builds only, through Apple's own TLS, so the relay and host agent contain no HTTP code.
+The host agent runs on Linux and macOS. It sends the sleep notice and the server builds. The update check is in Mac builds only, through Apple's own TLS, behind the `update-check` feature. The host agent for a Mac is built with `--no-default-features`, so the relay and host agent contain no HTTP code. The devcontainer has no Apple SDK: it can type-check for macOS, but only a Mac or CI can link.
 
 Checks, as in CI:
 
@@ -93,7 +94,7 @@ The app builds only on macOS: see `README.md`. Cross-compile tasks are in `mise.
 ## 5. Hard rules
 
 - **Relay trust boundary.** The relay listens only on its Tailscale address, accepts requests only from the owner's tailnet peers, and only wakes MAC addresses in its own config. It never takes a MAC address from the request. No shell built from request input.
-- **Host agent trust boundary.** The agent is read-only: it reports state and never changes the host. One exception: it may hold a logind *delay* lock, so that its sleep notice gets out before the host sleeps (2 s at most). It only pushes messages and never acts on what it receives. It has the same network limits as the relay: its Tailscale address only, the owner's peers only, no shell built from request input.
+- **Host agent trust boundary.** The agent is read-only: it reports state and never changes the host. One exception: it may delay the host's sleep (2 s at most), so that its sleep notice gets out first: with a logind *delay* lock on Linux, and by answering macOS's sleep message late on a Mac. It never cancels a sleep. It only pushes messages and never acts on what it receives. It has the same network limits as the relay: its Tailscale address only, the owner's peers only, no shell built from request input.
 - **Never touch the VS Code Server binary.** Do not download, bundle, pre-stage, pin, patch or fake the version of Microsoft's VS Code Server. Its licence forbids working around its limits and using it with other clients. Reading which server builds are installed on the host is fine.
 - **Observe, do not change** the user's network: no route, DNS or VPN changes.
 - **Nothing leaves the user's devices and tailnet.** No Flatlock server, no telemetry, no accounts. The one outside request is the check against VS Code's own update endpoint. Ask Giuseppe before adding another.
