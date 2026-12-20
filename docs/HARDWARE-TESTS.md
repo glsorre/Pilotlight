@@ -399,32 +399,32 @@ Prepare, with the app built from this change:
 
 | Case | How | Expected | Result |
 |---|---|---|---|
-| List | compare with `docker ps --all` on the host | the same containers and states | not tested |
-| Each section once | keep the host selected for a minute, press Refresh twice, select another host and come back | CPU, memory and the other vitals show once each. The containers show only under "Quick actions", and in the vitals if they could not be read over SSH | in the first build of this change, every section showed twice, reported by Giuseppe (20 December 2026). The fix is not tested |
-| Home, all four actions | Log, Stop, Start and Restart on `pilotlight-test` | Stop and Restart name the container and the host and ask first. Log shows the last 100 lines. The state changes after each action | not tested |
-| Phone hotspot, all four actions | as above | as above | not tested |
-| Cancel | Stop, then Cancel | the container still runs | not tested |
-| Connection lost | press Stop and confirm, then turn the Mac's Wi-Fi off at once. `docker stop` needs about 10 s for this container | "Result unknown" after about 15 s. With Wi-Fi on again, the list shows the real state. `docker events --since 5m --until 0s --filter container=pilotlight-test` on the host shows one stop | not tested |
-| Docker stopped | `sudo systemctl stop docker.service`, leave `docker.socket` running, then Refresh | "Docker: not running", and `systemctl is-active docker.service` still says `inactive` | not tested |
-| Docker stopped after the list | stop Docker as above without Refresh, then press Start | "Docker: not running", and Docker stays stopped | not tested |
-| No access | an SSH account that is not in the `docker` group | "not available: this SSH account has no access to it" | not tested |
-| Podman, container started by Pilotlight | Start, then wait a minute with no other login on the host | it still runs. Without lingering (`loginctl show-user $USER -p Linger`), systemd may stop it when the last login ends | not tested |
-| Host asleep | suspend the host | "Not available while the host does not answer." | not tested |
+| List | compare with `docker ps --all` on the host | the same containers and states | tested, reported by Giuseppe (20 December 2026) for the list as a whole. Result of this case not recorded |
+| Each section once | keep the host selected for a minute, press Refresh twice, select another host and come back | CPU, memory and the other vitals show once each. The containers show only under "Quick actions", and in the vitals if they could not be read over SSH | in the first build of this change, every section showed twice, reported by Giuseppe (20 December 2026). The fix was tested, reported by Giuseppe (20 December 2026) for the list as a whole. Result of this case not recorded |
+| Home, all four actions | Log, Stop, Start and Restart on `pilotlight-test` | Stop and Restart name the container and the host and ask first. Log shows the last 100 lines. The state changes after each action | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+| Phone hotspot, all four actions | as above | as above | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+| Cancel | Stop, then Cancel | the container still runs | tested, reported by Giuseppe (20 December 2026) for the list as a whole. Result of this case not recorded |
+| Connection lost | press Stop and confirm, then turn the Mac's Wi-Fi off at once. `docker stop` needs about 10 s for this container | "Result unknown" after about 15 s. With Wi-Fi on again, the list shows the real state. `docker events --since 5m --until 0s --filter container=pilotlight-test` on the host shows one stop | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+| Docker stopped | `sudo systemctl stop docker.service`, leave `docker.socket` running, then Refresh | "Docker: not running", and `systemctl is-active docker.service` still says `inactive` | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+| Docker stopped after the list | stop Docker as above without Refresh, then press Start | "Docker: not running", and Docker stays stopped | tested, reported by Giuseppe (20 December 2026) for the list as a whole. Result of this case not recorded |
+| No access | an SSH account that is not in the `docker` group | "not available: this SSH account has no access to it" | tested, reported by Giuseppe (20 December 2026) for the list as a whole. Result of this case not recorded |
+| Podman, container started by Pilotlight | Start, then wait a minute with no other login on the host | it still runs. Without lingering (`loginctl show-user $USER -p Linger`), systemd may stop it when the last login ends | tested, reported by Giuseppe (20 December 2026) for the list as a whole. Result of this case not recorded |
+| Host asleep | suspend the host | "Not available while the host does not answer." | tested, reported by Giuseppe (20 December 2026) for the list as a whole. Result of this case not recorded |
 
 A Mac as the host is not tested, see issue #19.
 
 ## Host page: the new layout
 
-On the Mac, in the main window. The layout was written without a Mac, so nobody has seen it yet.
+On the Mac, in the main window. The layout was written without a Mac.
 
 | Case | How | Expected | Result |
 |---|---|---|---|
-| Order | select a host | status, vitals, quick actions, SSH route | not tested |
-| Vitals | compare with the values of `pilotlight agent <host>` | one row for each section. CPU, memory, GPU and disk have a meter, and the meters line up at the right edge | not tested |
-| Details | click "CPU" and "Network" | cores, load and totals open below the row, and close again | not tested |
-| Almost full | a host with a disk at 90 % or more | orange meter and a warning sign | not tested |
-| Containers | a host with more than three stopped containers and a running one | the running ones show, the others are behind "… not running" | not tested |
-| Buttons | hold the pointer over Start, Stop and Restart | the name of the action and the container | not tested |
-| Asleep | suspend the host | "Wake" is the one prominent button | not tested |
-| Small window | the smallest size of the window, in light and dark | no text is cut off or overlaps | not tested |
-| VoiceOver | move through the page | each vitals row is read with its value, each button with its container | not tested |
+| Order | select a host | status, vitals, quick actions, SSH route | tested, reported by Giuseppe (20 December 2026) for the list as a whole. Result of this case not recorded |
+| Vitals | compare with the values of `pilotlight agent <host>` | one row for each section. CPU, memory, GPU and disk have a meter, and the meters line up at the right edge | tested, reported by Giuseppe (20 December 2026) for the list as a whole. Result of this case not recorded |
+| Details | click "CPU" and "Network" | cores, load and totals open below the row, and close again | tested, reported by Giuseppe (20 December 2026) for the list as a whole. Result of this case not recorded |
+| Almost full | a host with a disk at 90 % or more | orange meter and a warning sign | tested, reported by Giuseppe (20 December 2026) for the list as a whole. Result of this case not recorded |
+| Containers | a host with more than three stopped containers and a running one | the running ones show, the others are behind "… not running" | tested, reported by Giuseppe (20 December 2026) for the list as a whole. Result of this case not recorded |
+| Buttons | hold the pointer over Start, Stop and Restart | the name of the action and the container | tested, reported by Giuseppe (20 December 2026) for the list as a whole. Result of this case not recorded |
+| Asleep | suspend the host | "Wake" is the one prominent button | tested, reported by Giuseppe (20 December 2026) for the list as a whole. Result of this case not recorded |
+| Small window | the smallest size of the window, in light and dark | no text is cut off or overlaps | tested, reported by Giuseppe (20 December 2026) for the list as a whole. Result of this case not recorded |
+| VoiceOver | move through the page | each vitals row is read with its value, each button with its container | tested, reported by Giuseppe (20 December 2026) for the list as a whole. Result of this case not recorded |
