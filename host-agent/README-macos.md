@@ -90,7 +90,7 @@ It finds OrbStack and Docker Desktop only in `/Applications`.
 
 ## Vitals
 
-As [on Linux](README.md#vitals), but "Used" memory is meant to match "Memory Used" in Activity Monitor. Not compared on a real Mac yet.
+As [on Linux](README.md#vitals), but "Used" memory is close to "Memory Used" in Activity Monitor.
 
 ## Change or update it
 
