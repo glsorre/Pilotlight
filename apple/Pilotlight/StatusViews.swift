@@ -81,18 +81,30 @@ struct MenuBarIcon: View {
     }
 }
 
+/// One host in the menu-bar panel: its state, and the Wake button while it does not answer.
 struct HostRow: View {
     let host: HostSettings
     let status: Status?
+    @Environment(AppModel.self) private var model
 
     var body: some View {
-        HStack {
-            Image(systemName: status.symbol).frame(width: 20)
-            Text(host.name)
-            Spacer()
-            Text(status.label).foregroundStyle(.secondary)
+        let answers = status?.path.answers == true
+        HStack(spacing: 8) {
+            Image(systemName: status.symbol)
+                .foregroundStyle(answers ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                .frame(width: 20)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(host.name).fontWeight(.medium).lineLimit(1)
+                Text(status.label).font(.callout).foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 8)
+            // Progress and result go below the row: they need the width.
+            if model.wakes[host.id] == nil {
+                WakeView(host: host).buttonStyle(.bordered).controlSize(.small)
+            }
         }
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -231,33 +243,99 @@ struct PanelView: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let error = model.loadError {
-                Text(error).foregroundStyle(.red)
-            } else if model.settings.hosts.isEmpty {
-                Text("No hosts yet. Add one in Settings.").foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 12) {
+                if let error = model.loadError {
+                    Label {
+                        Text(error)
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                } else if model.settings.hosts.isEmpty {
+                    Label("No hosts yet. Add one in Settings.", systemImage: "desktopcomputer")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(model.settings.hosts, id: \.id) { host in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HostRow(host: host, status: model.statuses[host.id])
+                        Group {
+                            SshRouteOverride(host: host)
+                            if model.wakes[host.id] != nil { WakeView(host: host) }
+                        }
+                        .padding(.leading, 28)
+                    }
+                }
+                if !model.warnings.isEmpty {
+                    Divider()
+                    UpdateWarnings()
+                }
             }
-            ForEach(model.settings.hosts, id: \.id) { host in
-                HostRow(host: host, status: model.statuses[host.id])
-                SshRouteOverride(host: host)
-                WakeView(host: host)
-            }
-            UpdateWarnings()
+            .buttonStyle(.borderless)
+            .padding(12)
             Divider()
             // Without a Dock icon the app is not active, and its windows would open behind others.
-            Button("Open Pilotlight") {
-                NSApp.activate(ignoringOtherApps: true)
-                openWindow(id: MainView.windowID)
+            VStack(spacing: 0) {
+                PanelCommand(title: "Open Pilotlight", symbol: "macwindow", key: "o") {
+                    NSApp.activate(ignoringOtherApps: true)
+                    openWindow(id: MainView.windowID)
+                }
+                PanelCommand(title: "Settings…", symbol: "gearshape", key: ",") {
+                    NSApp.activate(ignoringOtherApps: true)
+                    openWindow(id: SettingsView.windowID)
+                }
+                PanelCommand(title: "Quit Pilotlight", symbol: "power", key: "q") { NSApp.terminate(nil) }
             }
-            Button("Settings") {
-                NSApp.activate(ignoringOtherApps: true)
-                openWindow(id: SettingsView.windowID)
-            }
-            Button("Quit Pilotlight") { NSApp.terminate(nil) }
+            .padding(6)
         }
-        .buttonStyle(.borderless)
-        .padding(12)
-        .frame(width: 280)
+        .frame(width: 300)
+    }
+}
+
+/// A row like those of a menu, with its keyboard shortcut.
+private struct PanelCommand: View {
+    let title: String
+    let symbol: String
+    let key: Character
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack {
+                Label(title, systemImage: symbol)
+                Spacer()
+                Text("⌘\(String(key).uppercased())").foregroundStyle(.secondary).accessibilityHidden(true)
+            }
+        }
+        .buttonStyle(PanelRowStyle())
+        .keyboardShortcut(KeyEquivalent(key), modifiers: .command)
+    }
+}
+
+/// Highlighted under the pointer, as in a menu, but quieter.
+private struct PanelRowStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        PanelRow(configuration: configuration)
+    }
+
+    private struct PanelRow: View {
+        let configuration: ButtonStyleConfiguration
+        @State private var isHovered = false
+        @Environment(\.isEnabled) private var isEnabled
+
+        var body: some View {
+            configuration.label
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 5)
+                        .fill(isHovered && isEnabled ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear))
+                )
+                .contentShape(Rectangle())
+                .opacity(configuration.isPressed ? 0.7 : 1)
+                .onHover { isHovered = $0 }
+        }
     }
 }
 
