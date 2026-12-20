@@ -8,6 +8,13 @@ enum WakeState {
     case finished(WakeResult)
 }
 
+/// How the connection to a host agent is.
+struct AgentNote {
+    let isConnected: Bool
+    /// For the user.
+    let text: String
+}
+
 struct ActionResult {
     let action: QuickAction
     let result: QuickActionResult
@@ -24,7 +31,7 @@ final class AppModel {
     /// By host id. No entry = no wake, or its result was dismissed.
     private(set) var wakes: [String: WakeState] = [:]
     /// By host id: what to show about its host agent. No entry = no agent, or not known yet.
-    private(set) var agents: [String: String] = [:]
+    private(set) var agents: [String: AgentNote] = [:]
     /// By host id: its server builds. No entry = its host agent is not connected.
     private(set) var builds: [String: [EditorBuilds]] = [:]
     /// By host id. No entry = its host agent is not connected, or has not sent any yet. Empty = the agent
@@ -107,7 +114,7 @@ final class AppModel {
     }
 
     /// The VS Code Server on this host, compared with the editors on this Mac.
-    func vsCodeLines(for host: HostSettings) -> [String] {
+    func vsCodeLines(for host: HostSettings) -> [ServerLine] {
         guard let editors, statuses[host.id] != nil else { return [] }
         return serverLines(editors: editors.map(\.editor), builds: builds[host.id])
     }
@@ -421,7 +428,7 @@ final class AppModel {
                 guard links[host.id] == link else { return }
                 switch state {
                 case .connected:
-                    agents[host.id] = "Host agent: connected"
+                    agents[host.id] = AgentNote(isConnected: true, text: "connected")
                 case .builds(let found):
                     builds[host.id] = found
                 case .vitals(let sections):
@@ -432,7 +439,7 @@ final class AppModel {
                     builds[host.id] = nil
                     vitals[host.id] = nil
                     graphs[host.id] = nil
-                    agents[host.id] = end.message
+                    agents[host.id] = AgentNote(isConnected: false, text: end.message)
                     // The host goes to sleep, or its network is gone. One second later it no longer answers.
                     if end.checkNow { restartCheck(of: host, after: .seconds(1), keepState: true) }
                 }

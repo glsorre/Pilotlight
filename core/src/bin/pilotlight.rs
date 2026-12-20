@@ -154,7 +154,7 @@ fn vscode(settings: &AppSettings, host: &HostSettings) {
         .ok();
     let installed = editors.iter().map(|s| s.editor.clone()).collect();
     for line in server_lines(installed, builds.clone()) {
-        println!("{line}");
+        println!("{}: {}", line.label, line.text);
     }
     // The app looks at all hosts.
     let hosts = vec![HostBuilds {

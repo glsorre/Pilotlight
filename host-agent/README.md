@@ -101,7 +101,7 @@ In Pilotlight on the Mac, open Settings, then **Hosts**, and select the host:
 2. Press **Test** next to **Host agent**. It must say "Works".
 3. Press **Save**.
 
-The main window now shows "Host agent: connected" under the host's state. Suspend the host: within about 10 seconds, Pilotlight must show "Asleep".
+The main window now shows "Host agent" with "connected" under the host's state. Suspend the host: within about 10 seconds, Pilotlight must show "Asleep".
 
 The command line shows the single messages. In the Mac's checkout, with `"agent_port": 7778` added to the host in `pilotlight.json`:
 

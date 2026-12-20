@@ -108,17 +108,26 @@ struct WakeView: View {
                 ProgressView().controlSize(.small)
                 message(text)
                 Spacer()
-                Button("Cancel") { model.endWake(host.id) }
+                Button { model.endWake(host.id) } label: { Label("Cancel", systemImage: "xmark") }
+                    .accessibilityLabel("Cancel the wake of \(host.name)")
             }
         case .finished(let result):
-            message(result.message).foregroundStyle(result.outcome == .up ? Color.primary : Color.red)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: result.outcome == .up ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .foregroundStyle(result.outcome == .up ? Color.green : Color.red)
+                    .accessibilityHidden(true)
+                message(result.message).foregroundStyle(result.outcome == .up ? Color.primary : Color.red)
+            }
             HStack {
-                if result.outcome != .up { Button("Wake again") { model.wake(host) } }
+                if result.outcome != .up {
+                    Button { model.wake(host) } label: { Label("Wake again", systemImage: "power") }
+                }
                 Button("OK") { model.endWake(host.id) }
             }
         case nil:
             if model.statuses[host.id]?.path.answers == false {
-                Button("Wake") { model.wake(host) }
+                Button { model.wake(host) } label: { Label("Wake", systemImage: "power") }
+                    .help("Wake \(host.name)")
                     .accessibilityLabel("Wake \(host.name)")
             }
         }
@@ -256,18 +265,21 @@ struct PanelView: View {
 struct HostHeader: View {
     let host: HostSettings
     @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         let status = model.statuses[host.id]
         let answers = status?.path.answers == true
         // While the host does not answer, its agent cannot either.
-        let facts = (answers ? [model.agents[host.id]].compactMap { $0 } : []) + model.vsCodeLines(for: host)
-        VStack(alignment: .leading, spacing: 12) {
+        let agent = answers ? model.agents[host.id] : nil
+        let servers = model.vsCodeLines(for: host)
+        VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: status.symbol)
-                    .font(.title)
+                    .font(.title2)
                     .foregroundStyle(answers ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                    .frame(width: 36)
+                    .frame(width: 44, height: 44)
+                    .background(.quinary, in: Circle())
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(status.label).font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
@@ -276,6 +288,11 @@ struct HostHeader: View {
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
+                Button { openWindow(id: SettingsView.windowID) } label: {
+                    Label("Settings", systemImage: "gearshape")
+                }
+                .controlSize(.large)
+                .help("Open Pilotlight's settings")
                 // Only the button: the progress and the result need the whole width.
                 if model.wakes[host.id] == nil {
                     WakeView(host: host).buttonStyle(.borderedProminent).controlSize(.large)
@@ -284,16 +301,72 @@ struct HostHeader: View {
             if model.wakes[host.id] != nil {
                 VStack(alignment: .leading, spacing: 8) { WakeView(host: host) }.panel()
             }
-            if !facts.isEmpty {
-                VStack(alignment: .leading, spacing: 3) {
-                    ForEach(facts, id: \.self) { Text($0) }
+            if agent != nil || !servers.isEmpty {
+                TileGrid(minWidth: 220) {
+                    if let agent {
+                        FactTile(
+                            symbol: "antenna.radiowaves.left.and.right", label: "Host agent", text: agent.text,
+                            mark: agent.isConnected ? .good : .problem)
+                    }
+                    ForEach(servers, id: \.label) { line in
+                        FactTile(symbol: line.symbol, label: line.label, text: line.text, mark: line.mark)
+                    }
                 }
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.leading, 48)
             }
+        }
+    }
+}
+
+/// One thing that a connection to the host needs, and its state.
+private struct FactTile: View {
+    enum Mark { case good, download, problem, unknown }
+
+    let symbol: String
+    let label: String
+    let text: String
+    let mark: Mark
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: symbol).foregroundStyle(.secondary).frame(width: 20).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label).fontWeight(.medium)
+                Text(text).font(.callout).foregroundStyle(.secondary)
+            }
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            // The text says the same.
+            markImage.accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .combine)
+        .panel()
+    }
+
+    @ViewBuilder
+    private var markImage: some View {
+        switch mark {
+        case .good: Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.green)
+        case .download: Image(systemName: "arrow.down.circle.fill").foregroundStyle(Color.accentColor)
+        case .problem: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.orange)
+        case .unknown: Image(systemName: "questionmark.circle").foregroundStyle(Color.secondary)
+        }
+    }
+}
+
+extension ServerLine {
+    /// Only decoration. With two editors, the name of the editor comes first.
+    fileprivate var symbol: String {
+        if label.hasSuffix("Remote SSH") { return "terminal" }
+        if label.hasSuffix("Dev Containers") { return "shippingbox" }
+        return "chevron.left.forwardslash.chevron.right"
+    }
+
+    fileprivate var mark: FactTile.Mark {
+        switch state {
+        case .ready: .good
+        case .willDownload: .download
+        case .unknown: .unknown
         }
     }
 }
