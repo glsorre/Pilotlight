@@ -304,12 +304,17 @@ struct PanelView: View {
             model.panelIsOpen = isOpen
             if !isOpen { asked = nil }
         }
-        // Over SSH only while the panel is open: each time it opens, and when a route changes.
+        // Over SSH only while the panel is open: each time it opens, when a route changes, and then again.
         .task(id: readKey) {
             guard readKey.isOpen else { return }
             for host in model.settings.hosts where host.sshName != nil && model.runningActions[host.id] == nil {
                 Task { await model.refreshActions(of: host) }
             }
+            await model.readActionsAgain(
+                of: { model.settings.hosts },
+                isVisible: { true },
+                isAsking: { asked?.hostId == $0 }
+            )
         }
     }
 
@@ -1467,7 +1472,15 @@ struct QuickActionDialogs: ViewModifier {
     func body(content: Content) -> some View {
         let ended = model.actionResults[host.id]
         content
-            .task(id: Shown(host: host.forActions, route: model.actionRoute(of: host))) { await model.refreshActions(of: host) }
+            .task(id: Shown(host: host.forActions, route: model.actionRoute(of: host))) {
+                await model.refreshActions(of: host)
+                // Only while the window is in front: it can stay open behind others for days.
+                await model.readActionsAgain(
+                    of: { [host] },
+                    isVisible: { model.mainWindowInFront },
+                    isAsking: { _ in asked != nil }
+                )
+            }
             .confirmationDialog(
                 asked?.action.question ?? "",
                 isPresented: Binding { asked != nil && asked?.action.command == nil } set: { if !$0 { asked = nil } },
