@@ -3,8 +3,10 @@
 //! like the vitals do.
 
 use super::{
-    find_program, Plugin, QuickAction, QuickActionItem, QuickActionResult, ACCOUNT, NOT_FOUND,
+    find_program, plain_text, Plugin, QuickAction, QuickActionItem, QuickActionResult, ACCOUNT,
+    NOT_FOUND,
 };
+use crate::settings::HostSettings;
 use crate::vitals::problem;
 
 /// A container tool. To support another one, add it to `TOOLS`. The vitals have the same list, for the
@@ -146,8 +148,8 @@ impl Plugin for Containers {
         "Containers"
     }
 
-    fn list(&self) -> String {
-        list_script(SYSTEM_RUN)
+    fn list(&self, _: &HostSettings) -> Result<String, String> {
+        Ok(list_script(SYSTEM_RUN))
     }
 
     fn items(&self, output: &str, host: &str) -> Result<Vec<QuickActionItem>, String> {
@@ -161,6 +163,8 @@ impl Plugin for Containers {
                 id: tool.into(),
                 label: tool.into(),
                 detail,
+                command: None,
+                group: None,
                 is_active: false,
                 actions: vec![],
             };
@@ -208,6 +212,14 @@ impl Plugin for Containers {
 /// One block for each tool: a line with its state, and if it runs also its containers and the exit
 /// status. Nothing for a tool that is not there.
 fn list_script(system_run: &str) -> String {
+    ask_each(
+        system_run,
+        &format!("ps --all --no-trunc --format '{FORMAT}'"),
+    )
+}
+
+/// `command`: fixed text.
+fn ask_each(system_run: &str, command: &str) -> String {
     let find = find_program(PROGRAMS);
     let mut script = format!("system_run='{system_run}'\n{find}\n{PRELUDE}\n{ONLY_READS}\n");
     for tool in TOOLS {
@@ -224,7 +236,7 @@ fn list_script(system_run: &str) -> String {
 if {runs}; then
   if program=$(find_program {program}); then
     printf '\ntool\t{name}\truns\n'
-    call "$program" {options} ps --all --no-trunc --format '{FORMAT}'
+    call "$program" {options} {command}
     printf '\nend\t%s\n' "$?"
   else
     printf '\ntool\t{name}\t{NOT_FOUND}\n'
@@ -262,16 +274,35 @@ fn container(tool: &str, line: &str, host: &str) -> Option<QuickActionItem> {
         question: verb
             .asks
             .then(|| format!("{} the container {name} on {host}?", verb.label)),
+        command: None,
     };
     let actions = verbs.iter().map(action).collect();
     let details = [image, status].into_iter().filter(|d| !d.is_empty());
     Some(QuickActionItem {
         label: format!("{tool}: {name}"),
         detail: details.collect::<Vec<_>>().join(", "),
+        command: None,
+        group: None,
         is_active: matches!(state, "running" | "paused" | "restarting"),
         actions,
         id: item,
     })
+}
+
+/// The folders on the host that its dev containers were made for.
+pub(super) fn dev_container_folders_script() -> String {
+    let label = "devcontainer.local_folder";
+    let format = format!("folder\t{{{{.Label \"{label}\"}}}}");
+    ask_each(
+        SYSTEM_RUN,
+        &format!("ps --all --filter label={label} --format '{format}'"),
+    )
+}
+
+/// Reads the output of `dev_container_folders_script`.
+pub(super) fn dev_container_folders(output: &str) -> Vec<String> {
+    let folders = output.lines().filter_map(|l| l.strip_prefix("folder\t"));
+    folders.map(String::from).collect()
 }
 
 /// Goes into a script, so nothing else is accepted.
@@ -316,26 +347,6 @@ return "$status""#,
     ))
 }
 
-/// Without colours and other codes for a terminal.
-fn plain_text(text: &str) -> String {
-    let mut plain = String::new();
-    let mut chars = text.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            // "ESC [ 3 1 m": ends with the first letter or sign from '@' on.
-            '\x1b' => {
-                if chars.next() == Some('[') {
-                    chars.by_ref().find(|c| ('@'..='~').contains(c));
-                }
-            }
-            '\n' | '\t' => plain.push(c),
-            c if c.is_control() => {}
-            c => plain.push(c),
-        }
-    }
-    plain.trim_end().into()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -349,6 +360,7 @@ mod tests {
             label: label.into(),
             title: "db".into(),
             question: None,
+            command: None,
         }
     }
 

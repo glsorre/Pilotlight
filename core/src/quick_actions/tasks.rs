@@ -1,0 +1,1124 @@
+//! The tasks that a project defines itself, such as builds and dev servers: run one, see how it goes,
+//! and stop it. Only in the project folders from Settings. A task runs detached, so it goes on when
+//! the Mac sleeps or changes network.
+//!
+//! On the host, the last run of each task has a folder, `KEY` in `STATE`:
+//! - `about`: what the app shows about it, and from the third line on its command
+//! - `run`, `task`: the scripts. `task` is the task itself, and `run` watches it
+//! - `id`, `pid`, `started`: the process of `run`, and its start in Unix time
+//! - `log.2`, `log.1`, `log`: the output, the oldest part first
+//! - `stopped`: exists if the user stopped it
+//! - `end`: the exit code of the task, and the time. What it started can still run after that
+
+mod mise;
+mod package_json;
+mod tasks_json;
+
+use super::{
+    find_program, plain_text, project_folders, quote, Plugin, QuickAction, QuickActionItem,
+    QuickActionResult, ACCOUNT, NOT_FOUND, READ_LIMIT,
+};
+use crate::settings::HostSettings;
+use crate::ssh::{run_script, Script};
+use crate::ssh_route::SshRoute;
+use crate::vitals::{duration, problem};
+use crate::CoreError;
+use std::collections::{HashMap, HashSet};
+
+/// What defines the tasks of a project. To support another one, add it to `TASK_RUNNERS`.
+trait TaskRunner: Sync {
+    /// Each is different, and never changes: the last runs on the hosts depend on it.
+    fn name(&self) -> &'static str;
+    /// `sh`, run in the project folder. If the project uses this runner, it calls `report`, with one
+    /// word and what defines the tasks as its input. Only reads.
+    fn list(&self) -> &'static str;
+    /// Reads what `report` got. The error is for the user.
+    fn tasks(&self, project: &Project, word: &str, text: &str) -> Result<Vec<Task>, String>;
+}
+
+const TASK_RUNNERS: &[&dyn TaskRunner] = &[
+    &mise::Mise,
+    &package_json::PackageJson,
+    &tasks_json::TasksJson,
+];
+
+const PROGRAMS: &[&str] = &["mise", "npm", "pnpm", "yarn", "bun"];
+
+struct Project<'a> {
+    /// As it is in the settings, with the globs filled in.
+    folder: &'a str,
+    /// The same folder without links.
+    real_folder: &'a str,
+    is_mac: bool,
+    /// Those of `PROGRAMS` that the host has.
+    programs: &'a [&'a str],
+}
+
+struct Task {
+    name: String,
+    /// For the user: the tool that runs it.
+    tool: &'static str,
+    /// Exactly what it runs, for the user. If this changes, the user is asked again.
+    command: String,
+    /// Err = it cannot run, with the reason for the user.
+    run: Result<Run, String>,
+}
+
+struct Run {
+    /// One of `PROGRAMS`. `script` gets its path in `$program`.
+    program: Option<&'static str>,
+    /// For `sh`, in the project folder.
+    script: String,
+}
+
+const RUN: &str = "Run";
+const STOP: &str = "Stop";
+const LOG: &str = "Log";
+
+/// Pilotlight writes nowhere else on a host.
+const STATE: &str = "$HOME/.local/state/pilotlight/tasks";
+
+pub struct Tasks;
+
+impl Plugin for Tasks {
+    fn title(&self) -> &'static str {
+        "Tasks"
+    }
+
+    fn list(&self, host: &HostSettings) -> Result<String, String> {
+        if host.project_folders.is_empty() {
+            return Err("add a project folder for this host in Settings".into());
+        }
+        Ok(list_script(&host.project_folders))
+    }
+
+    fn items(&self, output: &str, host: &str) -> Result<Vec<QuickActionItem>, String> {
+        let listing = read(output);
+        let mut items = Vec::new();
+        let mut listed = HashSet::new();
+        for found in &listing.found {
+            if listed.insert(found.id.as_str()) {
+                items.push(item(found, listing.runs.get(&found.id), listing.now, host));
+            }
+        }
+        // Its task or its project is gone, but the user must still be able to stop it.
+        for (key, run) in &listing.runs {
+            if run.state.is_running() && !listed.contains(key.as_str()) {
+                let found = Found {
+                    id: key.clone(),
+                    group: run.group.clone(),
+                    label: run.label.clone(),
+                    task: Err("no longer in this project".into()),
+                };
+                items.push(item(&found, Some(run), listing.now, host));
+            }
+        }
+        match items.is_empty() {
+            true => Err("no tasks in the project folders".into()),
+            false => Ok(items),
+        }
+    }
+
+    fn needs_list(&self, action: &QuickAction) -> bool {
+        action.label == RUN
+    }
+
+    fn script_from_list(
+        &self,
+        action: &QuickAction,
+        list: &str,
+        host: &str,
+    ) -> Result<String, String> {
+        let items = self.items(list, host).unwrap_or_default();
+        if !items.iter().any(|i| i.actions.contains(action)) {
+            return Err("it has changed since the list was read. Look at it again.".into());
+        }
+        let listing = read(list);
+        let found = listing.found.iter().find(|f| f.id == action.item);
+        match found.map(|f| (f, &f.task)) {
+            Some((found, Ok((folder, task)))) => match &task.run {
+                Ok(run) => Ok(start_script(found, folder, &task.command, run)),
+                Err(e) => Err(e.clone()),
+            },
+            _ => Err("This is not a quick action for tasks.".into()),
+        }
+    }
+
+    fn script(&self, action: &QuickAction) -> Result<String, String> {
+        let key = &action.item;
+        match action.label.as_str() {
+            STOP if is_key(key) => Ok(stop_script(key)),
+            LOG if is_key(key) => Ok(log_script(key)),
+            _ => Err(format!(
+                "{:?} is not a quick action for tasks.",
+                action.label
+            )),
+        }
+    }
+
+    fn result(&self, action: &QuickAction, success: bool, output: &str) -> QuickActionResult {
+        if !success {
+            return QuickActionResult::Failed(problem(output, ACCOUNT));
+        }
+        match action.label.as_str() {
+            RUN => QuickActionResult::Started,
+            LOG => QuickActionResult::Text(plain_text(output)),
+            _ => QuickActionResult::Done,
+        }
+    }
+}
+
+/// A task that no longer runs.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct TaskEnd {
+    /// `item` of its quick action.
+    pub item: String,
+    /// How it ended, for the user. None = the user stopped it, so there is nothing to tell.
+    pub message: Option<String>,
+}
+
+/// Those of these tasks that no longer run. `items` are from actions with the result `Started`.
+#[uniffi::export]
+pub fn read_task_ends(
+    ssh_folder: String,
+    host: HostSettings,
+    route: SshRoute,
+    items: Vec<String>,
+) -> Result<Vec<TaskEnd>, CoreError> {
+    let script = format!("{}\nlist_runs", state_functions());
+    match run_script(&ssh_folder, &host, route, &script, READ_LIMIT) {
+        Script::Finished { output, .. } => Ok(ends(&output, items)),
+        Script::NotStarted(e) | Script::Lost(e) => Err(e.into()),
+    }
+}
+
+fn ends(output: &str, items: Vec<String>) -> Vec<TaskEnd> {
+    let runs = read(output).runs;
+    let end = |item: String| {
+        let message = match runs.get(&item).map(|run| (run, &run.state)) {
+            Some((_, State::Running)) => return None,
+            None | Some((_, State::Stopped)) => None,
+            Some((run, State::Ended { code, at } | State::Leftover { code, at })) => {
+                let took = duration(at.saturating_sub(run.started));
+                Some(format!("{} after {took}", how_it_ended(*code)))
+            }
+            Some((_, State::Lost)) => Some(LOST.into()),
+        };
+        Some(TaskEnd { item, message })
+    };
+    items.into_iter().filter_map(end).collect()
+}
+
+const LOST: &str = "ended without a result, for example because the host restarted";
+
+fn how_it_ended(code: u32) -> String {
+    match code {
+        0 => "succeeded".into(),
+        _ => format!("failed with exit code {code}"),
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum State {
+    Running,
+    /// It has ended, but something that it started still runs, such as a server in the background.
+    Leftover {
+        code: u32,
+        at: u64,
+    },
+    Stopped,
+    Ended {
+        code: u32,
+        at: u64,
+    },
+    Lost,
+}
+
+impl State {
+    fn is_running(&self) -> bool {
+        matches!(self, State::Running | State::Leftover { .. })
+    }
+}
+
+struct LastRun {
+    started: u64,
+    state: State,
+    group: String,
+    label: String,
+    command: String,
+}
+
+/// A row of the list.
+struct Found<'a> {
+    id: String,
+    group: String,
+    label: String,
+    /// The folder and the task. Err = why there is none, for the user.
+    task: Result<(&'a str, Task), String>,
+}
+
+struct Listing<'a> {
+    now: u64,
+    /// By key.
+    runs: HashMap<String, LastRun>,
+    found: Vec<Found<'a>>,
+}
+
+/// What a script printed: lines that the script wrote itself, each with the text that follows it. That
+/// text comes from a project, so every line of it starts with a space: it cannot pass as the others.
+fn blocks(output: &str) -> Vec<(Vec<&str>, String)> {
+    let mut blocks: Vec<(Vec<&str>, String)> = Vec::new();
+    for line in output.split('\n') {
+        match (line.strip_prefix(' '), blocks.last_mut()) {
+            (Some(text), Some((_, body))) => {
+                if !body.is_empty() {
+                    body.push('\n');
+                }
+                body.push_str(text);
+            }
+            (None, _) if !line.is_empty() => {
+                blocks.push((line.split('\t').collect(), String::new()))
+            }
+            _ => {}
+        }
+    }
+    blocks
+}
+
+fn read(output: &str) -> Listing<'_> {
+    let (mut now, mut home, mut is_mac) = (0, "", false);
+    let mut programs = Vec::new();
+    let (mut folder, mut real_folder, mut has_dev_container) = ("", "", false);
+    let (mut runs, mut found) = (HashMap::new(), Vec::new());
+    for (line, text) in blocks(output) {
+        match line[..] {
+            ["now", time] => now = time.parse().unwrap_or(0),
+            ["home", path] => home = path,
+            ["system", name] => is_mac = name == "Darwin",
+            ["program", name] => programs.push(name),
+            ["run", key, started, state] => {
+                if let Some(run) = last_run(started, state, &text) {
+                    runs.insert(key.to_string(), run);
+                }
+            }
+            ["project", path, real] => {
+                (folder, real_folder, has_dev_container) = (path, real, false)
+            }
+            ["dev container"] => has_dev_container = true,
+            ["tasks", runner, word] => {
+                let Some(runner) = TASK_RUNNERS.iter().find(|r| r.name() == runner) else {
+                    continue;
+                };
+                let project = Project {
+                    folder,
+                    real_folder,
+                    is_mac,
+                    programs: &programs,
+                };
+                let group = project_folders::short(folder, home);
+                match runner.tasks(&project, word, &text) {
+                    Ok(tasks) => found.extend(tasks.into_iter().map(|mut task| {
+                        // The host does not keep an empty line at the end.
+                        task.command.truncate(task.command.trim_end().len());
+                        if has_dev_container {
+                            task.run = Err(DEV_CONTAINER.into());
+                        } else if let Err(e) = check(&task) {
+                            task.run = Err(e);
+                        }
+                        Found {
+                            // The real folder: a link to a project is not another project.
+                            id: key(runner.name(), real_folder, &task.name),
+                            group: group.clone(),
+                            label: format!("{}: {}", task.tool, plain_text(&task.name)),
+                            task: Ok((folder, task)),
+                        }
+                    })),
+                    Err(e) => found.push(Found {
+                        id: format!("{}/{real_folder}", runner.name()),
+                        group,
+                        label: runner.name().into(),
+                        task: Err(e),
+                    }),
+                }
+            }
+            _ => {}
+        }
+    }
+    Listing { now, runs, found }
+}
+
+/// A hard rule: such a task never runs on the host.
+const DEV_CONTAINER: &str =
+    "not available: the project has a dev container, so its tasks do not run on the host";
+
+/// What the user cannot see must not run.
+fn check(task: &Task) -> Result<(), String> {
+    // Some have no width, and some change the order in which the others are shown.
+    let is_invisible = |c: char| {
+        matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
+    };
+    let is_hidden = |c: char| is_invisible(c) || c.is_control() && !matches!(c, '\n' | '\t');
+    let is_wrong_in_name = |c: char| is_invisible(c) || c.is_control();
+    if task.command.contains(is_hidden) || task.name.contains(is_wrong_in_name) {
+        return Err("not available: it contains characters that cannot be shown".into());
+    }
+    Ok(())
+}
+
+fn last_run(started: &str, state: &str, about: &str) -> Option<LastRun> {
+    let state = match state.split(' ').collect::<Vec<_>>()[..] {
+        ["running"] => State::Running,
+        ["running", code, at] => State::Leftover {
+            code: code.parse().ok()?,
+            at: at.parse().ok()?,
+        },
+        ["stopped"] => State::Stopped,
+        ["ended", code, at] => State::Ended {
+            code: code.parse().ok()?,
+            at: at.parse().ok()?,
+        },
+        _ => State::Lost,
+    };
+    let mut about = about.splitn(3, '\n');
+    Some(LastRun {
+        started: started.parse().unwrap_or(0),
+        state,
+        group: about.next()?.into(),
+        label: about.next()?.into(),
+        command: about.next()?.into(),
+    })
+}
+
+fn item(found: &Found, last: Option<&LastRun>, now: u64, host: &str) -> QuickActionItem {
+    let is_running = last.is_some_and(|run| run.state.is_running());
+    let command = match &found.task {
+        Ok((_, task)) => Some(task.command.clone()),
+        Err(_) => last.map(|run| run.command.clone()),
+    };
+    let project = found.group.rsplit('/').next().unwrap_or_default();
+    let title = format!("{} in {project}", found.label);
+    let action = |label: &str, question: Option<String>, command| QuickAction {
+        section: Tasks.title().into(),
+        item: found.id.clone(),
+        label: label.into(),
+        title: title.clone(),
+        question,
+        command,
+    };
+    let ago = |at| format!("{} ago", duration(now.saturating_sub(at)));
+    let state = last.map(|run| match run.state {
+        State::Running => format!("running for {}", duration(now.saturating_sub(run.started))),
+        State::Leftover { code, at } => format!(
+            "{}, {}, but something that it started still runs",
+            how_it_ended(code),
+            ago(at)
+        ),
+        State::Stopped => format!("stopped, started {}", ago(run.started)),
+        State::Ended { code, at } => format!("{}, {}", how_it_ended(code), ago(at)),
+        State::Lost => LOST.into(),
+    });
+    let reason = match &found.task {
+        Ok((_, task)) => task.run.as_ref().err(),
+        Err(e) => Some(e),
+    };
+    let mut actions = Vec::new();
+    if is_running {
+        let question = format!("Stop {title} on {host}?");
+        actions.push(action(STOP, Some(question), None));
+    } else if reason.is_none() {
+        let question = match last {
+            Some(run) if Some(&run.command) == command.as_ref() => None,
+            Some(_) => Some(format!(
+                "The command of {title} has changed. Run it on {host}?"
+            )),
+            None => Some(format!("Run {title} on {host}?")),
+        };
+        actions.push(action(RUN, question, command.clone()));
+    }
+    if last.is_some() {
+        actions.push(action(LOG, None, None));
+    }
+    let details: Vec<_> = state.into_iter().chain(reason.cloned()).collect();
+    QuickActionItem {
+        id: found.id.clone(),
+        label: found.label.clone(),
+        detail: match details.is_empty() {
+            true => "not run yet".into(),
+            false => details.join(", "),
+        },
+        command,
+        group: Some(found.group.clone()),
+        is_active: is_running,
+        actions,
+    }
+}
+
+/// Names the folder of the last run, so it must not change: FNV-1a with 128 bits.
+fn key(runner: &str, folder: &str, task: &str) -> String {
+    let text = format!("{runner}\n{folder}\n{task}");
+    let hash = text.bytes().fold(
+        0x6c62272e07bb014262b821756295c58d_u128,
+        |hash: u128, byte| (hash ^ u128::from(byte)).wrapping_mul(0x1000000000000000000013b),
+    );
+    format!("{hash:032x}")
+}
+
+/// Goes into a script, so nothing else is accepted.
+fn is_key(key: &str) -> bool {
+    key.len() == 32 && key.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// `sh`: `state_of FOLDER`, and `list_runs`. They only read.
+fn state_functions() -> String {
+    format!(
+        r#"
+state="{STATE}"
+
+# What a project contains: never at the start of a line.
+indented() {{ LC_ALL=C sed 's/^/ /'; echo; }}
+
+# The number can belong to another process by now, so its command line must have the id of this run.
+is_running() {{
+  pid=$(cat "$1/pid" 2>/dev/null) && [ -n "$pid" ] && [ -s "$1/id" ] || return 1
+  {{
+    2>/dev/null tr '\0' ' ' <"/proc/$pid/cmdline" || ps -ww -o args= -p "$pid" 2>/dev/null
+  }} | grep -qF "$(cat "$1/id")"
+}}
+
+state_of() {{
+  if is_running "$1"; then echo "running $(cat "$1/end" 2>/dev/null)" | sed 's/ $//'
+  elif [ -f "$1/stopped" ]; then echo stopped
+  elif [ -f "$1/end" ]; then echo "ended $(cat "$1/end")"
+  else echo lost; fi
+}}
+
+list_runs() {{
+  for dir in "$state"/*; do
+    [ -f "$dir/about" ] || continue
+    printf 'run\t%s\t%s\t%s\n' "${{dir##*/}}" "$(cat "$dir/started" 2>/dev/null)" "$(state_of "$dir")"
+    indented <"$dir/about"
+  done
+}}
+"#
+    )
+}
+
+fn list_script(folders: &[String]) -> String {
+    let mut runners = String::new();
+    for runner in TASK_RUNNERS {
+        let (name, list) = (runner.name(), runner.list());
+        runners += &format!("  runner='{name}'\n  {}\n", list.trim());
+    }
+    let globs: Vec<_> = folders.iter().map(|f| project_folders::glob(f)).collect();
+    format!(
+        r#"{find}
+{state}
+newline='
+'
+tab=$(printf '\t')
+
+# $1 = one word. The input is what defines the tasks.
+report() {{ printf 'tasks\t%s\t%s\n' "$runner" "$1"; indented; }}
+
+# Also in the folders above, up to the root of the repository.
+has_dev_container() {{
+  above=$real
+  while [ ! -e "$above/.devcontainer" ] && [ ! -e "$above/.devcontainer.json" ]; do
+    if [ -e "$above/.git" ] || [ "$above" = / ]; then return 1; fi
+    above=$(dirname "$above")
+  done
+}}
+
+project() {{ (
+  cd "$1" 2>/dev/null || exit
+  real=$(pwd -P)
+  case "$1$real" in *"$newline"* | *"$tab"*) exit ;; esac
+  printf 'project\t%s\t%s\n' "$1" "$real"
+  if has_dev_container; then echo 'dev container'; fi
+{runners}
+) }}
+
+printf 'now\t%s\nhome\t%s\nsystem\t%s\n' "$(date +%s)" "$HOME" "$(uname)"
+for name in {programs}; do
+  if find_program "$name" >/dev/null; then printf 'program\t%s\n' "$name"; fi
+done
+list_runs
+for folder in {globs}; do project "$folder"; done
+"#,
+        find = find_program(PROGRAMS),
+        state = state_functions(),
+        programs = PROGRAMS.join(" "),
+        globs = globs.join(" "),
+    )
+}
+
+/// Watches the task, in its folder in `STATE`. `$1` is the id of the run: only there to be seen in the
+/// command line. `$mask` is the user's own.
+const WATCH: &str = r#"mask=$(umask)
+umask 077
+# Like `nohup`, also for the task.
+trap '' HUP
+# A stop also reaches this shell, which waits for the end of the task.
+trap : TERM
+echo "$$" >pid.new && mv pid.new pid || exit
+{
+  trap : TERM
+  # All that it starts gets number 9 too, so the log, and with it this run, ends only after all of them.
+  (umask "$mask"; exec sh ./task) </dev/null 2>&1 9>&1
+  echo "$? $(date +%s)" >end.new
+  mv end.new end
+} | (
+  trap '' TERM
+  # Writes at once what it reads, and at most 4 MB in each file.
+  while dd bs=2048 count=2048 of=log 2>/dev/null && [ -s log ]; do
+    [ ! -f log.1 ] || mv log.1 log.2
+    mv log log.1
+  done
+)
+"#;
+
+fn start_script(found: &Found, folder: &str, command: &str, run: &Run) -> String {
+    let find = match run.program {
+        None => String::new(),
+        Some(name) => format!(
+            r#"{}
+if ! program=$(find_program {name}); then echo '{name}: {NOT_FOUND}'; return 1; fi"#,
+            find_program(PROGRAMS)
+        ),
+    };
+    let about = format!("{}\n{}\n{command}", found.group, found.label);
+    // The tools of a project often start others of the same folder, such as `node`.
+    let task = format!(
+        r#"program=$(cat ./program)
+if [ -n "$program" ]; then PATH="$(dirname "$program"):$PATH"; export PATH; fi
+cd {} || exit
+{}
+"#,
+        quote(folder),
+        run.script
+    );
+    format!(
+        r#"{find}
+{state}
+key={key}
+dir=$state/$key
+
+start() {{
+  if is_running "$dir"; then echo 'it already runs'; return 1; fi
+  rm -rf "$dir"
+  mkdir "$dir" && cd "$dir" || return 1
+  id=$key.$(date +%s).$$
+  printf '%s' {about} >about && printf '%s' {task} >task && printf '%s' {WATCH} >run &&
+    printf '%s\n' "$program" >program && echo "$id" >id && date +%s >started || return 1
+  umask "$mask"
+  # The login shell knows the user's environment. It can be any shell, so it gets a simple command.
+  # Each way gives the run a process group of its own, without a terminal.
+  if command -v setsid >/dev/null; then
+    setsid "${{SHELL:-/bin/sh}}" -l -c "exec sh ./run $id" </dev/null >/dev/null 2>&1 &
+  else
+    set -m
+    "${{SHELL:-/bin/sh}}" -l -c "exec sh ./run $id" </dev/null >/dev/null 2>&1 &
+  fi
+  started=$!
+  tries=0
+  while [ ! -f pid ] && [ "$tries" -lt 50 ]; do sleep 0.2; tries=$((tries + 1)); done
+  if [ -f pid ]; then return 0; fi
+  kill -KILL "$started" 2>/dev/null
+  echo 'the login shell of this SSH account did not start it'
+  return 1
+}}
+
+mask=$(umask)
+umask 077
+mkdir -p "$state" && chmod 700 "${{state%/*}}" "$state" || return 1
+# Only one start at a time, also from two Macs. A lock that a lost connection left is removed later.
+if ! mkdir "$dir.lock" 2>/dev/null; then
+  find "$dir.lock" -prune -mmin +1 -exec rmdir {{}} \; 2>/dev/null
+  echo 'another start has not finished yet. Try again in a minute'
+  return 1
+fi
+start
+status=$?
+rmdir "$dir.lock"
+return "$status""#,
+        state = state_functions(),
+        key = found.id,
+        about = quote(&about),
+        task = quote(&task),
+        WATCH = quote(WATCH),
+    )
+}
+
+/// The task and all that it started get the signal to end. What is left after 10 s is killed, as with
+/// containers. mise gives its tasks their own process groups, so one group is not enough.
+fn stop_script(key: &str) -> String {
+    format!(
+        r#"{state}
+dir=$state/{key}
+if ! is_running "$dir"; then echo 'it no longer runs'; return 1; fi
+
+processes() {{
+  {{
+    ps -A -o pid= -o ppid= -o pgid= -o sid= || ps -A -o pid= -o ppid= -o pgid=
+  }} 2>/dev/null | awk -v top="$(cat "$dir/pid")" '
+    {{ pid[NR] = $1; parent[NR] = $2; group[NR] = $3; session[NR] = $4 }}
+    END {{
+      all[top]
+      do {{
+        found = 0
+        for (i = 1; i <= NR; i++) {{
+          if (pid[i] in all) continue
+          if ((parent[i] in all) || (group[i] in all) || (session[i] in all)) {{ all[pid[i]]; found = 1 }}
+        }}
+      }} while (found)
+      for (p in all) print p
+    }}'
+}}
+
+# Also what has closed the log. One that has ended can stay in the list as "Z".
+is_left() {{
+  is_running "$dir" || ps -o stat= -p "$list" 2>/dev/null | grep -qv '^ *Z'
+}}
+
+wait_for_end() {{
+  tries=0
+  while is_left && [ "$tries" -lt "$1" ]; do sleep 0.2; tries=$((tries + 1)); done
+}}
+
+(umask 077; : >"$dir/stopped") || return 1
+all=$(processes)
+list=$(echo $all | tr ' ' ,)
+kill -TERM $all 2>/dev/null
+wait_for_end 50
+kill -KILL $all 2>/dev/null
+wait_for_end 10
+if is_running "$dir"; then echo 'it did not stop'; return 1; fi
+return 0"#,
+        state = state_functions()
+    )
+}
+
+/// 100 lines can still be long. The end of them matters most.
+fn log_script(key: &str) -> String {
+    format!(
+        r#"cd "{STATE}/{key}" 2>/dev/null || {{ echo 'there is no log'; return 1; }}
+cat log.2 log.1 log 2>/dev/null | tail -n 100 | tail -c 200000
+return 0"#
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_project_contains_cannot_pass_as_another_project() {
+        let text = "now\t100\nhome\t/home/me\nsystem\tLinux\nproject\t/home/me/a\t/home/me/a\n\
+                    tasks\ttasks.json\tfile\n {\"tasks\": []}\n project\t/etc\t/etc\n";
+        let listing = read(text);
+        // The rest makes the file unreadable, and belongs to it.
+        assert_eq!(listing.found.len(), 1);
+        assert_eq!(listing.found[0].group, "~/a");
+        assert!(listing.found[0].task.is_err());
+    }
+
+    #[test]
+    fn what_the_user_cannot_see_does_not_run() {
+        let run = |command: &str| {
+            let file =
+                serde_json::json!({"tasks": [{"label": "a", "type": "shell", "command": command}]});
+            let text = format!("project\t/a\t/a\ntasks\ttasks.json\tfile\n {file}\n");
+            let found = read(&text).found.remove(0);
+            found.task.unwrap().1.run.is_ok()
+        };
+        assert!(run("echo é\n\techo 漢字"));
+        for command in ["echo \u{202e}x", "echo \u{200b}", "echo \u{1b}[2K", "a\rb"] {
+            assert!(!run(command), "{command:?}");
+        }
+    }
+
+    #[test]
+    fn without_project_folders_the_host_is_not_asked() {
+        let e = Tasks.list(&HostSettings::default()).unwrap_err();
+        assert!(e.contains("Settings"), "{e}");
+    }
+
+    #[test]
+    fn refuses_what_is_not_on_the_list() {
+        let action = |item: &str, label: &str| QuickAction {
+            section: "Tasks".into(),
+            item: item.into(),
+            label: label.into(),
+            title: "x".into(),
+            question: None,
+            command: None,
+        };
+        let key = key("mise", "/a", "build");
+        assert!(Tasks.script(&action(&key, "Stop")).is_ok());
+        for (item, label) in [
+            (key.as_str(), "Run"),
+            (key.as_str(), "rm"),
+            ("../../x", "Stop"),
+            ("$(reboot)", "Log"),
+        ] {
+            assert!(
+                Tasks.script(&action(item, label)).is_err(),
+                "{item} {label}"
+            );
+        }
+    }
+
+    /// The names of the folders on the hosts depend on it.
+    #[test]
+    fn a_key_never_changes() {
+        let expected = "93153a79ad05cd962ff9bdcd9676c0c3";
+        assert_eq!(key("mise", "/a", "b"), expected);
+        assert!(is_key(expected));
+    }
+
+    /// The scripts themselves, with real processes.
+    #[cfg(target_os = "linux")]
+    mod on_a_host {
+        use super::*;
+        use crate::test_dir::TestDir;
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::Command;
+        use std::time::{Duration, Instant};
+
+        struct Host {
+            dir: TestDir,
+            settings: HostSettings,
+        }
+
+        impl Host {
+            /// A project "my app" with this command as its only task in `tasks.json`.
+            fn new(command: &str) -> Host {
+                let host = Host {
+                    dir: TestDir::new(),
+                    settings: HostSettings {
+                        name: "laptop".into(),
+                        project_folders: vec!["~/code/*".into()],
+                        ..Default::default()
+                    },
+                };
+                host.define("my app", command);
+                host
+            }
+
+            fn define(&self, project: &str, command: &str) {
+                let folder = self.dir.path(&format!("code/{project}/.vscode"));
+                std::fs::create_dir_all(&folder).unwrap();
+                let file = serde_json::json!({"tasks": [
+                    {"label": "build", "type": "shell", "command": command}
+                ]});
+                std::fs::write(format!("{folder}/tasks.json"), file.to_string()).unwrap();
+            }
+
+            fn run(&self, script: &str) -> (bool, String) {
+                let script = format!("main() {{\n{script}\n}}\nmain </dev/null");
+                let out = Command::new("sh")
+                    .args(["-c", &script])
+                    .env("HOME", self.dir.path(""))
+                    .env("SHELL", "/bin/sh")
+                    .env("PATH", "/usr/bin:/bin")
+                    .output()
+                    .unwrap();
+                assert!(out.stderr.is_empty(), "{out:?}");
+                (out.status.success(), String::from_utf8(out.stdout).unwrap())
+            }
+
+            fn list(&self) -> String {
+                self.run(&Tasks.list(&self.settings).unwrap()).1
+            }
+
+            fn items(&self) -> Vec<QuickActionItem> {
+                Tasks.items(&self.list(), "laptop").unwrap()
+            }
+
+            fn action(&self, label: &str) -> QuickAction {
+                let item = self.items().remove(0);
+                let found = item.actions.iter().find(|a| a.label == label);
+                found.unwrap_or_else(|| panic!("{item:?}")).clone()
+            }
+
+            fn act(&self, action: &QuickAction) -> QuickActionResult {
+                let script = match Tasks.needs_list(action) {
+                    true => Tasks.script_from_list(action, &self.list(), "laptop"),
+                    false => Tasks.script(action),
+                };
+                match script {
+                    Ok(script) => {
+                        let (success, output) = self.run(&script);
+                        Tasks.result(action, success, &output)
+                    }
+                    Err(e) => QuickActionResult::Failed(e),
+                }
+            }
+
+            fn end(&self, item: &str) -> Option<TaskEnd> {
+                let (_, output) = self.run(&format!("{}\nlist_runs", state_functions()));
+                ends(&output, vec![item.into()]).pop()
+            }
+
+            fn wait_for_end(&self, item: &str) -> TaskEnd {
+                wait_for(|| self.end(item))
+            }
+        }
+
+        fn wait_for<T>(mut look: impl FnMut() -> Option<T>) -> T {
+            let start = Instant::now();
+            loop {
+                if let Some(found) = look() {
+                    return found;
+                }
+                assert!(start.elapsed() < Duration::from_secs(20), "too slow");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+
+        fn failed(text: &str) -> QuickActionResult {
+            QuickActionResult::Failed(text.into())
+        }
+
+        #[test]
+        fn asks_first_and_again_only_when_the_command_has_changed() {
+            let host = Host::new("pwd; umask; [ -t 0 ] || echo no terminal; exit 3");
+            let run = host.action("Run");
+            let question = "Run VS Code: build in my app on laptop?";
+            assert_eq!(run.question.as_deref(), Some(question));
+            let command = "pwd; umask; [ -t 0 ] || echo no terminal; exit 3";
+            assert_eq!(run.command.as_deref(), Some(command));
+            assert_eq!(host.act(&run), QuickActionResult::Started);
+            let end = host.wait_for_end(&run.item).message.unwrap();
+            assert!(end.starts_with("failed with exit code 3 after "), "{end}");
+
+            let umask = Command::new("sh").args(["-c", "umask"]).output().unwrap();
+            let umask = String::from_utf8(umask.stdout).unwrap();
+            let log = format!("{}\n{umask}no terminal", host.dir.path("code/my app"));
+            let log = QuickActionResult::Text(log);
+            wait_for(|| (!host.items()[0].is_active).then_some(()));
+            assert_eq!(host.act(&host.action("Log")), log);
+            assert_eq!(host.action("Run").question, None);
+            let item = host.items().remove(0);
+            assert!(
+                item.detail.starts_with("failed with exit code 3, "),
+                "{item:?}"
+            );
+            assert!(!item.is_active);
+
+            let seen = host.action("Run");
+            host.define("my app", "echo changed");
+            // The user saw the old command.
+            assert!(matches!(host.act(&seen), QuickActionResult::Failed(_)));
+            let question = "The command of VS Code: build in my app has changed. Run it on laptop?";
+            assert_eq!(host.action("Run").question.as_deref(), Some(question));
+
+            let state = host.dir.path(".local/state/pilotlight/tasks");
+            let mode = |path: &str| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&state), 0o700);
+            let file = format!("{state}/{}/log.1", run.item);
+            assert_eq!(mode(&file), 0o600);
+        }
+
+        #[test]
+        fn a_task_runs_once_at_a_time_until_the_user_stops_it() {
+            // A child that ignores the first signal, and one in a process group of its own, as in mise.
+            let command = "echo start >>runs; (trap '' TERM; sleep 301) & \
+                           setsid sleep 302 & echo ready; wait; sleep 303";
+            let host = Host::new(command);
+            let run = host.action("Run");
+            assert_eq!(host.act(&run), QuickActionResult::Started);
+            // From a list that is out of date.
+            assert!(matches!(host.act(&run), QuickActionResult::Failed(_)));
+            let list = "now\t1\n".to_string();
+            assert!(Tasks.script_from_list(&run, &list, "laptop").is_err());
+            let log = || host.act(&host.action("Log"));
+            wait_for(|| (log() == QuickActionResult::Text("ready".into())).then_some(()));
+
+            let item = host.items().remove(0);
+            assert!(
+                item.is_active && item.detail.starts_with("running for "),
+                "{item:?}"
+            );
+            let labels: Vec<_> = item.actions.iter().map(|a| a.label.as_str()).collect();
+            assert_eq!(labels, ["Stop", "Log"]);
+            assert_eq!(host.end(&run.item), None);
+
+            // The user can stop it, even if the project no longer has it.
+            std::fs::remove_dir_all(host.dir.path("code/my app/.vscode")).unwrap();
+            let stop = host.action("Stop");
+            let question = "Stop VS Code: build in my app on laptop?";
+            assert_eq!(stop.question.as_deref(), Some(question));
+            assert_eq!(host.act(&stop), QuickActionResult::Done);
+            assert_eq!(host.act(&stop), failed("it no longer runs"));
+            let end = host.end(&run.item).unwrap();
+            assert_eq!(end.message, None);
+            let left = || {
+                let ps = Command::new("ps")
+                    .args(["-A", "-o", "stat=,args="])
+                    .output();
+                let text = String::from_utf8(ps.unwrap().stdout).unwrap();
+                let is_left = |l: &&str| l.contains("sleep 30") && !l.starts_with('Z');
+                text.lines().filter(is_left).count()
+            };
+            wait_for(|| (left() == 0).then_some(()));
+            let runs = std::fs::read_to_string(host.dir.path("code/my app/runs")).unwrap();
+            assert_eq!(runs, "start\n");
+        }
+
+        #[test]
+        fn what_a_task_leaves_behind_still_counts_as_running() {
+            let host = Host::new("sleep 306 >/dev/null 2>&1 & echo x");
+            let run = host.action("Run");
+            assert_eq!(host.act(&run), QuickActionResult::Started);
+            // The task itself has ended, and that is worth a notification.
+            let end = host.wait_for_end(&run.item).message.unwrap();
+            assert!(end.starts_with("succeeded after "), "{end}");
+            let item = host.items().remove(0);
+            assert!(
+                item.is_active && item.detail.ends_with("still runs"),
+                "{item:?}"
+            );
+            let labels: Vec<_> = item.actions.iter().map(|a| a.label.as_str()).collect();
+            assert_eq!(labels, ["Stop", "Log"]);
+            assert_eq!(host.act(&host.action("Stop")), QuickActionResult::Done);
+            assert!(!host.items()[0].is_active);
+        }
+
+        #[test]
+        fn a_stopped_task_has_time_to_clean_up() {
+            // With all its output elsewhere, only the process itself shows that it still runs.
+            let command =
+                "echo ready; exec sh -c 'trap \"sleep 1; echo done >cleaned; exit\" TERM; \
+                           while :; do sleep 0.1; done' >/dev/null 2>&1 9>&-";
+            let host = Host::new(command);
+            assert_eq!(host.act(&host.action("Run")), QuickActionResult::Started);
+            wait_for(|| {
+                let log = host.act(&host.action("Log"));
+                (log == QuickActionResult::Text("ready".into())).then_some(())
+            });
+            assert_eq!(host.act(&host.action("Stop")), QuickActionResult::Done);
+            let cleaned = host.dir.path("code/my app/cleaned");
+            assert_eq!(std::fs::read_to_string(cleaned).unwrap(), "done\n");
+        }
+
+        #[test]
+        fn a_link_to_a_project_is_the_same_project() {
+            let host = Host::new("echo a\n");
+            let link = host.dir.path("code/a link");
+            std::os::unix::fs::symlink(host.dir.path("code/my app"), link).unwrap();
+            assert_eq!(host.items().len(), 1);
+            let run = host.action("Run");
+            assert_eq!(host.act(&run), QuickActionResult::Started);
+            wait_for(|| (!host.items()[0].is_active).then_some(()));
+            // The line break at the end is no change either.
+            assert_eq!(host.action("Run").question, None);
+        }
+
+        #[test]
+        fn two_starts_at_the_same_time_run_it_once() {
+            let host = Host::new("echo start >>runs; sleep 304");
+            let run = host.action("Run");
+            let script = Tasks
+                .script_from_list(&run, &host.list(), "laptop")
+                .unwrap();
+            let results = std::thread::scope(|scope| {
+                let starts: Vec<_> = (0..4)
+                    .map(|_| scope.spawn(|| host.run(&script).0))
+                    .collect();
+                starts
+                    .into_iter()
+                    .map(|s| s.join().unwrap())
+                    .collect::<Vec<_>>()
+            });
+            assert_eq!(results.iter().filter(|r| **r).count(), 1, "{results:?}");
+            assert_eq!(host.act(&host.action("Stop")), QuickActionResult::Done);
+            let runs = std::fs::read_to_string(host.dir.path("code/my app/runs")).unwrap();
+            assert_eq!(runs, "start\n");
+        }
+
+        #[test]
+        fn a_killed_task_has_no_result_and_its_number_is_not_trusted() {
+            let host = Host::new("sleep 305");
+            let run = host.action("Run");
+            assert_eq!(host.act(&run), QuickActionResult::Started);
+            let pid_file = host
+                .dir
+                .path(&format!(".local/state/pilotlight/tasks/{}/pid", run.item));
+            let pid = std::fs::read_to_string(&pid_file).unwrap();
+            // The whole process group.
+            let group = format!("-{}", pid.trim());
+            let kill = Command::new("kill").args(["-KILL", "--", &group]).status();
+            assert!(kill.unwrap().success());
+            let end = host.wait_for_end(&run.item);
+            assert_eq!(end.message.as_deref(), Some(LOST));
+            // The number belongs to another process now.
+            std::fs::write(&pid_file, std::process::id().to_string()).unwrap();
+            assert_eq!(host.wait_for_end(&run.item).message.as_deref(), Some(LOST));
+        }
+
+        #[test]
+        fn the_log_is_never_larger_than_its_limit() {
+            // 20 MB, then a last line.
+            let host =
+                Host::new("head -c 20000000 /dev/zero | tr '\\0' 'x' | fold -w 99; echo last");
+            let run = host.action("Run");
+            assert_eq!(host.act(&run), QuickActionResult::Started);
+            let end = host.wait_for_end(&run.item).message.unwrap();
+            assert!(end.starts_with("succeeded after "), "{end}");
+            let folder = host
+                .dir
+                .path(&format!(".local/state/pilotlight/tasks/{}", run.item));
+            let log = wait_for(|| match host.act(&host.action("Log")) {
+                QuickActionResult::Text(text) if text.ends_with("last") => Some(text),
+                _ => None,
+            });
+            assert_eq!(log.lines().count(), 100);
+            let files = std::fs::read_dir(folder).unwrap();
+            let size: u64 = files.map(|f| f.unwrap().metadata().unwrap().len()).sum();
+            assert!(size < 13_000_000, "{size}");
+        }
+
+        #[test]
+        fn lists_only_approved_projects_and_never_runs_one_with_a_dev_container() {
+            let host = Host::new("echo a");
+            host.define("inside", "echo b");
+            std::fs::create_dir_all(host.dir.path("code/inside/.devcontainer")).unwrap();
+            host.define("nested/web", "echo c");
+            let elsewhere = host.dir.path("other/.vscode");
+            std::fs::create_dir_all(&elsewhere).unwrap();
+            std::fs::copy(
+                host.dir.path("code/my app/.vscode/tasks.json"),
+                format!("{elsewhere}/tasks.json"),
+            )
+            .unwrap();
+            let rows: Vec<_> = host
+                .items()
+                .into_iter()
+                .map(|i| (i.group.unwrap(), i.detail, i.actions.len()))
+                .collect();
+            let expected = [
+                ("~/code/inside", DEV_CONTAINER, 0),
+                ("~/code/my app", "not run yet", 1),
+            ];
+            assert_eq!(rows, expected.map(|(a, b, c)| (a.into(), b.into(), c)));
+
+            // Also if the dev container is new, or above the project folder.
+            let run = host.action_of("~/code/my app");
+            std::fs::write(host.dir.path("code/.devcontainer.json"), "{}").unwrap();
+            assert!(matches!(host.act(&run), QuickActionResult::Failed(_)));
+            assert!(host.items().iter().all(|i| i.actions.is_empty()));
+        }
+
+        impl Host {
+            fn action_of(&self, group: &str) -> QuickAction {
+                let item = self
+                    .items()
+                    .into_iter()
+                    .find(|i| i.group.as_deref() == Some(group));
+                item.unwrap().actions.remove(0)
+            }
+        }
+    }
+}

@@ -50,6 +50,15 @@ final class AppModel {
     /// By host id: the current read of the quick actions. An older one no longer counts.
     private(set) var actionReads: [String: UUID] = [:]
 
+    /// By host id, then by the action's `item`: the titles of the tasks started here, to tell how they end.
+    /// Kept, because a build can outlast the app.
+    @ObservationIgnored private var startedTasks =
+        UserDefaults.standard.dictionary(forKey: startedTasksKey) as? [String: [String: String]] ?? [:]
+    {
+        didSet { UserDefaults.standard.set(startedTasks, forKey: startedTasksKey) }
+    }
+    @ObservationIgnored private var taskCheck: Task<Void, Never>?
+
     nonisolated static let folder = URL.applicationSupportDirectory.appending(path: "Pilotlight").path
     nonisolated static let sshFolder = folder + "/ssh"
     private nonisolated static let settingsFile = folder + "/settings.json"
@@ -111,6 +120,7 @@ final class AppModel {
         Task {
             publicKey = await inBackground { try ensureSshKey(folder: Self.sshFolder) }
         }
+        followTasks()
         // Also calls once at the start, which begins the first checks.
         network.pathUpdateHandler = { [weak self] _ in
             Task { @MainActor in self?.restartChecks(after: .seconds(1)) }
@@ -194,11 +204,65 @@ final class AppModel {
             let result = await inBackground {
                 runQuickAction(sshFolder: Self.sshFolder, host: host, route: route, action: action)
             }
-            if let result = try? result.get(), result != .done {
+            if let result = try? result.get(), result != .done, result != .started {
                 actionResults[id] = ActionResult(action: action, result: result)
+            }
+            if case .success(.started) = result {
+                follow(action, on: id)
+                Task { try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) }
             }
             runningActions[id] = nil
             await refreshActions(of: settings.hosts.first { $0.id == id } ?? host)
+            // The connection was lost, but the task runs.
+            if case .success(.unknown) = result, action.command != nil, isActive(action.item, on: id) {
+                follow(action, on: id)
+            }
+        }
+    }
+
+    private func isActive(_ item: String, on id: String) -> Bool {
+        (quickActions[id] ?? []).contains {
+            guard case .items(let items) = $0.content else { return false }
+            return items.contains { $0.id == item && $0.isActive }
+        }
+    }
+
+    /// To tell the user how this task ends.
+    private func follow(_ action: QuickAction, on id: String) {
+        startedTasks[id, default: [:]][action.item] = action.title
+        followTasks()
+    }
+
+    /// Over SSH, but only while a task runs that was started here. While its host does not answer, it waits.
+    private func followTasks() {
+        guard taskCheck == nil, !startedTasks.isEmpty else { return }
+        taskCheck = Task {
+            var pause = 15
+            while !startedTasks.isEmpty {
+                try? await Task.sleep(for: .seconds(pause))
+                // A dev server can run for days.
+                pause = min(pause + 5, 60)
+                for (id, tasks) in startedTasks {
+                    guard let host = settings.hosts.first(where: { $0.id == id }), host.sshName != nil else {
+                        // With broken settings, the host may still be there.
+                        if loadError == nil { startedTasks[id] = nil }
+                        continue
+                    }
+                    guard let route = actionRoute(of: host) else { continue }
+                    let items = Array(tasks.keys)
+                    let read = await inBackground {
+                        try readTaskEnds(sshFolder: Self.sshFolder, host: host, route: route, items: items)
+                    }
+                    guard let ends = try? read.get(), !ends.isEmpty else { continue }
+                    for end in ends {
+                        startedTasks[id]?[end.item] = nil
+                        if let message = end.message { notify("\(tasks[end.item] ?? "Task") on \(host.name)", message) }
+                    }
+                    if startedTasks[id]?.isEmpty == true { startedTasks[id] = nil }
+                    if mainWindowInFront, quickActions[id] != nil { await refreshActions(of: host) }
+                }
+            }
+            taskCheck = nil
         }
     }
 
@@ -377,6 +441,8 @@ final class AppModel {
         }
     }
 }
+
+private let startedTasksKey = "startedTasks"
 
 /// Tailscale may need a moment after a change, so look again soon at first.
 private let firstPauses: [Duration] = [.seconds(2), .seconds(5), .seconds(10)]
