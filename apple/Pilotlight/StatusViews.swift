@@ -825,20 +825,26 @@ struct QuickActionsView: View {
         VStack(alignment: .leading, spacing: 12) {
             header
             if let ended = model.actionResults[host.id], let problem = ended.problem {
-                HStack {
-                    Label(problem, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.red)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    // Red only for the mark: red text is hard to read.
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red).accessibilityHidden(true)
+                    Text(problem)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer()
                     Button("OK") { model.dismissActionResult(host.id) }
                 }
+                .accessibilityElement(children: .contain)
                 .panel()
             }
             if let sections = model.quickActions[host.id] {
                 ForEach(sections, id: \.title) { panel(for: $0) }
             } else {
-                Text(missing).foregroundStyle(.secondary).panel()
+                HStack(spacing: 8) {
+                    if isReading { ProgressView().controlSize(.small) }
+                    Text(missing).foregroundStyle(.secondary)
+                }
+                .panel()
             }
         }
     }
@@ -867,7 +873,8 @@ struct QuickActionsView: View {
             }
             .buttonStyle(.borderless)
             .disabled(isBusy || model.actionRoute(of: host) == nil)
-            .help("Refresh")
+            .keyboardShortcut("r")
+            .help("Refresh (⌘R)")
             .accessibilityLabel("Refresh the quick actions")
         }
     }
@@ -899,6 +906,9 @@ struct QuickActionsView: View {
         }
         .panel()
     }
+
+    /// The first read: no list yet, but the host answers.
+    private var isReading: Bool { model.statuses[host.id] != nil && model.actionRoute(of: host) != nil }
 
     /// Why there is no list.
     private var missing: String {
@@ -1003,7 +1013,8 @@ struct QuickActionsView: View {
             }
         } label: {
             if let symbol = action.symbol {
-                Image(systemName: symbol).frame(width: 16)
+                // All the same size, so that the buttons of the rows line up.
+                Image(systemName: symbol).frame(width: 16, height: 16)
             } else {
                 Text(action.label)
             }
@@ -1020,6 +1031,7 @@ extension QuickAction {
         case "Start", "Run": "play.fill"
         case "Stop": "stop.fill"
         case "Restart": "arrow.triangle.2.circlepath"
+        case "Log": "doc.plaintext"
         default: nil
         }
     }
