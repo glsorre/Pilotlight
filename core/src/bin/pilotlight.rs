@@ -117,7 +117,7 @@ fn vscode(settings: &AppSettings, host: &HostSettings) {
     let home = is_home(&check_all(settings));
     println!("home LAN: {}", if home { "yes" } else { "not confirmed" });
 
-    let editors = EditorWatch::new().look(true);
+    let editors = EditorWatch::new(None).look(true, home).editors;
     for state in &editors {
         let e = &state.editor;
         println!("{} {} ({})", e.name, e.version, e.commit);

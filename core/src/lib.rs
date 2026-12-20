@@ -4,6 +4,7 @@ pub mod config;
 pub mod host_agent;
 pub mod host_watch;
 pub mod relay;
+pub mod reminders;
 pub mod server_builds;
 pub mod settings;
 #[cfg(target_os = "linux")]

@@ -158,6 +158,16 @@ For the cases with an update: set `update.mode` to `manual` and keep an older VS
 | No VS Code in `/Applications` | "VS Code not found in Applications" | not tested |
 | Stop the host agent | "unknown: host agent not reachable" | not tested |
 
+### Reminder
+
+| Case | Expected | Result |
+|---|---|---|
+| Away, press "Remind me at home" for the first time | macOS asks to allow notifications, then "Reminder set" | not tested |
+| Quit and reopen the app away, then come home | "Reminder set" after the restart, then exactly one notification within about a minute of coming home | not tested |
+| Set it, update VS Code while away, then come home | no notification | not tested |
+| Set it, press Cancel, then come home | no notification | not tested |
+| Notifications not allowed | a message to allow them, and no reminder | not tested |
+
 ## Sandbox (issue #2)
 
 Command: `spike/sandbox-check/run.sh`.

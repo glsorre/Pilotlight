@@ -24,6 +24,10 @@ final class AppModel {
     private(set) var builds: [String: [EditorBuilds]] = [:]
     /// VS Code on this Mac. Nil = not looked yet.
     private(set) var editors: [EditorState]?
+    /// `quality` of each editor with a reminder to update at home.
+    private(set) var reminders: Set<String> = []
+    /// Why a reminder could not be set.
+    private(set) var reminderError: String?
     private(set) var publicKey: Result<String, any Error>?
 
     nonisolated static let folder = URL.applicationSupportDirectory.appending(path: "Pilotlight").path
@@ -44,8 +48,8 @@ final class AppModel {
     @ObservationIgnored private var links: [String: UUID] = [:]
     @ObservationIgnored private var relayCheck: Task<Void, Never>?
     @ObservationIgnored private var editorCheck: Task<Void, Never>?
-    /// It remembers when it last asked for updates.
-    @ObservationIgnored private let editorWatch = EditorWatch()
+    /// It remembers the reminders, and when it last asked for updates.
+    @ObservationIgnored private let editorWatch = EditorWatch(stateFile: AppModel.folder + "/state.json")
     @ObservationIgnored private let network = NWPathMonitor()
 
     var primaryHost: HostSettings? {
@@ -83,6 +87,7 @@ final class AppModel {
         } catch {
             loadError = message(of: error)
         }
+        reminders = Set(editorWatch.reminders())
         Task {
             publicKey = await inBackground { try ensureSshKey(folder: Self.sshFolder) }
         }
@@ -128,6 +133,31 @@ final class AppModel {
                 }
             }
         }
+    }
+
+    /// A reminder that macOS does not show would be lost without a word, so it needs the permission.
+    func remindAtHome(_ quality: String) {
+        Task {
+            let center = UNUserNotificationCenter.current()
+            let allowed = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
+            if allowed {
+                setReminder(quality, on: true)
+            } else {
+                reminderError = "Allow notifications for Pilotlight in System Settings to get a reminder."
+            }
+        }
+    }
+
+    func cancelReminder(_ quality: String) { setReminder(quality, on: false) }
+
+    private func setReminder(_ quality: String, on: Bool) {
+        do {
+            try editorWatch.setReminder(quality: quality, on: on)
+            reminderError = nil
+        } catch {
+            reminderError = message(of: error)
+        }
+        reminders = Set(editorWatch.reminders())
     }
 
     /// Cancels a running wake, or dismisses its result.
@@ -180,9 +210,13 @@ final class AppModel {
             while !Task.isCancelled {
                 let changed = networkChanged
                 networkChanged = false
-                let result = await inBackground { watch.look(networkChanged: changed) }
+                let atHome = self?.isHome == true
+                let look = try? await inBackground { watch.look(networkChanged: changed, isHome: atHome) }.get()
+                // Also if this check was cancelled: their reminders are already gone.
+                look?.notices.forEach { notify($0.title, $0.text) }
                 guard !Task.isCancelled, let self else { return }
-                editors = try? result.get()
+                editors = look?.editors
+                reminders = Set(watch.reminders())
                 try? await Task.sleep(for: .seconds(30))
             }
         }

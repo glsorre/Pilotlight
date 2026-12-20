@@ -1,7 +1,9 @@
 //! VS Code on the Mac against the server builds on the hosts: what the next connection needs, and
 //! whether updating now is a bad moment. Only reads: never changes VS Code or its settings.
 
+use crate::reminders::Reminders;
 use crate::server_builds::{is_commit, Builds, EditorBuilds, EditorKind, EDITORS};
+use crate::CoreError;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -56,11 +58,27 @@ pub struct UpdateWarning {
     pub advice: String,
 }
 
+/// A notification to show now.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Notice {
+    pub title: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Look {
+    pub editors: Vec<EditorState>,
+    /// From reminders, which are now gone.
+    pub notices: Vec<Notice>,
+}
+
 /// Knows the editors on this Mac and their updates, and asks the update endpoint only when due.
+/// Keeps the reminders to update at home.
 #[derive(Default, uniffi::Object)]
 pub struct EditorWatch {
     /// By `Editor::quality`.
     checks: Mutex<HashMap<String, Check>>,
+    reminders: Reminders,
 }
 
 /// The last check for updates.
@@ -92,13 +110,29 @@ impl Check {
 #[uniffi::export]
 impl EditorWatch {
     #[uniffi::constructor]
-    pub fn new() -> Arc<EditorWatch> {
-        Arc::default()
+    /// `state_file` keeps the reminders. None = they are not kept.
+    pub fn new(state_file: Option<String>) -> Arc<EditorWatch> {
+        Arc::new(EditorWatch {
+            checks: Mutex::default(),
+            reminders: Reminders::load(state_file),
+        })
     }
 
-    /// Cheap unless a check is due, so call it often, but off the main thread.
-    pub fn look(&self, network_changed: bool) -> Vec<EditorState> {
-        self.look_at(editors(), network_changed, SystemTime::now(), fetch_update)
+    /// Cheap unless a check is due, so call it often, but off the main thread. `is_home`: proved,
+    /// not assumed.
+    pub fn look(&self, network_changed: bool, is_home: bool) -> Look {
+        let now = SystemTime::now();
+        self.look_at(editors(), network_changed, is_home, now, fetch_update)
+    }
+
+    /// `Editor::quality` of each editor with a reminder.
+    pub fn reminders(&self) -> Vec<String> {
+        self.reminders.all()
+    }
+
+    /// One notification the next time the Mac is home, if there is still an update then.
+    pub fn set_reminder(&self, quality: String, on: bool) -> Result<(), CoreError> {
+        Ok(self.reminders.set(&quality, on)?)
     }
 }
 
@@ -107,16 +141,22 @@ impl EditorWatch {
         &self,
         editors: Vec<Editor>,
         network_changed: bool,
+        is_home: bool,
         now: SystemTime,
         fetch: impl Fn(&Editor) -> Result<Option<Update>, String>,
-    ) -> Vec<EditorState> {
+    ) -> Look {
+        let mut notices = Vec::new();
         let mut checks = self.checks.lock().unwrap();
         for check in checks.values_mut() {
             check.network_changed |= network_changed;
         }
         let state = |editor: Editor| {
-            let last = checks.get(&editor.quality);
-            if last.is_none_or(|c| c.is_due(&editor.commit, now)) {
+            let remind = is_home && self.reminders.has(&editor.quality);
+            let is_due = |c: &Check| {
+                // The last answer may be hours old. A failed check waits as usual.
+                c.is_due(&editor.commit, now) || (remind && c.result.is_ok())
+            };
+            if checks.get(&editor.quality).is_none_or(is_due) {
                 let check = Check {
                     at: now,
                     commit: editor.commit.clone(),
@@ -129,14 +169,24 @@ impl EditorWatch {
                 Ok(update) => (update.clone(), None),
                 Err(e) => (None, Some(e.clone())),
             };
+            // Installed since the check.
+            let update = update.filter(|u| u.commit != editor.commit);
+            // Without an answer, the reminder stays. It goes before the notification shows, so
+            // that it cannot show twice. False = cancelled in the meantime.
+            if remind && error.is_none() && self.reminders.take(&editor.quality) {
+                notices.extend(update.as_ref().map(|u| Notice {
+                    title: format!("{} {} is available", editor.name, u.version),
+                    text: "You are home, so this is a good time to update.".into(),
+                }));
+            }
             EditorState {
-                // Installed since the check.
-                update: update.filter(|u| u.commit != editor.commit),
+                update,
                 error,
                 editor,
             }
         };
-        editors.into_iter().map(state).collect()
+        let editors = editors.into_iter().map(state).collect();
+        Look { editors, notices }
     }
 }
 
@@ -403,11 +453,11 @@ mod tests {
         let look = |minutes: u64, commit: &str, changed: bool, answer: Result<_, String>| {
             asked.set(0);
             let now = start + Duration::from_secs(minutes * 60);
-            let state = watch.look_at(vec![editor(0, commit)], changed, now, |_| {
+            let state = watch.look_at(vec![editor(0, commit)], changed, false, now, |_| {
                 asked.set(asked.get() + 1);
                 answer.clone()
             });
-            (asked.get(), state[0].clone())
+            (asked.get(), state.editors[0].clone())
         };
         let pending = || Ok(Some(update(B)));
         let failed = || Err("offline".to_string());
@@ -431,6 +481,47 @@ mod tests {
         assert_eq!(look(424, A, false, pending()).0, 1, "six hours");
         let (count, state) = look(425, B, false, pending());
         assert_eq!((count, state.update), (0, None), "the update is installed");
+    }
+
+    #[test]
+    fn reminds_once_at_home_if_there_is_still_an_update() {
+        let watch = EditorWatch::default();
+        let asked = Cell::new(0);
+        let start = SystemTime::now();
+        // Returns the notices, and how often it asked.
+        let look = |minutes: u64, commit: &str, is_home: bool, answer: Result<_, String>| {
+            asked.set(0);
+            let now = start + Duration::from_secs(minutes * 60);
+            let look = watch.look_at(vec![editor(0, commit)], false, is_home, now, |_| {
+                asked.set(asked.get() + 1);
+                answer.clone()
+            });
+            (look.notices, asked.get())
+        };
+        let pending = || Ok(Some(update(B)));
+        let set = |on| watch.set_reminder("stable".into(), on).unwrap();
+
+        assert_eq!(look(0, A, true, pending()), (vec![], 1), "no reminder");
+        set(true);
+        assert_eq!(look(1, A, false, pending()), (vec![], 0), "away");
+        // Asks again, although the last check was a minute ago.
+        assert_eq!(look(2, A, true, Err("offline".into())), (vec![], 1));
+        assert_eq!(look(3, A, true, pending()), (vec![], 0), "waits");
+        assert_eq!(watch.reminders(), ["stable"], "stays after a failure");
+        let (notices, count) = look(13, A, true, pending());
+        assert_eq!((notices.len(), count), (1, 1));
+        assert_eq!(notices[0].title, "VS Code 1.151.1 is available");
+        assert_eq!(watch.reminders(), [""; 0]);
+        assert_eq!(look(14, A, true, pending()), (vec![], 0), "only once");
+
+        // Updated while away.
+        set(true);
+        assert_eq!(look(15, B, true, Ok(None)), (vec![], 1));
+        assert_eq!(watch.reminders(), [""; 0]);
+
+        set(true);
+        set(false);
+        assert_eq!(look(16, A, true, pending()).0, []);
     }
 
     #[test]
