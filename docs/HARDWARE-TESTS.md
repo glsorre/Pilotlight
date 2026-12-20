@@ -299,7 +299,7 @@ Afterwards: `netbird down` on both, `sudo tailscale up` on the host, and start T
 
 ### Sandbox
 
-Command, on the Mac: `spike/sandbox-check/netbird.sh HOST 22`. Only "host in the JSON" proves that NetBird's service answers: `netbird status` can also succeed without a login.
+Command, on the Mac: `spike/sandbox-check/netbird.sh HOST 22`. Only "host in the JSON" proves that NetBird's service answers: `netbird status` can also succeed without a login. If `--json` fails, the last two checks print nothing: write "not reached".
 
 | Check | No sandbox | Sandbox |
 |---|---|---|
@@ -321,7 +321,7 @@ Command: `spike/sandbox-check/netbird-watch.pl example HOST`. It replaces names 
 
 ### How long a sleeping host shows as connected
 
-Command: `spike/sandbox-check/netbird-watch.pl watch HOST 22`. Wait until it says "answers", suspend the host, and leave it running until the state is no longer `Connected`, or for 10 minutes. That line says how long the host was shown as connected after its last answer, to within a few seconds.
+Command: `spike/sandbox-check/netbird-watch.pl watch HOST 22`. Wait until it says "answers", suspend the host, and leave it running until the state is no longer `Connected`, or for 10 minutes. Each "NO ANSWER" line gives the seconds since the last answer, so the last one with `Connected` is the result, to within about 30 seconds.
 
 | Case | Result |
 |---|---|

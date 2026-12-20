@@ -2,8 +2,8 @@
 # Issue #34. What NetBird says about one host, with placeholders for names and addresses. Throwaway.
 # Usage: spike/sandbox-check/netbird-watch.pl example <host name or NetBird IP>
 #        spike/sandbox-check/netbird-watch.pl watch <host name or NetBird IP> <port that answers>
-# `example` prints its part of `netbird status --json` once. `watch` prints a line at each change, and
-# how long NetBird shows the host as connected after its last answer. Stop it with Ctrl+C.
+# `example` prints its part of `netbird status --json` once. `watch` prints a line at each change, with
+# the seconds since the last answer. Stop it with Ctrl+C.
 use strict;
 use warnings;
 use Errno qw(ECONNREFUSED);
@@ -18,7 +18,7 @@ my $netbird = $ENV{NETBIRD} || 'netbird';
 my $ok = defined $name && ($mode eq 'example' ? @ARGV == 2 : $mode eq 'watch' && @ARGV == 3);
 die "Usage: $0 example <host> | watch <host> <port>\n" unless $ok;
 
-# The host's part of the status, or undef with the reason.
+# The host's part of the status and the state of NetBird itself, or undef with the reason.
 sub peer {
     my $text = '';
     my $pid = open my $out, '-|', $netbird, 'status', '--json' or return undef, "cannot run $netbird";
@@ -36,7 +36,7 @@ sub peer {
     my $all = eval { decode_json($text) } or return undef, 'no JSON from netbird status';
     for my $p (@{ $all->{peers}{details} || [] }) {
         my $host = lc($p->{fqdn} // '');
-        return $p if $host eq lc $name || index($host, lc "$name.") == 0 || ($p->{netbirdIp} // '') eq $name;
+        return ($p, $all->{daemonStatus}) if $host eq lc $name || index($host, lc "$name.") == 0 || ($p->{netbirdIp} // '') eq $name;
     }
     return undef, 'host not listed; NetBird says ' . ($all->{daemonStatus} // 'nothing');
 }
@@ -44,7 +44,8 @@ sub peer {
 # The kind of an address, with its port: never the address itself.
 sub kind {
     my ($address) = @_;
-    return $address // '' unless ($address // '') =~ /^\[?(.+?)\]?:(\d+)$/;
+    return '' unless $address;
+    return 'UNKNOWN' unless $address =~ /^\[?(.+?)\]?:(\d+)$/;
     my ($ip, $p) = ($1, $2);
     return 'IPV6' . ($ip =~ /^fe80/i ? '_LINK_LOCAL' : $ip =~ /^f[cd]/i ? '_PRIVATE' : '') . ":$p" if $ip =~ /:/;
     my ($a, $b) = split /\./, $ip;
@@ -76,17 +77,12 @@ if ($mode eq 'example') {
     my ($p, $why) = peer();
     die "$why\n" unless $p;
     my ($local, $remote) = endpoints($p);
-    my %shown = (%$p, fqdn => 'HOST.DOMAIN', netbirdIp => 'HOST_IP', publicKey => 'KEY',
-        iceCandidateEndpoint => { local => $local, remote => $remote });
-    $shown{netbirdIpv6} = 'HOST_IPV6' if $shown{netbirdIpv6};
-    $shown{relayAddress} = 'RELAY' if $shown{relayAddress};
-    $shown{networks} = ['NETWORK'] if @{ $shown{networks} || [] };
-    # A field that this script does not know could hold a name or an address.
-    my %known = map { $_ => 1 } qw(fqdn netbirdIp netbirdIpv6 publicKey status lastStatusUpdate connectionType
-        iceCandidateType iceCandidateEndpoint relayAddress lastWireguardHandshake transferReceived transferSent
-        latency quantumResistance networks);
-    $shown{$_} = 'NOT SHOWN' for grep { !$known{$_} } keys %shown;
-    print JSON::PP->new->pretty->canonical->encode(\%shown);
+    # Every other field shows only its name: it could hold a name or an address.
+    my %shown = map { $_ => 'NOT SHOWN' } keys %$p;
+    $shown{$_} = $p->{$_} for grep { exists $p->{$_} } qw(status lastStatusUpdate connectionType iceCandidateType
+        lastWireguardHandshake transferReceived transferSent latency quantumResistance);
+    $shown{iceCandidateEndpoint} = { local => $local, remote => $remote };
+    print JSON::PP->new->pretty->canonical->encode({ daemonStatus => $why, host => \%shown });
     exit;
 }
 
@@ -101,11 +97,11 @@ while (1) {
             $answers ? 'answers' : 'NO ANSWER';
         my $age = age($p->{lastWireguardHandshake});
         $extra = defined $age ? "; last handshake ${age} s ago" : '; no handshake';
+        $extra .= '; ' . (time - $answered) . ' s since the last answer' if !$answers && defined $answered;
         my $connected = $p->{status} eq 'Connected';
         if ($was_connected && !$connected) {
-            $extra .= defined $answered
-                ? '; was shown as connected for ' . (time - $answered) . ' s after the last answer'
-                : '; never answered on this port';
+            $extra .= '; no longer shown as connected';
+            $extra .= '; never answered on this port' unless defined $answered;
         }
         $was_connected = $connected;
     }

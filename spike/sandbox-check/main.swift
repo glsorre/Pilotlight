@@ -60,7 +60,8 @@ func run(_ name: String, _ path: String, _ arguments: [String], showOutput: Bool
     return ok ? text : nil
 }
 
-/// Issue #34. Arguments: <netbird path> <host name or NetBird IP> <port>. Shows no names or addresses.
+/// Issue #34. Arguments: <netbird path> <host name or NetBird IP> <port>. Its output names no
+/// host, but a failed command shows NetBird's own message.
 func netbird(_ a: [String]) {
     guard a.count == 3 else { return report("netbird", false, "wrong arguments: see netbird.sh") }
     run("netbird status --detail", a[0], ["status", "--detail"], showOutput: false)

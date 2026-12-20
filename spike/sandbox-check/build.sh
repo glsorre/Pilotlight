@@ -1,4 +1,4 @@
-# Sourced by run.sh and own-key.sh. Builds the check with and without the sandbox.
+# Sourced by run.sh, own-key.sh and netbird.sh. Builds the check with and without the sandbox.
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 out=$(mktemp -d)
 app=$out/SandboxCheck.app
