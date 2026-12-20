@@ -97,8 +97,6 @@ As [on Linux](README.md#vitals), with these differences:
 - Temperature may show as "Chip", because newer Macs do not tell which part of the chip a sensor is in.
 - Coding agents count only under the account that the agent runs as, and not in containers.
 
-GPU, temperature, disk and coding agents are not compared on a real Mac yet.
-
 ## Change or update it
 
 - After a change to the config: `sudo launchctl kickstart -k system/studio.flatlock.pilotlight.host-agent`.
