@@ -5,22 +5,35 @@ use serde::{Deserialize, Serialize};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
-struct Editor {
+/// An editor that Pilotlight supports.
+pub(crate) struct EditorKind {
+    /// For the user.
+    pub name: &'static str,
+    /// Without `.app`.
+    pub mac_app: &'static str,
+    /// In `/usr/share`.
+    pub linux_folder: &'static str,
     /// `quality` in the editor's product.json.
-    quality: &'static str,
+    pub quality: &'static str,
     /// In the home folder. Without the dot, also in the Dev Containers volume.
     folder: &'static str,
     /// Remote SSH puts it before the commit.
     prefix: &'static str,
 }
 
-const EDITORS: [Editor; 2] = [
-    Editor {
+pub(crate) const EDITORS: [EditorKind; 2] = [
+    EditorKind {
+        name: "VS Code",
+        mac_app: "Visual Studio Code",
+        linux_folder: "code",
         quality: "stable",
         folder: ".vscode-server",
         prefix: "Stable-",
     },
-    Editor {
+    EditorKind {
+        name: "VS Code Insiders",
+        mac_app: "Visual Studio Code - Insiders",
+        linux_folder: "code-insiders",
         quality: "insider",
         folder: ".vscode-server-insiders",
         prefix: "Insiders-",
@@ -28,7 +41,7 @@ const EDITORS: [Editor; 2] = [
 ];
 
 /// The builds of one editor.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
 pub struct EditorBuilds {
     /// `quality` in the editor's product.json.
     pub editor: String,
@@ -36,7 +49,7 @@ pub struct EditorBuilds {
     pub containers: Builds,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum Builds {
     /// Commits. Empty = none is installed.
@@ -62,7 +75,7 @@ impl Folders {
     }
 
     pub fn read(&self) -> Vec<EditorBuilds> {
-        let builds = |e: &Editor| EditorBuilds {
+        let builds = |e: &EditorKind| EditorBuilds {
             editor: e.quality.into(),
             ssh: self.ssh(e),
             containers: self.containers(e),
@@ -70,7 +83,7 @@ impl Folders {
         EDITORS.iter().map(builds).collect()
     }
 
-    fn ssh(&self, editor: &Editor) -> Builds {
+    fn ssh(&self, editor: &EditorKind) -> Builds {
         let server = self.home.join(editor.folder);
         let mut found = Vec::new();
         // The newer layout, then the older one.
@@ -84,7 +97,7 @@ impl Folders {
     }
 
     /// Dev Containers keep the server in a volume called `vscode`.
-    fn containers(&self, editor: &Editor) -> Builds {
+    fn containers(&self, editor: &EditorKind) -> Builds {
         let rootless = self.home.join(".local/share");
         let engines = [
             ("Docker", rootless.join("docker")),

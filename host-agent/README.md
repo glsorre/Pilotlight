@@ -108,7 +108,7 @@ cargo run --bin pilotlight -- agent laptop
 
 ## Server builds
 
-The agent reports the builds that Remote SSH and Dev Containers installed for VS Code and VS Code Insiders. It reads only folder names, every 30 seconds while a Mac is connected. The app does not show them yet. To see them, run this in the Mac's checkout. The host needs `agent_port` and `lan_address` in `pilotlight.json`:
+The agent reports the builds that Remote SSH and Dev Containers installed for VS Code and VS Code Insiders. It reads only folder names, every 30 seconds while a Mac is connected. The app compares them with VS Code on the Mac and shows the result in the main window. The command line shows the same, in the Mac's checkout with `agent_port` set as in step 6:
 
 ```sh
 cargo run --bin pilotlight -- vscode laptop

@@ -298,7 +298,8 @@ pub(crate) fn greet(address: &str) -> Result<(), End> {
     read_hello(&mut connect(address, SILENCE)?).map(|_| ())
 }
 
-/// Connects, and closes again once it has the server builds. The error is written for the user.
+/// Connects, and closes again once it has the server builds. Empty = the agent is too old to
+/// report them. The error is written for the user.
 pub fn server_builds(address: &str) -> Result<Vec<EditorBuilds>, String> {
     let mut reader = connect(address, SILENCE).map_err(|end| end.to_string())?;
     read_hello(&mut reader).map_err(|end| end.to_string())?;
@@ -306,9 +307,7 @@ pub fn server_builds(address: &str) -> Result<Vec<EditorBuilds>, String> {
         match next_message(&mut reader) {
             Ok(Some(Message::ServerBuilds { editors })) => return Ok(editors),
             // The builds come before the first heartbeat.
-            Ok(Some(Message::Heartbeat)) => {
-                return Err("Update the host agent: it does not report server builds.".into())
-            }
+            Ok(Some(Message::Heartbeat)) => return Ok(Vec::new()),
             Ok(Some(Message::Sleep)) => return Err(End::Sleep.to_string()),
             Ok(Some(_)) => {}
             Ok(None) => return Err(End::Lost("the host agent closed it".into()).to_string()),
@@ -539,7 +538,7 @@ mod tests {
     }
 
     #[test]
-    fn an_old_agent_without_server_builds_is_named() {
+    fn an_old_agent_has_no_server_builds() {
         let text = "{\"type\":\"hello\",\"protocol\":1}\n{\"type\":\"heartbeat\"}\n";
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap().to_string();
@@ -548,8 +547,7 @@ mod tests {
             stream.write_all(text.as_bytes()).unwrap();
             stream
         });
-        let e = server_builds(&address).unwrap_err();
-        assert!(e.contains("Update the host agent"), "{e}");
+        assert_eq!(server_builds(&address), Ok(vec![]));
         drop(fake.join());
     }
 

@@ -1,149 +1,521 @@
-//! VS Code update timing spike (AGENTS.md §2.3). Read-only: never touches the server binary.
-//! Throwaway code.
+//! VS Code on the Mac against the server builds on the hosts: what the next connection needs, and
+//! whether updating now is a bad moment. Only reads: never changes VS Code or its settings.
 
-use crate::server_builds::is_commit;
-use std::net::{TcpStream, ToSocketAddrs};
-use std::process::Command;
-use std::time::Duration;
+use crate::server_builds::{is_commit, Builds, EditorBuilds, EditorKind, EDITORS};
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
-pub const DEFAULT_APP: &str = if cfg!(target_os = "macos") {
-    "/Applications/Visual Studio Code.app/Contents/Resources/app"
-} else {
-    "/usr/share/code/resources/app"
-};
+const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+/// After a network change or a VS Code update.
+const CHECK_AT_MOST_EVERY: Duration = Duration::from_secs(60 * 60);
+/// After a failed check, unless the network changes first.
+const TRY_AGAIN: Duration = Duration::from_secs(10 * 60);
+const NOT_REACHABLE: &str = "VS Code Server: unknown: host agent not reachable";
 
-// shortcut: Linux assumed x64, add arm64 if a Linux client on ARM shows up.
-const PLATFORM: &str = if cfg!(target_os = "macos") {
-    "darwin-universal"
-} else {
-    "linux-x64"
-};
-
-/// shortcut: string search for a flat `"key": "value"`, not a JSON parser; fine for product.json fields.
-pub fn json_str(text: &str, key: &str) -> Option<String> {
-    let needle = format!("\"{key}\"");
-    text.match_indices(&needle).find_map(|(i, _)| {
-        let rest = text[i + needle.len()..].trim_start().strip_prefix(':')?;
-        let rest = rest.trim_start().strip_prefix('"')?;
-        Some(rest[..rest.find('"')?].to_string())
-    })
-}
-
-#[derive(Debug)]
-pub struct LocalBuild {
+/// A VS Code on this Mac.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Editor {
+    /// For the user.
+    pub name: String,
+    /// `stable` or `insider`, as in `EditorBuilds`.
+    pub quality: String,
     pub version: String,
     pub commit: String,
-    pub quality: String,
-    pub update_url: String,
 }
 
-pub fn local_build(app: &str) -> Result<LocalBuild, String> {
-    let read = |f: &str| {
-        let p = format!("{app}/{f}");
-        std::fs::read_to_string(&p).map_err(|e| format!("{p}: {e}"))
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Update {
+    pub version: String,
+    pub commit: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EditorState {
+    pub editor: Editor,
+    /// Exists, but is not installed on this Mac. It may not be downloaded yet.
+    pub update: Option<Update>,
+    /// Why the last check for updates failed.
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct HostBuilds {
+    pub host: String,
+    /// None = its agent is not connected.
+    pub builds: Option<Vec<EditorBuilds>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct UpdateWarning {
+    /// `Editor::quality`
+    pub quality: String,
+    pub text: String,
+    pub advice: String,
+}
+
+/// Knows the editors on this Mac and their updates, and asks the update endpoint only when due.
+#[derive(Default, uniffi::Object)]
+pub struct EditorWatch {
+    /// By `Editor::quality`.
+    checks: Mutex<HashMap<String, Check>>,
+}
+
+/// The last check for updates.
+struct Check {
+    at: SystemTime,
+    /// The editor's commit at that time.
+    commit: String,
+    result: Result<Option<Update>, String>,
+    /// The network changed since.
+    network_changed: bool,
+}
+
+impl Check {
+    fn is_due(&self, commit: &str, now: SystemTime) -> bool {
+        // The clock went back.
+        let Ok(age) = now.duration_since(self.at) else {
+            return true;
+        };
+        match self.result {
+            Err(_) => self.network_changed || age >= TRY_AGAIN,
+            Ok(_) => {
+                let changed = self.network_changed || self.commit != commit;
+                age >= CHECK_EVERY || (changed && age >= CHECK_AT_MOST_EVERY)
+            }
+        }
+    }
+}
+
+#[uniffi::export]
+impl EditorWatch {
+    #[uniffi::constructor]
+    pub fn new() -> Arc<EditorWatch> {
+        Arc::default()
+    }
+
+    /// Cheap unless a check is due, so call it often, but off the main thread.
+    pub fn look(&self, network_changed: bool) -> Vec<EditorState> {
+        self.look_at(editors(), network_changed, SystemTime::now(), fetch_update)
+    }
+}
+
+impl EditorWatch {
+    fn look_at(
+        &self,
+        editors: Vec<Editor>,
+        network_changed: bool,
+        now: SystemTime,
+        fetch: impl Fn(&Editor) -> Result<Option<Update>, String>,
+    ) -> Vec<EditorState> {
+        let mut checks = self.checks.lock().unwrap();
+        for check in checks.values_mut() {
+            check.network_changed |= network_changed;
+        }
+        let state = |editor: Editor| {
+            let last = checks.get(&editor.quality);
+            if last.is_none_or(|c| c.is_due(&editor.commit, now)) {
+                let check = Check {
+                    at: now,
+                    commit: editor.commit.clone(),
+                    result: fetch(&editor),
+                    network_changed: false,
+                };
+                checks.insert(editor.quality.clone(), check);
+            }
+            let (update, error) = match &checks[&editor.quality].result {
+                Ok(update) => (update.clone(), None),
+                Err(e) => (None, Some(e.clone())),
+            };
+            EditorState {
+                // Installed since the check.
+                update: update.filter(|u| u.commit != editor.commit),
+                error,
+                editor,
+            }
+        };
+        editors.into_iter().map(state).collect()
+    }
+}
+
+/// Each supported editor in its usual place.
+fn editors() -> Vec<Editor> {
+    let found = |kind: &EditorKind| {
+        let folder = PathBuf::from(if cfg!(target_os = "macos") {
+            format!("/Applications/{}.app/Contents/Resources/app", kind.mac_app)
+        } else {
+            // For the command line on Linux.
+            format!("/usr/share/{}/resources/app", kind.linux_folder)
+        });
+        let read = |file| std::fs::read_to_string(folder.join(file)).ok();
+        parse_editor(kind, &read("product.json")?, &read("package.json")?)
     };
-    let (product, package) = (read("product.json")?, read("package.json")?);
-    let get = |text: &str, k: &str| json_str(text, k).ok_or(format!("{k} missing in {app}"));
-    Ok(LocalBuild {
-        version: get(&package, "version")?,
-        commit: get(&product, "commit")?,
-        quality: get(&product, "quality")?,
-        update_url: get(&product, "updateUrl")?,
+    EDITORS.iter().filter_map(found).collect()
+}
+
+fn parse_editor(kind: &EditorKind, product: &str, package: &str) -> Option<Editor> {
+    #[derive(Deserialize)]
+    struct Product {
+        commit: String,
+    }
+    #[derive(Deserialize)]
+    struct Package {
+        version: String,
+    }
+    let Product { commit } = serde_json::from_str(product).ok()?;
+    let Package { version } = serde_json::from_str(package).ok()?;
+    is_commit(&commit).then(|| Editor {
+        name: kind.name.into(),
+        quality: kind.quality.into(),
+        version,
+        commit,
     })
 }
 
-/// Asks VS Code's own update endpoint. Ok(None) = up to date, Ok(Some((version, commit))) = update exists.
-pub fn latest_update(b: &LocalBuild) -> Result<Option<(String, String)>, String> {
-    if !is_commit(&b.commit) || !b.quality.bytes().all(|c| c.is_ascii_alphanumeric()) {
-        return Err("bad commit or quality in product.json".into());
-    }
+/// Asks VS Code's own update endpoint. Ok(None) = up to date.
+#[cfg(target_os = "macos")]
+fn fetch_update(editor: &Editor) -> Result<Option<Update>, String> {
+    use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+    const LIMIT: Duration = Duration::from_secs(10);
+    const MAX_REPLY: u64 = 64 * 1024;
+
+    // Apple's own TLS: project.yml declares that the app brings no other encryption.
+    let tls = TlsConfig::builder()
+        .provider(TlsProvider::NativeTls)
+        .root_certs(RootCerts::PlatformVerifier)
+        .build();
+    let agent = ureq::Agent::config_builder()
+        .tls_config(tls)
+        .https_only(true)
+        .http_status_as_error(false)
+        .timeout_global(Some(LIMIT))
+        .build()
+        .new_agent();
     let url = format!(
-        "{}/api/update/{PLATFORM}/{}/{}",
-        b.update_url, b.quality, b.commit
+        "https://update.code.visualstudio.com/api/update/darwin-universal/{}/{}",
+        editor.quality, editor.commit
     );
-    let out = Command::new("curl")
-        .args(["-sS", "-m", "5", "-w", "\n%{http_code}", &url])
-        .output()
-        .map_err(|e| format!("cannot run curl: {e}"))?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let (body, code) = text.rsplit_once('\n').unwrap_or(("", &text));
-    match code.trim() {
-        "204" => Ok(None),
-        "200" => match (json_str(body, "productVersion"), json_str(body, "version")) {
-            (Some(v), Some(c)) if is_commit(&c) => Ok(Some((v, c))),
-            _ => Err(format!("unexpected reply from {url}")),
+    let mut reply = agent.get(&url).call().map_err(|e| e.to_string())?;
+    let body = reply.body_mut().with_config().limit(MAX_REPLY);
+    let body = body.read_to_string().map_err(|e| e.to_string())?;
+    parse_reply(reply.status().as_u16(), &body)
+}
+
+/// The app exists only on the Mac, so the other programs stay free of HTTP and TLS code.
+#[cfg(not(target_os = "macos"))]
+fn fetch_update(_: &Editor) -> Result<Option<Update>, String> {
+    Err("the update check works only on a Mac".into())
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn parse_reply(status: u16, body: &str) -> Result<Option<Update>, String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Reply {
+        product_version: String,
+        /// The commit.
+        version: String,
+    }
+    match status {
+        204 => Ok(None),
+        200 => match serde_json::from_str::<Reply>(body) {
+            Ok(r) if is_commit(&r.version) => Ok(Some(Update {
+                version: r.product_version,
+                commit: r.version,
+            })),
+            _ => Err("the update server sent an unexpected answer".into()),
         },
-        _ => Err(format!(
-            "update check failed ({}): {}",
-            code.trim(),
-            String::from_utf8_lossy(&out.stderr).trim()
-        )),
+        _ => Err(format!("the update server answered with status {status}")),
     }
 }
 
-pub fn on_home_lan(addr: &str) -> bool {
-    addr.to_socket_addrs()
-        .ok()
-        .and_then(|mut a| a.next())
-        .is_some_and(|a| TcpStream::connect_timeout(&a, Duration::from_secs(1)).is_ok())
+fn builds_of<'a>(builds: &'a [EditorBuilds], quality: &str) -> Option<&'a EditorBuilds> {
+    builds.iter().find(|b| b.editor == quality)
 }
 
-/// `servers` = None when the host could not be checked.
-pub fn warning(
-    home: bool,
-    current: &str,
-    update: Option<&str>,
-    servers: Option<&[String]>,
-) -> Option<String> {
-    let on_host = |c: &str| servers.is_some_and(|s| s.iter().any(|x| x == c));
-    if home {
-        return None;
+/// Most likely, Dev Containers are not used on this host.
+fn no_containers(builds: &EditorBuilds) -> bool {
+    matches!(&builds.containers, Builds::Known(commits) if commits.is_empty())
+}
+
+/// What to show for one host. `builds`: None = its agent is not connected.
+#[uniffi::export]
+pub fn server_lines(editors: Vec<Editor>, builds: Option<Vec<EditorBuilds>>) -> Vec<String> {
+    if editors.is_empty() {
+        return vec!["VS Code not found in Applications".into()];
     }
-    if servers.is_some() && !on_host(current) {
-        return Some("You are away. The next remote connection downloads VS Code Server for this version over this link.".into());
+    let Some(builds) = builds else {
+        return vec![NOT_REACHABLE.into()];
+    };
+    let several = editors.len() > 1;
+    let mut lines = Vec::new();
+    for editor in &editors {
+        let prefix = match several {
+            true => format!("{}, ", editor.name),
+            false => String::new(),
+        };
+        let Some(found) = builds_of(&builds, &editor.quality) else {
+            lines.push(format!(
+                "{} Server: unknown: update the host agent",
+                editor.name
+            ));
+            continue;
+        };
+        let mut line = |kind: &str, builds: &Builds| {
+            let state = match builds {
+                Builds::Known(c) if c.contains(&editor.commit) => "server ready".into(),
+                Builds::Known(_) => "server will download at the next connection".into(),
+                Builds::Unknown(reason) => format!("unknown: {reason}"),
+            };
+            lines.push(format!("{prefix}{kind}: {state}"));
+        };
+        line("Remote SSH", &found.ssh);
+        if !no_containers(found) {
+            line("Dev Containers", &found.containers);
+        }
     }
-    match update {
-        Some(c) if !on_host(c) => Some("You are away. Updating VS Code now means the next remote connection downloads a new VS Code Server (~60 MB, estimate) over this link. Wait until home, or set \"update.mode\": \"manual\".".into()),
-        _ => None,
+    lines
+}
+
+/// For a Mac that is away from home: one warning for each editor with an update that a host is
+/// not known to have the server for.
+#[uniffi::export]
+pub fn update_warnings(editors: Vec<EditorState>, hosts: Vec<HostBuilds>) -> Vec<UpdateWarning> {
+    let warning = |state: &EditorState| {
+        let (editor, update) = (&state.editor, state.update.as_ref()?);
+        let (mut will, mut may) = (Vec::new(), Vec::new());
+        for host in &hosts {
+            let builds = host.builds.as_ref();
+            match builds.and_then(|b| builds_of(b, &editor.quality)) {
+                None => may.push(host.host.as_str()),
+                Some(found) => {
+                    let mut lists = vec![&found.ssh];
+                    if !no_containers(found) {
+                        lists.push(&found.containers);
+                    }
+                    let lacks =
+                        |b: &&Builds| matches!(b, Builds::Known(c) if !c.contains(&update.commit));
+                    if lists.iter().any(lacks) {
+                        will.push(host.host.as_str());
+                    } else if lists.iter().any(|b| matches!(b, Builds::Unknown(_))) {
+                        may.push(host.host.as_str());
+                    }
+                }
+            }
+        }
+        let need = match (will.is_empty(), may.is_empty()) {
+            (true, true) => return None,
+            (false, true) => format!("to {} will need a server download", list(&will)),
+            (true, false) => format!("to {} may need a server download", list(&may)),
+            (false, false) => format!(
+                "to {} will need a server download, and to {} may need one",
+                list(&will),
+                list(&may)
+            ),
+        };
+        let name = &editor.name;
+        Some(UpdateWarning {
+            quality: editor.quality.clone(),
+            text: format!(
+                "{name} {} is available. If you update now, the next connection {need}. Wait until you are home.",
+                update.version
+            ),
+            advice: format!(
+                "To stop automatic updates, set \"update.mode\" to \"manual\" in {name}."
+            ),
+        })
+    };
+    editors.iter().filter_map(warning).collect()
+}
+
+/// "a", "a and b", "a, b and c".
+fn list(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.to_string(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
 
     const A: &str = "2c33b5078ab9fee21a2e1fa1ab83a57d5ecbd0a1";
     const B: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
+    fn editor(kind: usize, commit: &str) -> Editor {
+        let product = format!(r#"{{"commit": "{commit}", "quality": "x", "n": {{"commit": 1}}}}"#);
+        parse_editor(&EDITORS[kind], &product, r#"{"version": "1.144.0"}"#).unwrap()
+    }
+
+    fn update(commit: &str) -> Update {
+        Update {
+            version: "1.151.1".into(),
+            commit: commit.into(),
+        }
+    }
+
+    fn known(commits: &[&str]) -> Builds {
+        Builds::Known(commits.iter().map(|c| c.to_string()).collect())
+    }
+
+    fn unknown() -> Builds {
+        Builds::Unknown("no access".into())
+    }
+
+    fn builds(ssh: Builds, containers: Builds) -> Vec<EditorBuilds> {
+        vec![EditorBuilds {
+            editor: "stable".into(),
+            ssh,
+            containers,
+        }]
+    }
+
     #[test]
-    fn reads_json_fields() {
-        let p = r#"{ "nameShort": "Code", "commit" : "abc", "quality": "stable",
-            "updateUrl": "https://update.code.visualstudio.com", "x": {"commit": "nested"} }"#;
-        assert_eq!(json_str(p, "commit").as_deref(), Some("abc"));
+    fn refuses_a_product_file_without_a_commit() {
+        for product in ["{}", r#"{"commit": "../x"}"#, "not json"] {
+            let editor = parse_editor(&EDITORS[0], product, r#"{"version": "1"}"#);
+            assert_eq!(editor, None, "{product}");
+        }
+    }
+
+    #[test]
+    fn reads_the_update_servers_answers() {
+        assert_eq!(parse_reply(204, ""), Ok(None));
+        let body =
+            format!(r#"{{"url":"x","name":"1.151.1","version":"{B}","productVersion":"1.151.1"}}"#);
+        assert_eq!(parse_reply(200, &body), Ok(Some(update(B))));
+        for (status, body) in [(200, "<html>"), (200, "{}"), (500, ""), (404, "")] {
+            assert!(parse_reply(status, body).is_err(), "{status} {body}");
+        }
+    }
+
+    #[test]
+    fn asks_the_update_server_only_when_due() {
+        let watch = EditorWatch::default();
+        let asked = Cell::new(0);
+        let start = SystemTime::now();
+        // Returns how often it asked.
+        let look = |minutes: u64, commit: &str, changed: bool, answer: Result<_, String>| {
+            asked.set(0);
+            let now = start + Duration::from_secs(minutes * 60);
+            let state = watch.look_at(vec![editor(0, commit)], changed, now, |_| {
+                asked.set(asked.get() + 1);
+                answer.clone()
+            });
+            (asked.get(), state[0].clone())
+        };
+        let pending = || Ok(Some(update(B)));
+        let failed = || Err("offline".to_string());
+
+        let (count, state) = look(0, A, true, failed());
+        assert_eq!((count, state.error.as_deref()), (1, Some("offline")));
         assert_eq!(
-            json_str(p, "updateUrl").as_deref(),
-            Some("https://update.code.visualstudio.com")
+            look(1, A, false, pending()).0,
+            0,
+            "too soon after a failure"
         );
-        assert_eq!(json_str(p, "missing"), None);
-        // key text inside a value is skipped
+        let (count, state) = look(2, A, true, pending());
+        assert_eq!((count, state.update), (1, Some(update(B))));
         assert_eq!(
-            json_str(r#"{"a": "version", "version": "1.2"}"#, "version").as_deref(),
-            Some("1.2")
+            look(30, A, true, pending()).0,
+            0,
+            "network changed too soon"
+        );
+        assert_eq!(look(63, A, false, pending()).0, 1, "remembers the change");
+        assert_eq!(look(400, A, false, pending()).0, 0);
+        assert_eq!(look(424, A, false, pending()).0, 1, "six hours");
+        let (count, state) = look(425, B, false, pending());
+        assert_eq!((count, state.update), (0, None), "the update is installed");
+    }
+
+    #[test]
+    fn says_what_the_next_connection_needs() {
+        let one = || vec![editor(0, A)];
+        let lines = |b| server_lines(one(), Some(b));
+        assert_eq!(
+            lines(builds(known(&[B, A]), known(&[B]))),
+            [
+                "Remote SSH: server ready",
+                "Dev Containers: server will download at the next connection"
+            ]
+        );
+        // No Dev Containers on this host: no line.
+        assert_eq!(
+            lines(builds(known(&[]), known(&[]))),
+            ["Remote SSH: server will download at the next connection"]
+        );
+        assert_eq!(
+            lines(builds(known(&[A]), unknown()))[1],
+            "Dev Containers: unknown: no access"
+        );
+        assert_eq!(server_lines(one(), None), [NOT_REACHABLE]);
+        assert_eq!(
+            server_lines(vec![], None),
+            ["VS Code not found in Applications"]
+        );
+        // An agent that does not know Insiders.
+        assert_eq!(
+            server_lines(
+                vec![editor(0, A), editor(1, B)],
+                Some(builds(known(&[A]), known(&[])))
+            ),
+            [
+                "VS Code, Remote SSH: server ready",
+                "VS Code Insiders Server: unknown: update the host agent"
+            ]
         );
     }
 
     #[test]
-    fn warns_only_when_away_and_download_needed() {
-        let only_a = vec![A.to_string()];
-        let s = Some(only_a.as_slice());
-        assert_eq!(warning(true, B, Some(B), Some(&[])), None);
-        assert_eq!(warning(false, A, None, s), None);
-        assert_eq!(warning(false, A, Some(A), s), None);
-        assert!(warning(false, A, Some(B), s).unwrap().contains("Updating"));
-        assert!(warning(false, B, None, s).unwrap().contains("next remote"));
-        assert!(warning(false, A, Some(B), None)
-            .unwrap()
-            .contains("Updating"));
-        assert_eq!(warning(false, A, None, None), None);
+    fn warns_unless_every_host_has_the_updates_server() {
+        let warn = |hosts: &[(&str, Option<Vec<EditorBuilds>>)]| {
+            let state = EditorState {
+                editor: editor(0, A),
+                update: Some(update(B)),
+                error: None,
+            };
+            let hosts = hosts.iter().map(|(host, builds)| HostBuilds {
+                host: host.to_string(),
+                builds: builds.clone(),
+            });
+            let warnings = update_warnings(vec![state], hosts.collect());
+            warnings.into_iter().next().map(|w| w.text)
+        };
+        let has = || Some(builds(known(&[A, B]), known(&[])));
+        let lacks = || Some(builds(known(&[A]), known(&[])));
+        assert_eq!(warn(&[]), None);
+        assert_eq!(warn(&[("a", has())]), None);
+        assert_eq!(
+            warn(&[("a", has()), ("b", lacks())]).unwrap(),
+            "VS Code 1.151.1 is available. If you update now, the next connection to b will need \
+             a server download. Wait until you are home."
+        );
+        let text = warn(&[("a", lacks()), ("b", lacks()), ("c", lacks()), ("d", None)]).unwrap();
+        assert!(
+            text.contains("to a, b and c will need a server download, and to d may need one."),
+            "{text}"
+        );
+        // Dev Containers only.
+        let text = warn(&[("a", Some(builds(known(&[B]), known(&[A]))))]).unwrap();
+        assert!(text.contains("to a will need"), "{text}");
+        for maybe in [None, Some(vec![]), Some(builds(known(&[B]), unknown()))] {
+            let text = warn(&[("a", maybe)]).unwrap();
+            assert!(text.contains("to a may need a server download."), "{text}");
+        }
+        let up_to_date = EditorState {
+            editor: editor(0, A),
+            update: None,
+            error: None,
+        };
+        let host = HostBuilds {
+            host: "a".into(),
+            builds: None,
+        };
+        assert_eq!(update_warnings(vec![up_to_date], vec![host]), []);
     }
 }
