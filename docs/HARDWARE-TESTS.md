@@ -211,6 +211,15 @@ For the cases with an update: set `update.mode` to `manual` and keep an older VS
 | Linux, uptime | as in `uptime` | works, reported by Giuseppe (20 December 2026) |
 | Linux, Claude Code | as many sessions as in `ps`, with the longest time. One more after a start in a terminal, one less after quitting it | works, reported by Giuseppe (20 December 2026) |
 | Linux, Claude Code in VS Code and in a container | each session counts once | not recorded separately |
+| Linux, `podman ps` under the agent's service, which makes the home folder read-only | it lists the containers, or "not available" with a reason | not tested |
+| Linux, Podman containers | names, images and times as in `podman ps`, and the count of stopped ones as in `podman ps -a` | not tested |
+| Linux, Podman not used since the start of the host | "not used since the start of the host", and no `pause.pid` in `/run/user/<id>/libpod/tmp` | not tested |
+| Linux, Docker stopped, `docker.socket` active | "not running", and Docker stays stopped | not tested |
+| Linux, Docker running, account with access | as in `docker ps` | not tested |
+| Linux, Docker running, account without access | "not available: the agent's account has no access to it" | not tested |
+| Mac, OrbStack or Docker Desktop running | as in `docker ps` | not tested |
+| Mac, OrbStack or Docker Desktop quit | "not running", and it stays closed | not tested |
+| Mac, OrbStack or Docker Desktop idle | it still saves energy while a Mac is connected to the agent | not tested |
 | Linux, Codex | the same | not tested |
 | NVIDIA or Intel GPU | "Not available", and the rest works | not tested |
 | Mac, GPU | as in Activity Monitor, Window > GPU History | works, reported by Giuseppe (20 December 2026). Numbers not recorded |
