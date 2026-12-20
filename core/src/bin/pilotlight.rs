@@ -1,13 +1,11 @@
 //! Client: `pilotlight [--config <path>] wake <host>` | `status` | `agent <host>` | `vscode <host>`.
 use pilotlight_core::host_agent::{agent_address, follow, server_builds};
-use pilotlight_core::server_builds::Builds;
 use pilotlight_core::settings::{load_settings, AppSettings, HostSettings};
 use pilotlight_core::status::{
-    check_host, on_home_lan, parse_lan, probe_relay, tailscale_path, CheckListener, Status,
+    check_host, on_home_lan, probe_relay, tailscale_path, CheckListener, Status,
 };
-use pilotlight_core::vscode;
+use pilotlight_core::vscode::{server_lines, update_warnings, EditorWatch, HostBuilds};
 use pilotlight_core::wake_host::{WakeListener, WakeOutcome, WakeRun};
-use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -33,7 +31,7 @@ fn main() {
         [cmd, name] if cmd == "wake" => wake(settings.clone(), host(name)),
         [cmd, name] if cmd == "agent" => agent(host(name)),
         [cmd] if cmd == "status" => status(&settings),
-        [cmd, name] if cmd == "vscode" => vscode_check(host(name)),
+        [cmd, name] if cmd == "vscode" => vscode(&settings, host(name)),
         _ => die(USAGE),
     }
 }
@@ -43,10 +41,12 @@ impl CheckListener for NoProgress {
     fn on_progress(&self, _: Status) {}
 }
 
-fn status(settings: &AppSettings) {
+type Checks<'a> = (Option<Result<Status, String>>, Vec<(&'a String, Status)>);
+
+/// Checks the relay and all hosts at the same time.
+fn check_all(settings: &AppSettings) -> Checks<'_> {
     let tailscale = tailscale_path(settings.tailscale.as_deref());
-    let start = Instant::now();
-    let (relay, hosts) = std::thread::scope(|s| {
+    std::thread::scope(|s| {
         let relay = settings
             .relay
             .as_ref()
@@ -67,15 +67,25 @@ fn status(settings: &AppSettings) {
                 .map(|(name, h)| (name, h.join().unwrap()))
                 .collect::<Vec<_>>(),
         )
-    });
+    })
+}
+
+fn is_home((relay, hosts): &Checks) -> bool {
     let relay_path = relay.iter().flatten().map(|s| s.path);
-    let home = on_home_lan(
+    on_home_lan(
         hosts
             .iter()
             .map(|(_, s)| s.path)
             .chain(relay_path)
             .collect(),
-    );
+    )
+}
+
+fn status(settings: &AppSettings) {
+    let start = Instant::now();
+    let checks = check_all(settings);
+    let home = is_home(&checks);
+    let (relay, hosts) = checks;
     println!("home LAN: {}", if home { "yes" } else { "not confirmed" });
     match relay {
         Some(Ok(s)) => println!("relay: {} [{}]", s.path, s.detail),
@@ -102,93 +112,39 @@ fn agent(host: &HostSettings) {
     println!("{:7.1}s  {end}", start.elapsed().as_secs_f32());
 }
 
-fn vscode_check(host: &HostSettings) {
-    let lan = parse_lan(&host.lan_address)
-        .map(|ip| SocketAddr::new(ip, 22).to_string())
-        .unwrap_or_else(|| die("the host needs a lan_address"));
+fn vscode(settings: &AppSettings, host: &HostSettings) {
     let address = agent_address(host).unwrap_or_else(|| die("the host needs an agent_port"));
+    let home = is_home(&check_all(settings));
+    println!("home LAN: {}", if home { "yes" } else { "not confirmed" });
 
-    let home = vscode::on_home_lan(&lan);
-    let net = if home { "home" } else { "away" };
-    let reach = if home { "reachable" } else { "not reachable" };
-    println!("network:   {net} ({lan} {reach})");
-
-    let local = vscode::local_build(vscode::DEFAULT_APP).unwrap_or_else(|e| die(&e));
-    println!("local:     VS Code {} ({})", local.version, local.commit);
-
-    let update = match vscode::latest_update(&local) {
-        Ok(None) => {
-            println!("update:    none, up to date");
-            None
-        }
-        Ok(Some((v, c))) => {
-            println!("update:    {v} available ({c})");
-            Some(c)
-        }
-        Err(e) => {
-            println!("update:    unknown: {e}");
-            None
-        }
-    };
-
-    // None = could not be checked.
-    let report = |label: &str, builds: Result<Builds, String>| {
-        let builds = match builds {
-            Ok(Builds::Known(builds)) => builds,
-            Ok(Builds::Unknown(reason)) | Err(reason) => {
-                println!("{label} unknown: {reason}");
-                return None;
-            }
-        };
-        let has = |c: &str| builds.iter().any(|x| x == c);
-        let now = if has(&local.commit) {
-            "ready"
-        } else {
-            "will download"
-        };
-        let next = match &update {
-            Some(c) if has(c) => "; update build already installed",
-            Some(_) => "; update build not installed",
-            None => "",
-        };
-        println!(
-            "{label} {now} for {} on {} ({} builds){next}",
-            local.version,
-            host.name,
-            builds.len()
-        );
-        Some(builds)
-    };
-    let (ssh, containers) = match server_builds(&address) {
-        Ok(editors) => match editors.into_iter().find(|e| e.editor == local.quality) {
-            Some(e) => (Ok(e.ssh), Ok(e.containers)),
-            None => {
-                let e = format!("the host agent does not report VS Code {}", local.quality);
-                (Err(e.clone()), Err(e))
-            }
-        },
-        Err(e) => (Err(e.clone()), Err(e)),
-    };
-    let ssh = report("server:   ", ssh);
-    // Most likely Dev Containers are not used on this host, so a warning would be noise.
-    let no_containers = matches!(&containers, Ok(Builds::Known(builds)) if builds.is_empty());
-    let containers = if no_containers {
-        println!("container: no server builds on {}", host.name);
-        None
-    } else {
-        Some(report("container:", containers))
-    };
-
-    let mut warned = false;
-    for (label, list) in [("ssh", Some(ssh)), ("container", containers)] {
-        let Some(list) = list else { continue };
-        if let Some(w) = vscode::warning(home, &local.commit, update.as_deref(), list.as_deref()) {
-            println!("WARNING ({label}): {w}");
-            warned = true;
+    let editors = EditorWatch::new().look(true);
+    for state in &editors {
+        let e = &state.editor;
+        println!("{} {} ({})", e.name, e.version, e.commit);
+        match (&state.update, &state.error) {
+            (Some(u), _) => println!("  update: {} available ({})", u.version, u.commit),
+            (None, Some(e)) => println!("  update: unknown: {e}"),
+            (None, None) => println!("  update: none, up to date"),
         }
     }
-    if !warned {
-        println!("ok:        no warning");
+    let builds = server_builds(&address)
+        .inspect_err(|e| println!("host agent: {e}"))
+        .ok();
+    let installed = editors.iter().map(|s| s.editor.clone()).collect();
+    for line in server_lines(installed, builds.clone()) {
+        println!("{line}");
+    }
+    // The app looks at all hosts.
+    let hosts = vec![HostBuilds {
+        host: host.name.clone(),
+        builds,
+    }];
+    let warnings = match home {
+        true => vec![],
+        false => update_warnings(editors, hosts),
+    };
+    for w in warnings {
+        println!("WARNING: {}\n{}", w.text, w.advice);
     }
 }
 

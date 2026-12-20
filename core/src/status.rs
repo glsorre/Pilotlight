@@ -331,6 +331,18 @@ pub fn on_home_lan(paths: Vec<Path>) -> bool {
     paths.contains(&Path::Lan)
 }
 
+/// Reaches the relay over the LAN, so the Mac is home. A short look: ask again later.
+#[uniffi::export]
+pub fn relay_on_lan(tailscale: Option<String>, relay: RelaySettings) -> bool {
+    let lan = parse_lan(&relay.lan_address);
+    let path = quick_path(
+        &tailscale_path(tailscale.as_deref()),
+        relay_name(&relay),
+        lan,
+    );
+    path == Some(Path::Lan)
+}
+
 /// Only the host's SSH address outside Tailscale, as `name:port`.
 #[uniffi::export]
 pub fn check_outside_address(address: String) -> Result<Status, CoreError> {

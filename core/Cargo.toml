@@ -21,6 +21,10 @@ serde_json = "1.0.157"
 socket2 = { version = "0.6", features = ["all"] }
 uniffi = "0.29"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# Apple's own TLS. Not rustls: project.yml declares that the app brings no encryption of its own.
+ureq = { version = "3.6", default-features = false, features = ["native-tls"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 futures-util = { version = "0.3", default-features = false }
 zbus = { version = "6.7", default-features = false, features = ["default-rt", "proxy"] }

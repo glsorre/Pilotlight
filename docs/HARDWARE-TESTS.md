@@ -141,6 +141,23 @@ On the Mac, `pilotlight --config pilotlight.json vscode <host>` shows the builds
 | Older host agent | "Update the host agent" | not tested |
 | App from before this change, new host agent | "Host agent: connected" and "Asleep" work as before | not tested |
 
+### In the app
+
+For the cases with an update: set `update.mode` to `manual` and keep an older VS Code installed. The app looks for updates when it starts, so restart it after changing VS Code.
+
+| Case | Expected | Result |
+|---|---|---|
+| The sandboxed app starts with an older VS Code, away | the warning shows, so the update check works in the sandbox. No "update check failed" line | not tested |
+| Home, server installed | "Remote SSH: server ready", and no warning | not tested |
+| Home, VS Code updated, not connected yet | "server will download at the next connection" within about 30 s of the update | not tested |
+| Then connect with Remote SSH | "server ready" within about 35 s of the install | not tested |
+| Away, update pending | one warning in the panel and the main window, with the right host names | not tested |
+| Away, host asleep | the warning says "may need" | not tested |
+| Home, all hosts asleep, relay running | no warning | not tested |
+| VS Code and Insiders installed | separate lines for each | not tested |
+| No VS Code in `/Applications` | "VS Code not found in Applications" | not tested |
+| Stop the host agent | "unknown: host agent not reachable" | not tested |
+
 ## Sandbox (issue #2)
 
 Command: `spike/sandbox-check/run.sh`.

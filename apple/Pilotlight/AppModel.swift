@@ -20,11 +20,20 @@ final class AppModel {
     private(set) var wakes: [String: WakeState] = [:]
     /// By host id: what to show about its host agent. No entry = no agent, or not known yet.
     private(set) var agents: [String: String] = [:]
+    /// By host id: its server builds. No entry = its host agent is not connected.
+    private(set) var builds: [String: [EditorBuilds]] = [:]
+    /// VS Code on this Mac. Nil = not looked yet.
+    private(set) var editors: [EditorState]?
     private(set) var publicKey: Result<String, any Error>?
 
     nonisolated static let folder = URL.applicationSupportDirectory.appending(path: "Pilotlight").path
     nonisolated static let sshFolder = folder + "/ssh"
     private nonisolated static let settingsFile = folder + "/settings.json"
+
+    /// Hosts whose current check has finished once.
+    private var checkedHosts: Set<String> = []
+    /// Nil = not checked yet.
+    private var relayIsOnLan: Bool?
 
     @ObservationIgnored var mainWindowInFront = false
     @ObservationIgnored private var wakeRuns: [String: WakeRun] = [:]
@@ -33,6 +42,10 @@ final class AppModel {
     @ObservationIgnored private var watches: [String: HostWatch] = [:]
     /// By host id: the connection to its host agent. An older one no longer counts.
     @ObservationIgnored private var links: [String: UUID] = [:]
+    @ObservationIgnored private var relayCheck: Task<Void, Never>?
+    @ObservationIgnored private var editorCheck: Task<Void, Never>?
+    /// It remembers when it last asked for updates.
+    @ObservationIgnored private let editorWatch = EditorWatch()
     @ObservationIgnored private let network = NWPathMonitor()
 
     var primaryHost: HostSettings? {
@@ -40,6 +53,29 @@ final class AppModel {
     }
 
     var primaryStatus: Status? { primaryHost.flatMap { statuses[$0.id] } }
+
+    /// Nil = still checking. False = nothing at home answers over the LAN, so most likely away.
+    private var isHome: Bool? {
+        if relayIsOnLan == true || onHomeLan(paths: statuses.values.map(\.path)) { return true }
+        let allChecked = settings.hosts.allSatisfy { checkedHosts.contains($0.id) }
+        return allChecked && (settings.relay == nil || relayIsOnLan != nil) ? false : nil
+    }
+
+    /// Only while away, and only once the host agents had time to answer.
+    var warnings: [UpdateWarning] {
+        let connecting = settings.hosts.contains {
+            $0.agentPort != nil && statuses[$0.id]?.path.isTailscale == true && agents[$0.id] == nil
+        }
+        guard let editors, isHome == false, !connecting else { return [] }
+        let hosts = settings.hosts.map { HostBuilds(host: $0.name, builds: builds[$0.id]) }
+        return updateWarnings(editors: editors, hosts: hosts)
+    }
+
+    /// The VS Code Server on this host, compared with the editors on this Mac.
+    func vsCodeLines(for host: HostSettings) -> [String] {
+        guard let editors, statuses[host.id] != nil else { return [] }
+        return serverLines(editors: editors.map(\.editor), builds: builds[host.id])
+    }
 
     init() {
         do {
@@ -105,23 +141,65 @@ final class AppModel {
         checks.values.forEach { $0.cancel() }
         checks = [:]
         statuses = [:]
+        checkedHosts = []
         // The connections may be dead now, without a sign of it.
         links = [:]
         agents = [:]
+        builds = [:]
         watches.values.forEach { $0.stop() }
         settings.hosts.forEach { restartCheck(of: $0, after: delay) }
+        restartRelayCheck(after: delay)
+        restartEditorCheck(after: delay)
+    }
+
+    /// Only to know whether the Mac is home: all hosts may be asleep.
+    private func restartRelayCheck(after delay: Duration) {
+        relayCheck?.cancel()
+        relayIsOnLan = nil
+        guard let relay = settings.relay else { return }
+        let tailscale = settings.tailscale
+        relayCheck = Task { [weak self] in
+            var pauses = firstPauses
+            try? await Task.sleep(for: delay)
+            while !Task.isCancelled {
+                let result = await inBackground { relayOnLan(tailscale: tailscale, relay: relay) }
+                guard !Task.isCancelled, let self else { return }
+                relayIsOnLan = (try? result.get()) ?? false
+                try? await Task.sleep(for: pauses.isEmpty ? .seconds(30) : pauses.removeFirst())
+            }
+        }
+    }
+
+    /// Notices a VS Code update within 30 seconds. The core decides when to ask the update server.
+    private func restartEditorCheck(after delay: Duration) {
+        editorCheck?.cancel()
+        let watch = editorWatch
+        editorCheck = Task { [weak self] in
+            var networkChanged = true
+            try? await Task.sleep(for: delay)
+            while !Task.isCancelled {
+                let changed = networkChanged
+                networkChanged = false
+                let result = await inBackground { watch.look(networkChanged: changed) }
+                guard !Task.isCancelled, let self else { return }
+                editors = try? result.get()
+                try? await Task.sleep(for: .seconds(30))
+            }
+        }
     }
 
     /// Forgets the state by default, because the old one may be wrong now.
     private func restartCheck(of host: HostSettings, after delay: Duration, keepState: Bool = false) {
         checks[host.id]?.cancel()
-        if !keepState { statuses[host.id] = nil }
+        if !keepState {
+            statuses[host.id] = nil
+            checkedHosts.remove(host.id)
+        }
         let watch = watches[host.id] ?? HostWatch()
         watches[host.id] = watch
         let tailscale = settings.tailscale
         checks[host.id] = Task { [weak self] in
-            // Tailscale may need a moment after a change, so look again soon at first.
-            var pauses: [Duration] = [.seconds(2), .seconds(5), .seconds(10)]
+            var pauses = firstPauses
             try? await Task.sleep(for: delay)
             while !Task.isCancelled {
                 for await (status, isFinal) in states(of: host, watch: watch, tailscale: tailscale) {
@@ -130,6 +208,7 @@ final class AppModel {
                     // A first "relayed" is better than nothing, but not than a settled state.
                     if isFinal || statuses[host.id] == nil { statuses[host.id] = status }
                     if isFinal {
+                        checkedHosts.insert(host.id)
                         dropOldResult(host.id, status)
                         if status.path.isTailscale { followAgent(of: host, watch) }
                     }
@@ -150,8 +229,11 @@ final class AppModel {
                 switch state {
                 case .connected:
                     agents[host.id] = "Host agent: connected"
+                case .builds(let found):
+                    builds[host.id] = found
                 case .ended(let end):
                     links[host.id] = nil
+                    builds[host.id] = nil
                     agents[host.id] = end.message
                     // The host goes to sleep, or its network is gone. One second later it no longer answers.
                     if end.checkNow { restartCheck(of: host, after: .seconds(1), keepState: true) }
@@ -167,6 +249,9 @@ final class AppModel {
         }
     }
 }
+
+/// Tailscale may need a moment after a change, so look again soon at first.
+private let firstPauses: [Duration] = [.seconds(2), .seconds(5), .seconds(10)]
 
 /// Shows nothing if the user does not allow notifications.
 private func notify(_ title: String, _ text: String) {
@@ -219,6 +304,7 @@ final class ProgressListener: CheckListener {
 
 private enum AgentState {
     case connected
+    case builds([EditorBuilds])
     case ended(AgentEnd)
 }
 
@@ -226,17 +312,18 @@ private enum AgentState {
 private func agentStates(of host: HostSettings, watch: HostWatch) -> AsyncStream<AgentState> {
     AsyncStream { continuation in
         Thread.detachNewThread {
-            let listener = AgentConnectionListener { continuation.yield(.connected) }
+            let listener = AgentConnectionListener { continuation.yield($0) }
             continuation.yield(.ended(watch.follow(host: host, listener: listener)))
             continuation.finish()
         }
     }
 }
 
-final class AgentConnectionListener: AgentListener {
-    private let report: @Sendable () -> Void
-    init(_ report: @escaping @Sendable () -> Void) { self.report = report }
-    func onConnected() { report() }
+private final class AgentConnectionListener: AgentListener {
+    private let report: @Sendable (AgentState) -> Void
+    init(_ report: @escaping @Sendable (AgentState) -> Void) { self.report = report }
+    func onConnected() { report(.connected) }
+    func onBuilds(builds: [EditorBuilds]) { report(.builds(builds)) }
 }
 
 extension HostSettings {

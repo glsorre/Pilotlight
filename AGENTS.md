@@ -66,7 +66,7 @@ Starts after the core prototype works.
 | `core/src/wake.rs` | Magic packet, one `tailscale ping`, commands with a time limit |
 | `core/src/wake_host.rs` | One wake of a host: home or away, waiting, keeping a Mac awake, its result |
 | `core/src/status.rs` | How the Mac reaches a host: ping and route parsing, classification; also the request to the relay |
-| `core/src/vscode.rs` | Local build, update check, warning (spike code) |
+| `core/src/vscode.rs` | VS Code on the Mac: its version, the update check, the server lines and the warning |
 | `core/src/bin/pilotlight.rs` | Client CLI: `wake <host>`, `status`, `agent <host>` and `vscode <host>` |
 | `core/src/bin/pilotlight-relay.rs` | Relay |
 | `core/src/bin/pilotlight-host-agent.rs` | Host agent |
@@ -75,7 +75,7 @@ Starts after the core prototype works.
 | `host-agent/` | Host agent setup steps, example config, service file |
 | `spike/` | Example client config, sandbox check, VS Code Server watcher |
 
-The host agent runs only on Linux. It sends the sleep notice and the server builds; the app does not show the builds yet, only `pilotlight vscode` does. The spike code was written to be thrown away, so review it before building on it.
+The host agent runs only on Linux. It sends the sleep notice and the server builds. The update check is in Mac builds only, through Apple's own TLS, so the relay and host agent contain no HTTP code.
 
 Checks, as in CI:
 

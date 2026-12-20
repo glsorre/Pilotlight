@@ -119,6 +119,24 @@ struct WakeView: View {
     }
 }
 
+/// Why not to update VS Code now. It is about this Mac, not about one host.
+struct UpdateWarnings: View {
+    var showsAdvice = false
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        ForEach(model.warnings, id: \.quality) { warning in
+            VStack(alignment: .leading, spacing: 4) {
+                Label(warning.text, systemImage: "exclamationmark.triangle")
+                if showsAdvice { Text(warning.advice).foregroundStyle(.secondary) }
+            }
+            .font(.callout)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
 /// What the menu-bar icon opens.
 struct PanelView: View {
     @Environment(AppModel.self) private var model
@@ -135,6 +153,7 @@ struct PanelView: View {
                 HostRow(host: host, status: model.statuses[host.id])
                 WakeView(host: host)
             }
+            UpdateWarnings()
             Divider()
             // Without a Dock icon the app is not active, and its windows would open behind others.
             Button("Open Pilotlight") {
@@ -181,10 +200,25 @@ struct MainView: View {
                     if status?.path.answers == true, let agent = model.agents[host.id] {
                         Text(agent).textSelection(.enabled)
                     }
+                    ForEach(model.vsCodeLines(for: host), id: \.self) { line in
+                        Text(line).textSelection(.enabled)
+                    }
                 } actions: {
                     WakeView(host: host).frame(maxWidth: 400)
                 }
                 .navigationTitle(host.name)
+                .safeAreaInset(edge: .bottom) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        UpdateWarnings(showsAdvice: true)
+                        ForEach(model.editors ?? [], id: \.editor.quality) { state in
+                            if let error = state.error {
+                                Text("\(state.editor.name) update check failed: \(error)")
+                                    .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                            }
+                        }
+                    }
+                    .padding()
+                }
             } else {
                 ContentUnavailableView {
                     Label("No hosts", systemImage: "questionmark.circle")

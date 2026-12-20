@@ -2,6 +2,7 @@
 //! remembers the sleep notice. Only a notice turns "unreachable" into "asleep".
 
 use crate::host_agent::{agent_address, follow, greet, End, Message};
+use crate::server_builds::EditorBuilds;
 use crate::settings::HostSettings;
 use crate::status::{check_host, CheckListener, Path, Status};
 use crate::CoreError;
@@ -17,6 +18,9 @@ const NO_PORT: &str = "This host has no host agent port.";
 #[uniffi::export(with_foreign)]
 pub trait AgentListener: Send + Sync {
     fn on_connected(&self);
+    /// Right after `on_connected`, and again after each change. Empty = the agent is too old to
+    /// report them.
+    fn on_builds(&self, builds: Vec<EditorBuilds>);
 }
 
 /// Why `follow` returned.
@@ -79,6 +83,7 @@ impl HostWatch {
                 let _ = stream.shutdown(Shutdown::Both);
             }
         };
+        let mut has_builds = false;
         let end = follow(&address, on_connect, |message| {
             let mut state = self.lock();
             if state.run != run {
@@ -91,7 +96,18 @@ impl HostWatch {
                     listener.on_connected();
                 }
                 Message::Sleep => state.notice = Some(SystemTime::now()),
-                Message::Heartbeat | Message::ServerBuilds { .. } | Message::Unknown => {}
+                Message::ServerBuilds { editors } => {
+                    has_builds = true;
+                    drop(state);
+                    listener.on_builds(editors.clone());
+                }
+                // The builds come before the first heartbeat.
+                Message::Heartbeat if !has_builds => {
+                    has_builds = true;
+                    drop(state);
+                    listener.on_builds(Vec::new());
+                }
+                Message::Heartbeat | Message::Unknown => {}
             }
         });
         let mut state = self.lock();
@@ -160,6 +176,7 @@ mod tests {
         fn on_connected(&self) {
             let _ = self.0.lock().unwrap().send(());
         }
+        fn on_builds(&self, _: Vec<EditorBuilds>) {}
     }
 
     fn start_agent() -> (Arc<Agent>, HostSettings) {
