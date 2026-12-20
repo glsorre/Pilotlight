@@ -48,6 +48,8 @@ final class AppModel {
     private(set) var publicKey: Result<String, any Error>?
     /// By host id: why its SSH route could not be saved.
     private(set) var routeErrors: [String: String] = [:]
+    /// By host id: why a pin could not be saved.
+    private(set) var pinErrors: [String: String] = [:]
     /// By host id: what quick actions offer. No entry = not read yet, or no SSH route.
     private(set) var quickActions: [String: [QuickActionSection]] = [:]
     /// By host id: when `quickActions` was read. It does not follow changes on the host.
@@ -78,6 +80,8 @@ final class AppModel {
     private var relayIsOnLan: Bool?
 
     @ObservationIgnored var mainWindowInFront = false
+    /// The menu-bar panel is open. Quick actions are read over SSH only while it or the main window is.
+    @ObservationIgnored var panelIsOpen = false
     @ObservationIgnored private var wakeRuns: [String: WakeRun] = [:]
     @ObservationIgnored private var checks: [String: Task<Void, Never>] = [:]
     /// By host id. They remember the sleep notices, so they stay until the host's settings change.
@@ -155,16 +159,34 @@ final class AppModel {
 
     /// Nil = automatic. Only quick actions use the route, so the checks and connections go on.
     func setSshRoute(_ route: SshRoute?, of id: String) {
+        routeErrors[id] = change(id) { $0.sshRoute = route }
+    }
+
+    /// Pinned items show in the menu-bar panel, newest last.
+    func setPinned(_ pin: PinnedItem, _ isPinned: Bool, on id: String) {
+        pinErrors[id] = change(id) { host in
+            host.pinned.removeAll { $0.section == pin.section && $0.item == pin.item }
+            if isPinned { host.pinned.append(pin) }
+        }
+    }
+
+    /// Saves one change to a host right away. Returns why it could not be saved.
+    private func change(_ id: String, _ edit: (inout HostSettings) -> Void) -> String? {
         var new = settings
-        guard let i = new.hosts.firstIndex(where: { $0.id == id }) else { return }
-        new.hosts[i].sshRoute = route
+        guard let i = new.hosts.firstIndex(where: { $0.id == id }) else { return nil }
+        edit(&new.hosts[i])
         do {
             try saveSettings(path: Self.settingsFile, settings: new)
             settings = new
-            routeErrors[id] = nil
+            return nil
         } catch {
-            routeErrors[id] = message(of: error)
+            return message(of: error)
         }
+    }
+
+    /// What the menu-bar panel shows of the quick actions. Nil = not read yet, or no SSH route.
+    func panelItems(of host: HostSettings) -> [PanelItem]? {
+        quickActions[host.id].map { panelQuickActions(sections: $0, pinned: host.pinned) }
     }
 
     /// Nil = quick actions are unavailable: the host does not answer, or that is not known yet.
@@ -268,7 +290,7 @@ final class AppModel {
                         if let message = end.message { notify("\(tasks[end.item] ?? "Task") on \(host.name)", message) }
                     }
                     if startedTasks[id]?.isEmpty == true { startedTasks[id] = nil }
-                    if mainWindowInFront, quickActions[id] != nil { await refreshActions(of: host) }
+                    if mainWindowInFront || panelIsOpen, quickActions[id] != nil { await refreshActions(of: host) }
                 }
             }
             taskCheck = nil

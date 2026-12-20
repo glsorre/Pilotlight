@@ -261,6 +261,7 @@ fn project_item(project: &Project, listing: &Listing, host: &str) -> QuickAction
         _ => QuickActionTone::Quiet,
     };
     QuickActionItem {
+        pin_key: None,
         id: project.key.clone(),
         label: LABEL.into(),
         state,
@@ -295,6 +296,7 @@ fn server_item(server: &Server, home: &str, host: &str) -> QuickActionItem {
         command: None,
     };
     QuickActionItem {
+        pin_key: None,
         id,
         label: LABEL.into(),
         state: format!(

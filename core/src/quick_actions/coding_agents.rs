@@ -92,6 +92,7 @@ impl Plugin for CodingAgents {
                     continue;
                 };
                 let line = |state: String| QuickActionItem {
+                    pin_key: None,
                     id: name.into(),
                     label: name.into(),
                     state,
@@ -131,6 +132,7 @@ impl Plugin for CodingAgents {
                 (false, None) => "it did not answer".into(),
             };
             items.push(QuickActionItem {
+                pin_key: None,
                 id: in_item("dev container", Some(&dev.container)),
                 label: format!("Dev container {}", plain(&dev.name)),
                 state: format!("not available: {why}"),
@@ -176,6 +178,10 @@ PATH="$(dirname "$program"):$PATH"
             true => QuickActionResult::Done,
             false => QuickActionResult::Failed(problem(output, ACCOUNT)),
         }
+    }
+
+    fn matters_now(&self, item: &QuickActionItem) -> bool {
+        item.tone == QuickActionTone::Waiting
     }
 }
 
@@ -288,6 +294,7 @@ fn item(
     };
     let can_stop = session.can_stop && is_id(&session.id);
     QuickActionItem {
+        pin_key: None,
         label: name.clone(),
         state: session.state.clone(),
         tone: tone(&session.state),

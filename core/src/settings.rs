@@ -1,6 +1,6 @@
 //! The client's settings: several hosts and one relay on one home LAN, saved to one JSON file.
 
-use crate::quick_actions::project_folders;
+use crate::quick_actions::{project_folders, PinnedItem};
 use crate::ssh_route::SshRoute;
 use crate::wake::parse_mac;
 use crate::CoreError;
@@ -48,6 +48,10 @@ pub struct HostSettings {
     #[serde(default)]
     #[uniffi(default = [])]
     pub project_folders: Vec<String>,
+    /// Quick action items that the menu-bar panel always shows, in this order.
+    #[serde(default)]
+    #[uniffi(default = [])]
+    pub pinned: Vec<PinnedItem>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
@@ -181,6 +185,11 @@ mod tests {
                     is_mac: true,
                     ssh_route: Some(SshRoute::Outside),
                     project_folders: vec!["~/code/*".into(), "/srv/my app".into()],
+                    pinned: vec![PinnedItem {
+                        section: "Tasks".into(),
+                        item: "0123".into(),
+                        label: "npm: build".into(),
+                    }],
                 },
                 HostSettings {
                     id: "2".into(),

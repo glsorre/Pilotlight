@@ -79,6 +79,10 @@ _Avoid_: Connection profile, network profile, VPN profile
 Something the user starts on a host from Pilotlight, over SSH, such as restarting a container or running a task. Never a command that the user types.
 _Avoid_: Command, shortcut, remote command
 
+**Pinned item**:
+A quick action item, such as a container or a task, that the user pinned to the menu-bar panel. The panel shows it with all its actions, besides the coding agents that wait for the user and the running tasks. The main window shows everything.
+_Avoid_: Favourite, bookmark, shortcut
+
 **Project folder**:
 A folder on a host that the user approved in Settings, directly or with a glob, so that Pilotlight can run its tasks.
 _Avoid_: Workspace, repository
