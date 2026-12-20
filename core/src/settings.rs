@@ -43,7 +43,8 @@ pub struct HostSettings {
     #[serde(default)]
     #[uniffi(default = None)]
     pub ssh_route: Option<SshRoute>,
-    /// Folders whose tasks quick actions may run, such as `~/code/*`. Here `*` is any name on one level.
+    /// Folders whose tasks quick actions may run. A star in one is any name on one level. No example
+    /// here: Swift gets this text in a comment, where a slash before a star opens another comment.
     #[serde(default)]
     #[uniffi(default = [])]
     pub project_folders: Vec<String>,
