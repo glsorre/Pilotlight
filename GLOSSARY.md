@@ -44,8 +44,12 @@ One notification, asked for by the user while away, that comes the next time the
 _Avoid_: Alert, snooze
 
 **Asleep**:
-The state of a host that announced it was going to sleep and has not answered since.
+The state of a host that announced it was going to sleep, until its host agent says hello again. A host in a dark wake is still asleep.
 _Avoid_: Offline, down
+
+**Dark wake**:
+A short wake of a sleeping Mac with its display off. It answers Tailscale, then sleeps again.
+_Avoid_: Maintenance wake, Power Nap
 
 **Unreachable**:
 The state of a host that does not answer and did not announce sleep. It may be asleep, powered off or disconnected.
