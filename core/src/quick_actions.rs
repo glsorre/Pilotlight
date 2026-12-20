@@ -47,6 +47,9 @@ pub struct QuickActionItem {
     pub command: Option<String>,
     /// For the user: items with the same one belong together. The app folds those that do not run.
     pub group: Option<String>,
+    /// For the user: where it runs, if that is not the host itself, such as "dev container web".
+    /// Items of one group have the same one.
+    pub place: Option<String>,
     /// It runs now. The app shows the others after it, and less prominently.
     pub is_active: bool,
     pub actions: Vec<QuickAction>,
@@ -100,6 +103,11 @@ trait Plugin: Sync {
     fn title(&self) -> &'static str;
     /// Only reads, and starts nothing. Err = there is nothing to ask the host, with the reason.
     fn list(&self, host: &HostSettings) -> Result<String, String>;
+    /// A second script, run right after `list` if its output found something to look into, such as
+    /// dev containers. Its output follows that of `list`, and `items` reads both. Only reads.
+    fn list_inside(&self, _: &str) -> Option<String> {
+        None
+    }
     /// Reads the output of `list`. The error is the reason why there is nothing, for the user.
     /// `host`: its name, for the questions.
     fn items(&self, output: &str, host: &str) -> Result<Vec<QuickActionItem>, String>;
@@ -194,9 +202,14 @@ fn read_list(
     host: &HostSettings,
     route: SshRoute,
 ) -> Result<String, String> {
-    match run_script(ssh_folder, host, route, &plugin.list(host)?, READ_LIMIT) {
+    let read = |script: &str| match run_script(ssh_folder, host, route, script, READ_LIMIT) {
         Script::Finished { output, .. } => Ok(output),
         Script::NotStarted(e) | Script::Lost(e) => Err(e),
+    };
+    let output = read(&plugin.list(host)?)?;
+    match plugin.list_inside(&output) {
+        None => Ok(output),
+        Some(script) => Ok(format!("{output}\n{}", read(&script)?)),
     }
 }
 

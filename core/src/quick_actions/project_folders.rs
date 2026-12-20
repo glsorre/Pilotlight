@@ -91,7 +91,7 @@ pub fn suggest_project_folders(
     let sessions = read_list(&coding_agents::CodingAgents, &ssh_folder, &host, route)?;
     let script = format!(
         "printf 'home\\t%s\\n' \"$HOME\"\n{}",
-        containers::dev_container_folders_script()
+        containers::dev_containers_script()
     );
     let containers = match run_script(&ssh_folder, &host, route, &script, READ_LIMIT) {
         Script::Finished { output, .. } => output,
@@ -99,7 +99,8 @@ pub fn suggest_project_folders(
     };
     let home = containers.lines().find_map(|l| l.strip_prefix("home\t"));
     let mut found = coding_agents::folders(&sessions);
-    found.extend(containers::dev_container_folders(&containers));
+    let dev_containers = containers::dev_containers(&containers);
+    found.extend(dev_containers.into_iter().map(|c| c.local_folder));
     Ok(suggestions(
         found,
         home.unwrap_or_default(),
