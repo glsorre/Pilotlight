@@ -1010,6 +1010,44 @@ mod tests {
         }
     }
 
+    /// Shortened from rootless Podman on a Linux host: only Podman runs, the metadata has spaces, and a
+    /// stopped container of another folder differs only in case.
+    #[test]
+    fn reads_the_tasks_of_a_dev_container_of_rootless_podman() {
+        let running = "ae37ad66d0a2495ca828220b9c8642da6f7541be46798f9c55ecf013bb8b926f";
+        let stopped = "49cf49ab1c4b315e6c8fc4af04a39f0c57dcf0c8a5642b868489ec66d3e839da";
+        let metadata = r#""[ {\"id\":\"ghcr.io/devcontainers/features/common-utils:2\"}, {\"remoteUser\":\"vscode\"}, {\"containerUser\":\"vscode\",\"overrideCommand\":false} ]""#;
+        let first = format!(
+            "system\tLinux\nprogram\tnpm\nnow\t1797799914\nhome\t/var/home/me\n\
+             project\t/var/home/me/repo/Pilotlight\t/var/home/me/repo/Pilotlight\n\
+             dev container\t/var/home/me/repo/Pilotlight\ncontainers\n\n \
+             tool\tPodman\truns\n \
+             dev container\t{stopped}\tfalse\ttrusting_montalcini\t/var/home/me/repo/pilotlight\n \
+             mount\t/var/home/me/repo/pilotlight\t/workspaces/pilotlight\n \
+             metadata\t{metadata}\n \
+             dev container\t{running}\ttrue\trecursing_hugle\t/var/home/me/repo/Pilotlight\n \
+             mount\t/var/home/me/.local/share/containers/storage/volumes/vscode/_data\t/workspaces\n \
+             mount\t/var/home/me/repo/Pilotlight\t/workspaces/Pilotlight\n \
+             metadata\t{metadata}\n\n end\t0\n"
+        );
+        let task = r#"[{"name": "build", "source": "/workspaces/Pilotlight/mise.toml", "run": ["cargo build"], "usage": ""}]"#;
+        let second = format!(
+            "in dev container\tPodman/{running}/vscode\t\nsystem\tLinux\nprogram\tmise\n\
+             project\t/workspaces/Pilotlight\t/workspaces/Pilotlight\n\
+             shown\t/var/home/me/repo/Pilotlight\ntasks\tmise\ttrusted\n {task}\n"
+        );
+        let script = Tasks.list_inside(&first).unwrap();
+        assert!(script.contains(&format!("exec --user 'vscode' '{running}'")));
+        assert!(!script.contains(stopped));
+        let items = Tasks.items(&format!("{first}\n{second}"), "host").unwrap();
+        let rows: Vec<_> = items
+            .iter()
+            .map(|i| (i.label.as_str(), i.group.as_deref(), i.actions.len()))
+            .collect();
+        assert_eq!(rows, [("mise: build", Some("~/repo/Pilotlight"), 1)]);
+        assert!(items[0].id.ends_with(&format!("@Podman/{running}/vscode")));
+    }
+
     #[test]
     fn finds_the_dev_container_also_through_a_link() {
         let container = Container::from_tag(&format!("Docker/{}/", "a".repeat(64))).unwrap();
