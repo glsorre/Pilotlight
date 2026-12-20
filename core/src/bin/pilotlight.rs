@@ -1,9 +1,7 @@
 //! Client: `pilotlight [--config <path>] wake <host>` | `status` | `agent <host>` | `vscode <host>`.
 use pilotlight_core::host_agent::{agent_address, follow, server_builds, Message};
 use pilotlight_core::settings::{load_settings, AppSettings, HostSettings};
-use pilotlight_core::status::{
-    check_host, on_home_lan, probe_relay, tailscale_path, CheckListener, Status,
-};
+use pilotlight_core::status::{check_host, on_home_lan, probe_relay, CheckListener, Status};
 use pilotlight_core::vitals::{vitals_text, VitalsContent, VitalsSection};
 use pilotlight_core::vscode::{server_lines, update_warnings, EditorWatch, HostBuilds};
 use pilotlight_core::wake_host::{WakeListener, WakeOutcome, WakeRun};
@@ -46,12 +44,12 @@ type Checks<'a> = (Option<Result<Status, String>>, Vec<(&'a String, Status)>);
 
 /// Checks the relay and all hosts at the same time.
 fn check_all(settings: &AppSettings) -> Checks<'_> {
-    let tailscale = tailscale_path(settings.tailscale.as_deref());
+    let tailscale = settings.tailscale.as_deref();
     std::thread::scope(|s| {
         let relay = settings
             .relay
             .as_ref()
-            .map(|r| s.spawn(|| probe_relay(&tailscale, r)));
+            .map(|r| s.spawn(|| probe_relay(tailscale, r)));
         let hosts: Vec<_> = settings
             .hosts
             .iter()

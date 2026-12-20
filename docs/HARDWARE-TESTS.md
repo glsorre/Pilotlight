@@ -328,3 +328,16 @@ Command: `spike/sandbox-check/netbird-watch.pl watch HOST 22`. Wait until it say
 | Home, suspend the host | not tested |
 | Phone hotspot, suspend the host | not tested |
 | Wake the host: time until "answers" | not tested |
+
+## Tailscale behind the mesh network interface (issue #35)
+
+Nothing visible should change. On the Mac, with the app built from this change:
+
+| Case | Expected | Result |
+|---|---|---|
+| Home | `LAN` | not tested |
+| Phone hotspot | `Tailscale direct` or `Tailscale relayed` | not tested |
+| Tailscale off, with an SSH address outside Tailscale | `Internet`, or `Other VPN` on a VPN | not tested |
+| Settings, "Test" for the connection and the relay | both work | not tested |
+| Home, host asleep: Wake | "This Mac sent the wake packet", then "is up" | not tested |
+| Phone hotspot, host asleep: Wake | "The relay sent the wake packet", then "is up" | not tested |

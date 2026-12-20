@@ -1,11 +1,9 @@
-//! Magic packet, one `tailscale ping`, and running commands with a time limit.
+//! Magic packet, and running commands with a time limit.
 
 use socket2::{Domain, Socket, Type};
 use std::net::ToSocketAddrs;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
-
-const PING_LIMIT: Duration = Duration::from_secs(5);
 
 pub fn parse_mac(s: &str) -> Result<[u8; 6], String> {
     let parts: Vec<&str> = s.split([':', '-']).collect();
@@ -37,13 +35,6 @@ pub fn send_packet(mac: &[u8; 6], broadcast: impl ToSocketAddrs) -> std::io::Res
     Ok(())
 }
 
-/// The Tailscale CLI. On the Mac the app and the CLI are one binary: the variable picks the CLI.
-pub fn tailscale_cmd(tailscale: &str) -> Command {
-    let mut cmd = Command::new(tailscale);
-    cmd.env("TAILSCALE_BE_CLI", "1");
-    cmd
-}
-
 /// Runs a command that prints little. Ok(None) = killed after `limit`.
 pub fn run_limited(cmd: &mut Command, limit: Duration) -> std::io::Result<Option<Output>> {
     let mut child = cmd
@@ -61,28 +52,6 @@ pub fn run_limited(cmd: &mut Command, limit: Duration) -> std::io::Result<Option
         std::thread::sleep(Duration::from_millis(50));
     }
     child.wait_with_output().map(Some)
-}
-
-/// One `tailscale ping`, killed if it outlives its own --timeout (the CLI can hang).
-pub(crate) fn ping_once(tailscale: &str, name: &str) -> Result<(bool, String), String> {
-    // --until-direct=false: a DERP pong also counts as awake.
-    let mut cmd = tailscale_cmd(tailscale);
-    cmd.args(["ping", "-c", "1", "--timeout", "2s"]);
-    cmd.args(["--until-direct=false", name]);
-    let out =
-        run_limited(&mut cmd, PING_LIMIT).map_err(|e| format!("cannot run {tailscale}: {e}"))?;
-    let Some(out) = out else {
-        return Ok((
-            false,
-            format!(
-                "`{tailscale} ping` hung, killed after {}s",
-                PING_LIMIT.as_secs()
-            ),
-        ));
-    };
-    let text =
-        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
-    Ok((out.status.success(), text.trim().to_string()))
 }
 
 #[cfg(test)]

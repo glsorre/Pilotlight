@@ -1,12 +1,11 @@
 //! Wakes a host from home or away (issue #5). Only ever started by the user.
 
+use crate::mesh::{mesh, Mesh};
 use crate::relay::UNKNOWN_HOST;
 use crate::settings::{is_argument, AppSettings, HostSettings};
 use crate::ssh::keep_awake;
-use crate::status::{
-    ask_relay, is_tunnel, parse_lan, quick_path, relay_name, tailscale_path, Path, RelayError,
-};
-use crate::wake::{parse_mac, ping_once, send_packet};
+use crate::status::{ask_relay, is_tunnel, parse_lan, quick_path, relay_name, Path, RelayError};
+use crate::wake::{parse_mac, send_packet};
 use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -128,10 +127,10 @@ impl WakeRun {
         let host = settings.hosts.iter().find(|h| h.id == host_id);
         let host = host.ok_or_else(|| failed("This host is not in the settings.".into()))?;
         let name = &host.name;
-        let tailscale = tailscale_path(settings.tailscale.as_deref());
+        let mesh = mesh(settings.tailscale.as_deref());
 
         listener.on_progress("Looking for the home LAN…".into());
-        let sent = self.send(&tailscale, settings, host, env)?;
+        let sent = self.send(&mesh, settings, host, env)?;
         let relay_down = match &sent {
             Sent::RelayDown(e) => Some(e),
             _ => None,
@@ -153,14 +152,14 @@ impl WakeRun {
             listener.on_progress(text.trim_end().into());
         };
         waiting(Duration::ZERO);
-        let Err(last) = self.wait(&tailscale, host, env.answer_limit, waiting)? else {
+        let Err(last) = self.wait(&mesh, host, env.answer_limit, waiting)? else {
             if host.is_mac {
-                return self.stay_awake(&tailscale, host, listener, env);
+                return self.stay_awake(&mesh, host, listener, env);
             }
             return Ok(format!("{name} is up."));
         };
         let limit = env.answer_limit.as_secs();
-        let last = format!("Tailscale's last message: {last}. {battery}");
+        let last = format!("{}'s last message: {last}. {battery}", mesh.name());
         let (outcome, text) = match relay_down {
             Some(e) => (
                 WakeOutcome::RelayDown,
@@ -176,14 +175,14 @@ impl WakeRun {
 
     fn send(
         &self,
-        tailscale: &str,
+        mesh: &Arc<dyn Mesh>,
         settings: &AppSettings,
         host: &HostSettings,
         env: &Env,
     ) -> Result<Sent, WakeResult> {
         let failed = |e| end(WakeOutcome::Failed, e);
         // At home the relay is still there for a Mac that cannot send, so an error is not the end.
-        if self.at_home(tailscale, settings, host)? && send_direct(host, env).is_ok() {
+        if self.at_home(mesh, settings, host)? && send_direct(host, env).is_ok() {
             return Ok(Sent::ByMac);
         }
         let Some(relay) = &settings.relay else {
@@ -222,18 +221,18 @@ impl WakeRun {
         }
     }
 
-    /// Asks Tailscale for the relay and the other hosts at once. False = away, or no proof.
+    /// Asks the mesh network for the relay and the other hosts at once. False = away, or no proof.
     fn at_home(
         &self,
-        tailscale: &str,
+        mesh: &Arc<dyn Mesh>,
         settings: &AppSettings,
         host: &HostSettings,
     ) -> Result<bool, WakeResult> {
         let (tx, rx) = channel();
         let ask = |name: &str, lan: &Option<String>, is_relay: bool| {
-            let (tx, tailscale, name) = (tx.clone(), tailscale.to_string(), name.to_string());
+            let (tx, mesh, name) = (tx.clone(), mesh.clone(), name.to_string());
             let lan = parse_lan(lan);
-            std::thread::spawn(move || tx.send((is_relay, quick_path(&tailscale, &name, lan))));
+            std::thread::spawn(move || tx.send((is_relay, quick_path(&*mesh, &name, lan))));
         };
         if let Some(r) = &settings.relay {
             ask(relay_name(r), &r.lan_address, true);
@@ -256,7 +255,7 @@ impl WakeRun {
     /// After the first answer of a Mac: it sleeps again within seconds unless something keeps it awake.
     fn stay_awake(
         &self,
-        tailscale: &str,
+        mesh: &Arc<dyn Mesh>,
         host: &HostSettings,
         listener: &dyn WakeListener,
         env: &Env,
@@ -267,7 +266,7 @@ impl WakeRun {
         listener.on_progress(format!("{name} answered. Checking that it stays awake…"));
         self.pause(env.stay)?;
         let limit = STILL_UP_LIMIT.min(env.answer_limit);
-        let up = self.wait(tailscale, host, limit, |_| {})?.is_ok();
+        let up = self.wait(mesh, host, limit, |_| {})?.is_ok();
         let problem = match kept {
             Ok(()) => String::new(),
             Err(e) => format!(" Pilotlight could not keep it awake: {e}"),
@@ -298,10 +297,10 @@ impl WakeRun {
         Ok(result)
     }
 
-    /// Ok(Err) = no answer in time, with Tailscale's last message.
+    /// Ok(Err) = no answer in time, with the mesh network's last message.
     fn wait(
         &self,
-        tailscale: &str,
+        mesh: &Arc<dyn Mesh>,
         host: &HostSettings,
         limit: Duration,
         report: impl Fn(Duration),
@@ -309,12 +308,11 @@ impl WakeRun {
         let start = Instant::now();
         let mut reported = start;
         loop {
-            let ping = ping_once(tailscale, &host.tailnet_name);
+            let answer = mesh.answers(&host.tailnet_name);
             self.check_cancelled()?;
-            let (answered, text) = ping.map_err(|e| end(WakeOutcome::Failed, e))?;
-            if answered {
+            let Err(text) = answer.map_err(|e| end(WakeOutcome::Failed, e))? else {
                 return Ok(Ok(()));
-            }
+            };
             if start.elapsed() >= limit {
                 let last = text.lines().last().unwrap_or("none");
                 return Ok(Err(last.to_string()));

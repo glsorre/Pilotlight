@@ -2,7 +2,7 @@
 //! passes through the default interface.
 
 use super::{reading, Plugin, VitalsReading, VitalsValue};
-use crate::status::is_tailscale;
+use crate::mesh::tailscale::is_tailscale;
 use std::ffi::OsStr;
 use std::time::Instant;
 use sysinfo::Networks;
