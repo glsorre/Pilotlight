@@ -222,6 +222,15 @@ impl Plugin for Containers {
             false => QuickActionResult::Done,
         }
     }
+
+    /// The tool and the name: a recreated container keeps its name, not its id. Each tool has its
+    /// own names.
+    fn pin_key(&self, item: &QuickActionItem) -> String {
+        match item.id.split_once('/') {
+            Some((tool, _)) => format!("{tool}/{}", item.label),
+            None => item.id.clone(),
+        }
+    }
 }
 
 /// The home folder, then one block for each tool: a line with its state, and if it runs also its

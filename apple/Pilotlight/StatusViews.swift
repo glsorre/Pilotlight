@@ -1159,7 +1159,7 @@ struct QuickActionsView: View {
             ForEach(item.actions, id: \.label) { button($0) }
                 .disabled(isBusy)
             if !item.actions.isEmpty {
-                PinButton(host: host, pin: PinnedItem(section: section, item: item.id, label: item.label))
+                PinButton(host: host, pin: pinOf(section: section, item: item))
             }
         }
     }

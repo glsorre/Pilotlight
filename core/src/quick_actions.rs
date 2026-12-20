@@ -104,7 +104,7 @@ pub enum QuickActionResult {
 pub struct PinnedItem {
     /// Title of the plugin it belongs to.
     pub section: String,
-    /// `id` of its item.
+    /// What the plugin remembers of its item, from `pin_of`. Mostly its `id`.
     pub item: String,
     /// `label` of its item when it was pinned: the panel shows it while the item is not there.
     pub label: String,
@@ -158,6 +158,11 @@ trait Plugin: Sync {
     /// for it, such as a build.
     fn matters_now(&self, _: &QuickActionItem) -> bool {
         false
+    }
+    /// What a pin remembers of it. Different for each item of the section, and the same when the
+    /// item is made again, such as a recreated container. The actions still use `id`.
+    fn pin_key(&self, item: &QuickActionItem) -> String {
+        item.id.clone()
     }
 }
 
@@ -232,6 +237,23 @@ pub fn quick_action_route(host: HostSettings, path: Option<Path>) -> Option<SshR
     }
 }
 
+/// What pins `item` of the section with this title.
+#[uniffi::export]
+pub fn pin_of(section: String, item: QuickActionItem) -> PinnedItem {
+    let plugin = PLUGINS.iter().find(|p| p.title() == section);
+    PinnedItem {
+        item: plugin.map_or_else(|| item.id.clone(), |p| p.pin_key(&item)),
+        label: item.label,
+        section,
+    }
+}
+
+impl PinnedItem {
+    fn is_same(&self, other: &PinnedItem) -> bool {
+        self.section == other.section && self.item == other.item
+    }
+}
+
 /// What the menu-bar panel shows of `sections`: first what matters now, then the pins in their
 /// order. The main window shows everything.
 #[uniffi::export]
@@ -239,45 +261,41 @@ pub fn panel_quick_actions(
     sections: Vec<QuickActionSection>,
     pinned: Vec<PinnedItem>,
 ) -> Vec<PanelItem> {
-    let mut rows = Vec::new();
+    // Each item with its pin.
+    let mut all = Vec::new();
     for section in &sections {
-        let plugin = PLUGINS.iter().find(|p| p.title() == section.title);
-        let (Some(plugin), QuickActionContent::Items(items)) = (plugin, &section.content) else {
-            continue;
-        };
-        for item in items.iter().filter(|i| plugin.matters_now(i)) {
-            let pin = PinnedItem {
-                section: section.title.clone(),
-                item: item.id.clone(),
-                label: item.label.clone(),
-            };
-            rows.push(PanelItem {
-                is_pinned: pinned
-                    .iter()
-                    .any(|p| p.section == pin.section && p.item == pin.item),
-                pin,
-                content: PanelContent::Item(item.clone()),
-            });
+        if let QuickActionContent::Items(items) = &section.content {
+            let pins = items
+                .iter()
+                .map(|i| (pin_of(section.title.clone(), i.clone()), i));
+            all.extend(pins);
         }
     }
+    let matters_now = |(pin, item): &(PinnedItem, &QuickActionItem)| {
+        let plugin = PLUGINS.iter().find(|p| p.title() == pin.section);
+        plugin.is_some_and(|p| p.matters_now(item))
+    };
+    let mut rows: Vec<_> = all
+        .iter()
+        .filter(|found| matters_now(found))
+        .map(|(pin, item)| PanelItem {
+            is_pinned: pinned.iter().any(|p| p.is_same(pin)),
+            pin: pin.clone(),
+            content: PanelContent::Item((*item).clone()),
+        })
+        .collect();
     for pin in pinned {
-        if rows
-            .iter()
-            .any(|r| r.pin.section == pin.section && r.pin.item == pin.item)
-        {
+        if rows.iter().any(|r| r.pin.is_same(&pin)) {
             continue;
         }
+        let found = all.iter().find(|(p, _)| p.is_same(&pin));
         let section = sections.iter().find(|s| s.title == pin.section);
-        let content = match section.map(|s| &s.content) {
-            Some(QuickActionContent::Items(items)) => match items.iter().find(|i| i.id == pin.item)
-            {
-                Some(item) => PanelContent::Item(item.clone()),
-                None => PanelContent::Missing("Not on the host now".into()),
-            },
-            Some(QuickActionContent::Unavailable(why)) => {
+        let content = match (found, section.map(|s| &s.content)) {
+            (Some((_, item)), _) => PanelContent::Item((*item).clone()),
+            (None, Some(QuickActionContent::Unavailable(why))) => {
                 PanelContent::Missing(format!("Not available: {why}"))
             }
-            None => PanelContent::Missing("Not on the host now".into()),
+            (None, _) => PanelContent::Missing("Not on the host now".into()),
         };
         rows.push(PanelItem {
             pin,
@@ -454,6 +472,32 @@ mod tests {
             row("Tasks", "build", false),
         ];
         assert_eq!(panel(&sections, &[]), expected);
+    }
+
+    #[test]
+    fn a_pinned_container_stays_pinned_when_it_is_made_again() {
+        let container = |id: char| QuickActionItem {
+            label: "db".into(),
+            ..item(
+                &format!("Docker/{}", id.to_string().repeat(64)),
+                QuickActionTone::Quiet,
+                false,
+            )
+        };
+        let pin = pin_of("Containers".into(), container('a'));
+        assert!(!pin.item.contains("aaaa"), "{pin:?}");
+        let sections = [section("Containers", vec![container('b')])];
+        let rows = panel_quick_actions(sections.to_vec(), vec![pin]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].content, PanelContent::Item(container('b')));
+        // In another tool, the same name is another container.
+        let podman = QuickActionItem {
+            id: format!("Podman/{}", "a".repeat(64)),
+            ..container('a')
+        };
+        let pin = pin_of("Containers".into(), podman);
+        let rows = panel_quick_actions(sections.to_vec(), vec![pin]);
+        assert!(matches!(rows[0].content, PanelContent::Missing(_)));
     }
 
     #[test]
