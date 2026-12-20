@@ -23,6 +23,8 @@ const RECEIPT_LIMIT: Duration = Duration::from_secs(2);
 const CONNECT_LIMIT: Duration = Duration::from_secs(3);
 /// How often the agent looks for new VS Code Server builds, for each connected Mac.
 const READ_BUILDS: Duration = Duration::from_secs(30);
+/// How often the agent looks, during a sleep, whether a waiting Mac has given up.
+const LOOK_FOR_GONE: Duration = Duration::from_secs(1);
 const MAX_CONNECTIONS: usize = 8;
 const MAX_MESSAGE: u64 = 64 * 1024;
 
@@ -135,8 +137,14 @@ impl Agent {
         drop_dead_connection(stream);
         // Until the host is awake again, a new connection gets no answer. An early hello would
         // cancel the notice, and closing it would look like a Mac that is not allowed.
-        let state = self.lock();
-        let mut state = self.changed.wait_while(state, |s| s.sleeping).unwrap();
+        // The agent runs on during a Mac's dark wake, so connections that gave up must not pile up.
+        let mut state = self.lock();
+        while state.sleeping {
+            state = self.changed.wait_timeout(state, LOOK_FOR_GONE).unwrap().0;
+            if state.sleeping && is_closed(stream) {
+                return "gave up: this host is asleep";
+            }
+        }
         state.greeted += 1;
         drop(state);
 
@@ -212,6 +220,18 @@ impl<'a> BuildsReader<'a> {
 fn send(mut stream: &TcpStream, message: &Message) -> std::io::Result<()> {
     let line = serde_json::to_string(message)? + "\n";
     stream.write_all(line.as_bytes())
+}
+
+/// Whether the Mac has closed the connection. Does not wait.
+fn is_closed(stream: &TcpStream) -> bool {
+    if stream.set_nonblocking(true).is_err() {
+        return true;
+    }
+    let closed = match stream.peek(&mut [0]) {
+        Ok(n) => n == 0,
+        Err(e) => !matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted),
+    };
+    closed || stream.set_nonblocking(false).is_err()
 }
 
 /// The receipt: the Mac closes the connection once it has read the notice. Whatever it sends
@@ -556,6 +576,25 @@ mod tests {
         assert!(messages.recv_timeout(Duration::from_millis(300)).is_err());
         agent.awake();
         assert_eq!(messages.recv_timeout(SILENCE), Ok(HELLO));
+    }
+
+    #[test]
+    fn macs_that_give_up_during_sleep_do_not_use_up_the_connections() {
+        let (agent, address) = start(ME);
+        agent.going_to_sleep();
+        let macs: Vec<_> = (0..MAX_CONNECTIONS)
+            .map(|_| TcpStream::connect(&address).unwrap())
+            .collect();
+        let wait_for = |n: usize| {
+            let end = Instant::now() + LOOK_FOR_GONE * 5;
+            while agent.lock().connections != n {
+                assert!(Instant::now() < end, "{}", agent.lock().connections);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        wait_for(MAX_CONNECTIONS);
+        drop(macs);
+        wait_for(0);
     }
 
     #[test]
