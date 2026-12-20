@@ -11,11 +11,13 @@
   ],
   "mounts": [
     "source=claude-code-config,target=/home/vscode/.claude,type=volume",
-    "source=mise-data,target=/home/vscode/.mise,type=volume"
+    "source=mise-data,target=/home/vscode/.mise,type=volume",
+    "source=gh-config,target=/home/vscode/.gh,type=volume"
   ],
   "containerUser": "vscode",
   "containerEnv": {
-    "MISE_DATA_DIR": "/home/vscode/.mise"
+    "MISE_DATA_DIR": "/home/vscode/.mise",
+    "GH_CONFIG_DIR": "/home/vscode/.gh"
   },
   "remoteEnv": {
     "PATH": "${containerEnv:PATH}:/home/vscode/.mise/shims:/home/vscode/.local/bin"
@@ -46,6 +48,7 @@
   "postCreateCommand": {
     "starship": "grep -q 'starship init zsh' ~/.zshrc || echo 'eval \"$(starship init zsh)\"' >> ~/.zshrc",
     "mise-config": "sudo chown -R vscode:vscode /home/vscode/.mise && mise trust && mise install && mise run setup-cross",
-    "claude-config": "sudo chown vscode:vscode /home/vscode/.claude"
+    "claude-config": "sudo chown vscode:vscode /home/vscode/.claude",
+    "gh-config": "sudo chown vscode:vscode /home/vscode/.gh"
   }
 }
