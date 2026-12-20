@@ -60,13 +60,14 @@ Starts after the core prototype works.
 | Path | What it is |
 |---|---|
 | `core/src/settings.rs` | The client's settings: hosts and relay, one JSON file |
-| `core/src/ssh.rs` | Pilotlight's own SSH key, the login check, and keeping a Mac awake |
+| `core/src/ssh.rs` | Pilotlight's own SSH key, the login check, keeping a Mac awake, and running a script on a host once |
 | `core/src/ssh_route.rs` | The SSH route of a host: automatic or the user's override, and the address it stands for |
+| `core/src/quick_actions.rs` | The quick actions: the plugin interface, `PLUGINS`, reading them and running one. One file for each area in `core/src/quick_actions/`, so far only containers |
 | `core/src/config.rs` | What the relay and host agent configs share: `listen`, `allow`, and their checks |
 | `core/src/relay.rs` | The relay: its config, who may ask, and answering wake requests |
 | `core/src/host_agent.rs` | The host agent: its messages, who may connect, the sleep notice; also the Mac's side of the connection |
 | `core/src/server_builds.rs` | The VS Code Server builds on a host, read from the folder names; `PRODUCTS` lists the container products |
-| `core/src/vitals.rs` | The host's vitals: the message's sections, the plugin interface, and `PLUGINS`. One file for each plugin in `core/src/vitals/` |
+| `core/src/vitals.rs` | The host's vitals: the message's sections, the plugin interface, and `PLUGINS`. One file for each plugin in `core/src/vitals/`, and `summary.rs`: what the app shows at a glance |
 | `core/src/host_watch.rs` | One host over time: its checks, the connection to its agent, and "asleep" from the sleep notice until the agent's hello |
 | `core/src/sleep.rs` | Linux only: hears about suspend and hibernate from logind |
 | `core/src/sleep_mac.rs` | macOS only: hears about sleep and wake from IOKit |
@@ -94,7 +95,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-CI runs only for pull requests, and not if they change only Markdown files, because minutes on Macs are expensive. So run these checks before a push straight to `main`.
+CI runs only for pull requests, and not if they change only Markdown files, because minutes on Macs are expensive. The macOS job is off for now: Giuseppe builds the app by hand, so nothing else compiles the Swift code. So run these checks before a push straight to `main`.
 
 The app builds only on macOS: see `README.md`. Cross-compile tasks are in `mise.toml`.
 

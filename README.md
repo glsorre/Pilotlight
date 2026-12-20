@@ -32,7 +32,7 @@ open apple/Pilotlight.xcodeproj
 
 ## CI
 
-- `ci.yml`: Rust checks on Linux; on macOS, an unsigned app build and the host agent as a service. No secrets.
+- `ci.yml`: Rust checks on Linux; on macOS, an unsigned app build and the host agent as a service. The macOS job is off for now. No secrets.
 - `release.yml`: on a `v*` tag (or run by hand), signs and uploads to App Store Connect. The build then shows up in TestFlight.
 
 ### Setup for releases (once)

@@ -18,7 +18,7 @@ const LIST_EVERY: Duration = Duration::from_secs(15);
 const LIST_LIMIT: Duration = Duration::from_secs(3);
 const FORMAT: &str = "{{.State}}\t{{.Names}}\t{{.Image}}\t{{.Status}}";
 
-/// A container tool. To support another one, add it to `TOOLS`.
+/// A container tool. To support another one, add it to `TOOLS`, and to those of the quick actions.
 struct Tool {
     /// For the user. Each is different, because the app tells the rows apart by their labels.
     name: &'static str,
@@ -255,15 +255,22 @@ fn list(command: &mut Command) -> Result<String, String> {
     if out.status.success() {
         return Ok(String::from_utf8_lossy(&out.stdout).into());
     }
-    Err(problem(&String::from_utf8_lossy(&out.stderr)))
+    Err(problem(
+        &String::from_utf8_lossy(&out.stderr),
+        "the agent's account",
+    ))
 }
 
-/// The tools write warnings first and the error last.
-fn problem(stderr: &str) -> String {
+/// The tools write warnings first and the error last. `account`: who asked, for the user.
+pub(crate) fn problem(stderr: &str, account: &str) -> String {
     if stderr.contains("permission denied while trying to connect") {
-        return "the agent's account has no access to it".into();
+        return format!("{account} has no access to it");
     }
-    let line = stderr.lines().rfind(|l| !l.trim().is_empty());
+    // When a start fails, Docker writes one more line, with only the id.
+    let cause = stderr
+        .lines()
+        .find(|l| l.starts_with("Error response from daemon"));
+    let line = cause.or_else(|| stderr.lines().rfind(|l| !l.trim().is_empty()));
     let line = line.unwrap_or("it failed without a message").trim();
     line.chars().take(200).collect()
 }

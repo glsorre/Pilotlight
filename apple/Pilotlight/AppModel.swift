@@ -8,6 +8,11 @@ enum WakeState {
     case finished(WakeResult)
 }
 
+struct ActionResult {
+    let action: QuickAction
+    let result: QuickActionResult
+}
+
 /// The settings and the latest state of each host. The checks themselves are in the Rust core.
 @MainActor @Observable
 final class AppModel {
@@ -34,6 +39,16 @@ final class AppModel {
     private(set) var publicKey: Result<String, any Error>?
     /// By host id: why its SSH route could not be saved.
     private(set) var routeErrors: [String: String] = [:]
+    /// By host id: what quick actions offer. No entry = not read yet, or no SSH route.
+    private(set) var quickActions: [String: [QuickActionSection]] = [:]
+    /// By host id: when `quickActions` was read. It does not follow changes on the host.
+    private(set) var actionsReadAt: [String: Date] = [:]
+    /// By host id: the action that runs now. Only one at a time.
+    private(set) var runningActions: [String: QuickAction] = [:]
+    /// By host id: how the last action ended, until the user dismisses it.
+    private(set) var actionResults: [String: ActionResult] = [:]
+    /// By host id: the current read of the quick actions. An older one no longer counts.
+    private(set) var actionReads: [String: UUID] = [:]
 
     nonisolated static let folder = URL.applicationSupportDirectory.appending(path: "Pilotlight").path
     nonisolated static let sshFolder = folder + "/ssh"
@@ -132,6 +147,62 @@ final class AppModel {
             routeErrors[id] = message(of: error)
         }
     }
+
+    /// Nil = quick actions are unavailable: the host does not answer, or that is not known yet.
+    func actionRoute(of host: HostSettings) -> SshRoute? {
+        quickActionRoute(host: host, path: statuses[host.id]?.path)
+    }
+
+    /// Then the vitals need not show the same things again.
+    func offersActions(for section: VitalsSection, on id: String) -> Bool {
+        (quickActions[id] ?? []).contains {
+            guard $0.title == section.title, case .items = $0.content else { return false }
+            return true
+        }
+    }
+
+    /// Over SSH, so only when the user looks and after an action.
+    func refreshActions(of host: HostSettings) async {
+        guard host.sshName != nil, let route = actionRoute(of: host) else {
+            quickActions[host.id] = nil
+            actionsReadAt[host.id] = nil
+            actionReads[host.id] = nil
+            return
+        }
+        let read = UUID()
+        actionReads[host.id] = read
+        let result = await inBackground {
+            readQuickActions(sshFolder: Self.sshFolder, host: host, route: route)
+        }
+        guard actionReads[host.id] == read else { return }
+        quickActions[host.id] = try? result.get()
+        actionsReadAt[host.id] = .now
+        actionReads[host.id] = nil
+    }
+
+    /// Runs it once, then reads the real state, whatever the result.
+    func run(_ action: QuickAction, on id: String) {
+        // Its settings and its route may have changed while the question was open.
+        guard runningActions[id] == nil, let host = settings.hosts.first(where: { $0.id == id }) else { return }
+        guard let route = actionRoute(of: host) else {
+            actionResults[id] = ActionResult(action: action, result: .failed("The host does not answer."))
+            return
+        }
+        actionResults[id] = nil
+        runningActions[id] = action
+        Task {
+            let result = await inBackground {
+                runQuickAction(sshFolder: Self.sshFolder, host: host, route: route, action: action)
+            }
+            if let result = try? result.get(), result != .done {
+                actionResults[id] = ActionResult(action: action, result: result)
+            }
+            runningActions[id] = nil
+            await refreshActions(of: settings.hosts.first { $0.id == id } ?? host)
+        }
+    }
+
+    func dismissActionResult(_ id: String) { actionResults[id] = nil }
 
     func wake(_ host: HostSettings) {
         endWake(host.id)

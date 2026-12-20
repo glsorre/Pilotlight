@@ -4,9 +4,12 @@ use crate::settings::HostSettings;
 use crate::ssh_route::{address_of, SshAddress, SshRoute};
 use crate::wake::run_limited;
 use crate::CoreError;
+use std::hash::{BuildHasher, Hasher};
+use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
-use std::process::Command;
-use std::time::Duration;
+use std::process::{Command, Stdio};
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::time::{Duration, Instant};
 
 const KEYGEN_LIMIT: Duration = Duration::from_secs(10);
 const SSH_LIMIT: Duration = Duration::from_secs(15);
@@ -108,12 +111,150 @@ fn run(mut cmd: Command, to: &SshAddress, command: &str) -> Result<(), String> {
     if out.status.success() {
         return Ok(());
     }
-    let text = String::from_utf8_lossy(&out.stderr);
-    let hint = match text.contains("host key is known for") {
+    Err(login_failed(to, &String::from_utf8_lossy(&out.stderr)))
+}
+
+fn login_failed(to: &SshAddress, stderr: &str) -> String {
+    let hint = match stderr.contains("host key is known for") {
         true => " Log in once over the mesh network first, so that Pilotlight knows this host.",
         false => "",
     };
-    Err(format!("SSH login to {to} failed: {}{hint}", text.trim()))
+    format!("SSH login to {to} failed: {}{hint}", stderr.trim())
+}
+
+/// How a script on a host ended. The texts are for the user.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Script {
+    /// It ran to its end.
+    Finished { success: bool, output: String },
+    /// The host never got the script, so nothing ran.
+    NotStarted(String),
+    /// The host got the script, but its end is unknown.
+    Lost(String),
+}
+
+/// Runs a script for `sh` on the host, once. Never tries again: it may have started already.
+/// `limit` counts from the login. Needs `ensure_ssh_key` first.
+pub(crate) fn run_script(
+    folder: &str,
+    host: &HostSettings,
+    route: SshRoute,
+    script: &str,
+    limit: Duration,
+) -> Script {
+    let prepare = || {
+        Ok((
+            ssh_command(Some(folder), &host.id, route)?,
+            address_of(host, route)?,
+        ))
+    };
+    let (mut cmd, to) = match prepare() {
+        Ok(ready) => ready,
+        Err(e) => return Script::NotStarted(e),
+    };
+    // Notices a dead connection within about 15 s.
+    cmd.args(["-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3"]);
+    // A connection of its own, so that ending it ends no other.
+    cmd.args(["-S", "none"]);
+    if let Some(port) = to.port {
+        cmd.args(["-p", &port.to_string()]);
+    }
+    cmd.args(["--", &to.destination, WAIT_FOR_SCRIPT]);
+    send_script(cmd, &to, script, limit)
+}
+
+const READY: &str = "\npilotlight-ready\n";
+/// The user's own shell reads this, and it need not be like `sh`. The empty line ends what its
+/// start-up files may have written.
+const WAIT_FOR_SCRIPT: &str = "echo; echo pilotlight-ready; exec sh";
+
+/// `cmd` starts `WAIT_FOR_SCRIPT` on the host. The script is sent only after the host said that it
+/// is ready, so without that it certainly did not run.
+fn send_script(mut cmd: Command, to: &SshAddress, script: &str, limit: Duration) -> Script {
+    let child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    let mut child = match child {
+        Ok(child) => child,
+        Err(e) => return Script::NotStarted(format!("cannot run ssh: {e}")),
+    };
+    let (sender, received) = channel();
+    forward(child.stdout.take().unwrap(), false, sender.clone());
+    forward(child.stderr.take().unwrap(), true, sender);
+    let mut stdin = child.stdin.take();
+
+    // Random, so that the output of the script cannot contain it.
+    let random = std::collections::hash_map::RandomState::new();
+    let end = format!("pilotlight-end-{:x}", random.build_hasher().finish());
+    // In a function: a script that arrives only in part must not run at all.
+    let script =
+        format!("main() {{\n{script}\n}}\nmain </dev/null\nprintf '\\n%s %s\\n' {end} \"$?\"\n");
+    let end = format!("\n{end} ");
+
+    let (mut output, mut errors) = (Vec::new(), Vec::new());
+    let mut deadline = Instant::now() + SSH_LIMIT;
+    let result = loop {
+        match received.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok((true, bytes)) => errors.extend(bytes),
+            Ok((false, bytes)) => output.extend(bytes),
+            Err(e) => {
+                let errors = String::from_utf8_lossy(&errors);
+                let is_sent = stdin.is_none();
+                break match (is_sent, e) {
+                    (false, RecvTimeoutError::Disconnected) => {
+                        Script::NotStarted(login_failed(to, &errors))
+                    }
+                    (false, RecvTimeoutError::Timeout) => {
+                        Script::NotStarted(format!("{to}: no SSH login within the time limit"))
+                    }
+                    (true, RecvTimeoutError::Disconnected) => {
+                        let text = format!("The connection to {to} was lost. {}", errors.trim());
+                        Script::Lost(text.trim_end().into())
+                    }
+                    (true, RecvTimeoutError::Timeout) => {
+                        Script::Lost(format!("{to} did not finish within the time limit."))
+                    }
+                };
+            }
+        }
+        if let (Some(at), Some(pipe)) = (find(&output, READY), &mut stdin) {
+            output.drain(..at + READY.len());
+            deadline = Instant::now() + limit;
+            // From here on it may run, even if not all of it could be written.
+            let _ = pipe.write_all(script.as_bytes());
+            stdin = None;
+        }
+        if let (Some(at), None) = (find(&output, &end), &stdin) {
+            let status = &output[at + end.len()..];
+            if status.contains(&b'\n') {
+                break Script::Finished {
+                    success: status.starts_with(b"0\n"),
+                    output: String::from_utf8_lossy(&output[..at]).into(),
+                };
+            }
+        }
+    };
+    let _ = child.kill();
+    let _ = child.wait();
+    result
+}
+
+/// Reads all the time, so that a full pipe never stops `ssh`.
+fn forward(mut pipe: impl Read + Send + 'static, is_error: bool, to: Sender<(bool, Vec<u8>)>) {
+    std::thread::spawn(move || {
+        let mut part = [0; 8192];
+        while let Ok(n @ 1..) = pipe.read(&mut part) {
+            if to.send((is_error, part[..n].to_vec())).is_err() {
+                break;
+            }
+        }
+    });
+}
+
+fn find(bytes: &[u8], text: &str) -> Option<usize> {
+    bytes.windows(text.len()).position(|w| w == text.as_bytes())
 }
 
 fn key_path(folder: &str) -> String {
@@ -211,5 +352,57 @@ mod tests {
                 "{id:?}"
             );
         }
+    }
+
+    /// A local shell in the place of `ssh`. `before` runs first, like the user's start-up files.
+    fn send(before: &str, script: &str, limit: Duration) -> Script {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", &format!("{before}\n{WAIT_FOR_SCRIPT}")]);
+        let to = SshAddress {
+            destination: "me@laptop".into(),
+            port: None,
+        };
+        send_script(cmd, &to, script, limit)
+    }
+
+    const LONG: Duration = Duration::from_secs(20);
+
+    #[test]
+    fn a_script_returns_its_output_and_whether_it_worked() {
+        let finished = |success, output: &str| Script::Finished {
+            success,
+            output: output.into(),
+        };
+        let result = send("printf welcome", "echo 'a  b'", LONG);
+        assert_eq!(result, finished(true, "a  b\n"));
+        let result = send("", "printf no; return 3", LONG);
+        assert_eq!(result, finished(false, "no"));
+        // More than fits in a pipe. And a program that reads its input must not get the script.
+        let result = send("", "cat; head -c 300000 /dev/zero | tr '\\0' x", LONG);
+        assert_eq!(result, finished(true, &"x".repeat(300_000)));
+    }
+
+    #[test]
+    fn without_a_login_the_script_does_not_run() {
+        let dir = TestDir::new();
+        let file = dir.path("ran");
+        let script = format!("touch '{file}'");
+        let result = send("echo 'Permission denied' >&2; exit 255", &script, LONG);
+        let text = "SSH login to me@laptop failed: Permission denied";
+        assert_eq!(result, Script::NotStarted(text.into()));
+        assert!(!std::path::Path::new(&file).exists());
+    }
+
+    #[test]
+    fn a_lost_connection_is_no_result_and_no_second_try() {
+        let dir = TestDir::new();
+        let file = dir.path("runs");
+        let script = |then: &str| format!("echo once >> '{file}'; {then}");
+        // The shell that stands for the connection ends in the middle of the script.
+        let result = send("", &script("kill -9 $$"), LONG);
+        assert!(matches!(result, Script::Lost(_)), "{result:?}");
+        let result = send("", &script("sleep 3"), Duration::from_millis(500));
+        assert!(matches!(result, Script::Lost(_)), "{result:?}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "once\nonce\n");
     }
 }
