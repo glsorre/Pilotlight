@@ -22,7 +22,8 @@ pub(crate) struct Reached {
 }
 
 /// One mesh network. It only observes: it never changes the network. `device` is a name or an
-/// address in it, and was checked with `is_argument`.
+/// address in it. It becomes an argument of a command, so check it with `is_argument` first: saved
+/// settings already are.
 pub(crate) trait Mesh: Send + Sync {
     /// For the user.
     fn name(&self) -> &'static str;

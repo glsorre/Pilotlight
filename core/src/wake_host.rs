@@ -152,9 +152,9 @@ impl WakeRun {
             listener.on_progress(text.trim_end().into());
         };
         waiting(Duration::ZERO);
-        let Err(last) = self.wait(&mesh, host, env.answer_limit, waiting)? else {
+        let Err(last) = self.wait(&*mesh, host, env.answer_limit, waiting)? else {
             if host.is_mac {
-                return self.stay_awake(&mesh, host, listener, env);
+                return self.stay_awake(&*mesh, host, listener, env);
             }
             return Ok(format!("{name} is up."));
         };
@@ -255,7 +255,7 @@ impl WakeRun {
     /// After the first answer of a Mac: it sleeps again within seconds unless something keeps it awake.
     fn stay_awake(
         &self,
-        mesh: &Arc<dyn Mesh>,
+        mesh: &dyn Mesh,
         host: &HostSettings,
         listener: &dyn WakeListener,
         env: &Env,
@@ -300,7 +300,7 @@ impl WakeRun {
     /// Ok(Err) = no answer in time, with the mesh network's last message.
     fn wait(
         &self,
-        mesh: &Arc<dyn Mesh>,
+        mesh: &dyn Mesh,
         host: &HostSettings,
         limit: Duration,
         report: impl Fn(Duration),
