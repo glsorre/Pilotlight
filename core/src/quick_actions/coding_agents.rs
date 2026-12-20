@@ -1,9 +1,11 @@
 //! The sessions of each coding agent: their state, and what they wait for. Their prompts and output
-//! are never shown or kept: if a reply contains them, they are dropped when it is read.
+//! are never shown or kept: if a reply contains them, they are dropped when it is read. The sessions
+//! in running dev containers are read there too.
 
 mod claude_code;
 mod codex;
 
+use super::containers::{self, in_item, in_place, place_of, Container, DevContainer, ANSWER};
 use super::{
     find_program, Plugin, QuickAction, QuickActionItem, QuickActionResult, QuickActionTone,
     ACCOUNT, NOT_FOUND,
@@ -56,53 +58,86 @@ impl Plugin for CodingAgents {
         "Coding agent sessions"
     }
 
-    /// One block for each coding agent on the host, after the time of its clock.
+    /// The time of the host's clock and its dev containers, then one block for each coding agent on
+    /// the host.
     fn list(&self, _: &HostSettings) -> Result<String, String> {
-        let mut script = format!("{}\nprintf 'now\\t%s\\n' \"$(date +%s)\"\n", find());
-        for agent in CODING_AGENTS {
-            script += &format!(
-                r#"
-if program=$(find_program {program}); then
-  printf '\nagent\t{name}\n'
-  (
-    PATH="$(dirname "$program"):$PATH"
-    {list}
-  )
-fi
-"#,
-                program = agent.program(),
-                name = agent.name(),
-                list = agent.list(),
-            );
-        }
-        Ok(script)
+        Ok(format!(
+            r#"printf 'now\t%s\ncontainers\n' "$(date +%s)"
+(
+{containers}
+) | LC_ALL=C sed 's/^/ /'
+{agents}"#,
+            containers = containers::dev_containers_script(),
+            agents = agents_script(),
+        ))
+    }
+
+    /// The same blocks from each running dev container, after a line that names it.
+    fn list_inside(&self, output: &str) -> Option<String> {
+        let all = dev_containers_of(output);
+        let running = all.iter().filter(|c| c.is_running && !c.has_unknown_user);
+        let scripts = running.map(|dev| {
+            let script = format!("{}\n{}", dev.container.answer(&dev.name), agents_script());
+            dev.container.exec_and_go_on(&script)
+        });
+        let script: String = scripts.collect();
+        (!script.is_empty()).then_some(script)
     }
 
     fn items(&self, output: &str, host: &str) -> Result<Vec<QuickActionItem>, String> {
         let now = output.lines().find_map(|l| l.strip_prefix("now\t"));
         let now = now.and_then(|n| n.parse().ok());
         let mut items = Vec::new();
-        for part in output.split("\nagent\t").skip(1) {
-            let (name, text) = part.split_once('\n').unwrap_or((part, ""));
-            let Some(agent) = CODING_AGENTS.iter().find(|a| a.name() == name) else {
-                continue;
+        for (place, output) in places(output) {
+            for part in output.split("\nagent\t").skip(1) {
+                let (name, text) = part.split_once('\n').unwrap_or((part, ""));
+                let Some(agent) = CODING_AGENTS.iter().find(|a| a.name() == name) else {
+                    continue;
+                };
+                let line = |state: String| QuickActionItem {
+                    id: name.into(),
+                    label: name.into(),
+                    state,
+                    tone: QuickActionTone::Quiet,
+                    detail: String::new(),
+                    command: None,
+                    group: None,
+                    is_active: false,
+                    actions: vec![],
+                };
+                let sessions = agent.sessions(text);
+                let place = place.as_ref();
+                match sessions {
+                    Ok(sessions) if !sessions.is_empty() => {
+                        let session = |s| item(name, s, place, now, host);
+                        items.extend(sessions.iter().map(session))
+                    }
+                    // Only the host says that it has none, or why not.
+                    _ if place.is_some() => {}
+                    Ok(_) => items.push(line("no sessions".into())),
+                    Err(e) => items.push(line(e)),
+                }
+            }
+        }
+        // Running dev containers whose sessions are missing.
+        let answered: Vec<_> = places(output).into_iter().filter_map(|p| p.0).collect();
+        for dev in dev_containers_of(output).iter().filter(|c| c.is_running) {
+            let why = match dev.has_unknown_user {
+                true => "Pilotlight cannot tell which user VS Code uses in it",
+                false if answered.iter().any(|(c, _)| *c == dev.container) => continue,
+                false => "it did not answer",
             };
-            let line = |state: String| QuickActionItem {
-                id: name.into(),
-                label: name.into(),
-                state,
+            items.push(QuickActionItem {
+                id: in_item("dev container", Some(&dev.container)),
+                label: format!("Dev container {}", plain(&dev.name)),
+                state: format!("not available: {why}"),
                 tone: QuickActionTone::Quiet,
                 detail: String::new(),
                 command: None,
                 group: None,
                 is_active: false,
                 actions: vec![],
-            };
-            match agent.sessions(text) {
-                Ok(sessions) if sessions.is_empty() => items.push(line("no sessions".into())),
-                Ok(sessions) => items.extend(sessions.iter().map(|s| item(name, s, now, host))),
-                Err(e) => items.push(line(e)),
-            }
+            });
         }
         if items.is_empty() {
             let names: Vec<_> = CODING_AGENTS.iter().map(|a| a.name()).collect();
@@ -113,21 +148,23 @@ fi
 
     fn script(&self, action: &QuickAction) -> Result<String, String> {
         let unknown = || format!("{:?} is not a quick action for sessions.", action.label);
-        let (name, id) = action.item.split_once('/').ok_or_else(unknown)?;
+        let (item, place) = place_of(&action.item).ok_or_else(unknown)?;
+        let (name, id) = item.split_once('/').ok_or_else(unknown)?;
         let agent = CODING_AGENTS.iter().find(|a| a.name() == name);
         let agent = agent.ok_or_else(unknown)?;
         if action.label != STOP || !is_id(id) {
             return Err(unknown());
         }
         let stop = agent.stop(id).ok_or_else(unknown)?;
-        Ok(format!(
+        let script = format!(
             r#"{find}
 if ! program=$(find_program {program}); then echo '{name}: {NOT_FOUND}'; return 1; fi
 PATH="$(dirname "$program"):$PATH"
 {stop}"#,
             find = find(),
             program = agent.program(),
-        ))
+        );
+        Ok(in_place(script, place.as_ref()))
     }
 
     fn result(&self, _: &QuickAction, success: bool, output: &str) -> QuickActionResult {
@@ -136,6 +173,51 @@ PATH="$(dirname "$program"):$PATH"
             false => QuickActionResult::Failed(problem(output, ACCOUNT)),
         }
     }
+}
+
+/// One block for each coding agent.
+fn agents_script() -> String {
+    let mut script = find();
+    for agent in CODING_AGENTS {
+        script += &format!(
+            r#"
+if program=$(find_program {program}); then
+  printf '\nagent\t{name}\n'
+  (
+    PATH="$(dirname "$program"):$PATH"
+    {list}
+  )
+fi
+"#,
+            program = agent.program(),
+            name = agent.name(),
+            list = agent.list(),
+        );
+    }
+    script
+}
+
+/// The output of the host, then that of each dev container, with the container and its name.
+fn places(output: &str) -> Vec<(Option<(Container, String)>, &str)> {
+    let marker = format!("\n{ANSWER}\t");
+    let mut parts = output.split(marker.as_str());
+    let mut places = vec![(None, parts.next().unwrap_or_default())];
+    for part in parts {
+        let (head, text) = part.split_once('\n').unwrap_or((part, ""));
+        let (tag, name) = head.split_once('\t').unwrap_or((head, ""));
+        if let Some(container) = Container::from_tag(tag) {
+            places.push((Some((container, name.into())), text));
+        }
+    }
+    places
+}
+
+/// The dev containers in the output of `list`.
+fn dev_containers_of(output: &str) -> Vec<DevContainer> {
+    let host = output.split("\nagent\t").next().unwrap_or_default();
+    let lines = host.lines().skip_while(|l| *l != "containers").skip(1);
+    let lines = lines.map_while(|l| l.strip_prefix(' '));
+    containers::dev_containers(&lines.collect::<Vec<_>>().join("\n"))
 }
 
 fn find() -> String {
@@ -153,8 +235,15 @@ fn tone(state: &str) -> QuickActionTone {
     }
 }
 
-fn item(agent: &str, session: &Session, now: Option<u64>, host: &str) -> QuickActionItem {
-    let id = format!("{agent}/{}", session.id);
+/// `place`: the dev container, and its name.
+fn item(
+    agent: &str,
+    session: &Session,
+    place: Option<&(Container, String)>,
+    now: Option<u64>,
+    host: &str,
+) -> QuickActionItem {
+    let id = in_item(&format!("{agent}/{}", session.id), place.map(|p| &p.0));
     let folder = plain(&session.folder);
     let last = folder.trim_end_matches('/').rsplit('/').next();
     let name = session.name.as_deref().map(plain);
@@ -165,6 +254,7 @@ fn item(agent: &str, session: &Session, now: Option<u64>, host: &str) -> QuickAc
     let details = [
         Some(agent.into()),
         session.kind.map(Into::into),
+        place.map(|(_, name)| format!("dev container {}", plain(name))),
         Some(folder).filter(|f| !f.is_empty()),
         age,
     ];
@@ -192,9 +282,10 @@ fn item(agent: &str, session: &Session, now: Option<u64>, host: &str) -> QuickAc
     }
 }
 
-/// The folders of all sessions. Reads the output of `list`.
+/// The folders of the sessions on the host, not in dev containers. Reads the output of `list`.
 pub(super) fn folders(output: &str) -> Vec<String> {
-    let parts = output.split("\nagent\t").skip(1);
+    let host = places(output).swap_remove(0).1;
+    let parts = host.split("\nagent\t").skip(1);
     let sessions = parts.filter_map(|part| {
         let (name, text) = part.split_once('\n')?;
         let agent = CODING_AGENTS.iter().find(|a| a.name() == name)?;
@@ -344,6 +435,74 @@ mod tests {
         }
         let none = CodingAgents.items("now\t1\n", "laptop").unwrap_err();
         assert_eq!(none, "Claude Code and Codex: not found on this host");
+    }
+
+    const ID: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn sessions_in_dev_containers_show_up_with_the_others() {
+        let session = |id: &str, cwd: &str| {
+            let at = (NOW - 60) * 1000;
+            format!(
+                r#"[{{"cwd":"{cwd}","kind":"background","startedAt":{at},"id":"{id}","status":"idle"}}]"#
+            )
+        };
+        let tag = format!("Rootless Docker/{ID}/vscode");
+        let output = format!(
+            "\nagent\tClaude Code\n{}\nend\t0\n\
+             \nin dev container\t{tag}\tweb_dev\n\
+             \nagent\tClaude Code\n{}\nend\t0\n",
+            session("7c5dcf5d", "/home/me/app"),
+            session("7c5dcf5e", "/workspaces/web"),
+        );
+        let tail = "started 1 min ago";
+        let expected = [
+            row(
+                "app 7c5dcf5d",
+                &format!("idle, Claude Code, background, /home/me/app, {tail}"),
+                true,
+            ),
+            row(
+                "web 7c5dcf5e",
+                &format!(
+                    "idle, Claude Code, background, dev container web_dev, /workspaces/web, {tail}"
+                ),
+                true,
+            ),
+        ];
+        assert_eq!(rows(&output), expected);
+        let items = CodingAgents.items(&output, "laptop").unwrap();
+        assert_eq!(items[1].id, format!("Claude Code/7c5dcf5e@{tag}"));
+        let stop = CodingAgents.script(&items[1].actions[0]).unwrap();
+        assert!(
+            stop.contains(&format!("exec --user 'vscode' '{ID}' sh -c")),
+            "{stop}"
+        );
+        // Settings suggest folders of the host only.
+        assert_eq!(folders(&output), ["/home/me/app"]);
+    }
+
+    #[test]
+    fn looks_only_into_running_dev_containers() {
+        let container = |id: &str, running: bool| {
+            format!(" dev container\t{id}\t{running}\t/web\t/home/me/web\n metadata\t\"\"\n")
+        };
+        let stopped = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+        let output = format!(
+            "now\t1\ncontainers\n \n tool\tDocker\truns\n{}{} \n end\t0\n\nagent\tClaude Code\n[]\nend\t0\n",
+            container(ID, true),
+            container(stopped, false)
+        );
+        let script = CodingAgents.list_inside(&output).unwrap();
+        assert!(script.contains(&format!("exec '{ID}' sh -c")), "{script}");
+        assert!(!script.contains(stopped));
+        let none = "now\t1\ncontainers\n\nagent\tClaude Code\n[]\nend\t0\n";
+        assert_eq!(CodingAgents.list_inside(none), None);
+        // It did not answer: that is said, not left out.
+        let rows = rows(&output);
+        let state = "not available: it did not answer";
+        assert_eq!(rows[1], row("Dev container web", state, false));
+        assert_eq!(rows.len(), 2);
     }
 
     fn action(item: &str, label: &str) -> QuickAction {

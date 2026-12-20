@@ -3,7 +3,7 @@
 //! like the vitals do.
 
 use super::{
-    find_program, plain_text, Plugin, QuickAction, QuickActionItem, QuickActionResult,
+    find_program, plain_text, quote, Plugin, QuickAction, QuickActionItem, QuickActionResult,
     QuickActionTone, ACCOUNT, NOT_FOUND,
 };
 use crate::settings::HostSettings;
@@ -216,11 +216,11 @@ impl Plugin for Containers {
 fn list_script(system_run: &str) -> String {
     ask_each(
         system_run,
-        &format!("ps --all --no-trunc --format '{FORMAT}'"),
+        &format!("tool ps --all --no-trunc --format '{FORMAT}'"),
     )
 }
 
-/// `command`: fixed text.
+/// `command`: fixed `sh`. `tool` calls the tool with its options.
 fn ask_each(system_run: &str, command: &str) -> String {
     let find = find_program(PROGRAMS);
     let mut script = format!("system_run='{system_run}'\n{find}\n{PRELUDE}\n{ONLY_READS}\n");
@@ -238,7 +238,8 @@ fn ask_each(system_run: &str, command: &str) -> String {
 if {runs}; then
   if program=$(find_program {program}); then
     printf '\ntool\t{name}\truns\n'
-    call "$program" {options} {command}
+    tool() {{ call "$program" {options} "$@"; }}
+    {command}
     printf '\nend\t%s\n' "$?"
   else
     printf '\ntool\t{name}\t{NOT_FOUND}\n'
@@ -300,20 +301,226 @@ fn container(tool: &str, line: &str, host: &str) -> Option<QuickActionItem> {
     })
 }
 
-/// The folders on the host that its dev containers were made for.
-pub(super) fn dev_container_folders_script() -> String {
-    let label = "devcontainer.local_folder";
-    let format = format!("folder\t{{{{.Label \"{label}\"}}}}");
-    ask_each(
-        SYSTEM_RUN,
-        &format!("ps --all --filter label={label} --format '{format}'"),
-    )
+/// VS Code gives each dev container the folder on the host that it was made for.
+const LOCAL_FOLDER: &str = "devcontainer.local_folder";
+
+/// For `inspect`: a line for the container, one for each mount, and its settings as one JSON text.
+const DEV_CONTAINER_FORMAT: &str = "dev container\t{{.Id}}\t{{.State.Running}}\t{{.Name}}\t\
+     {{index .Config.Labels \"devcontainer.local_folder\"}}\n\
+     {{range .Mounts}}mount\t{{.Source}}\t{{.Destination}}\n{{end}}\
+     metadata\t{{json (index .Config.Labels \"devcontainer.metadata\")}}";
+
+/// The dev containers of the tools that run, also the stopped ones. Only reads.
+pub(super) fn dev_containers_script() -> String {
+    let command = format!(
+        r#"if out=$(tool ps --all --quiet --no-trunc --filter label={LOCAL_FOLDER}); then
+      ids=$(printf '%s\n' "$out" | grep -xE '[0-9a-f]{{12,64}}')
+      [ -z "$ids" ] || tool container inspect --format '{DEV_CONTAINER_FORMAT}' $ids
+    else
+      printf '%s\n' "$out"; false
+    fi"#
+    );
+    ask_each(SYSTEM_RUN, &command)
 }
 
-/// Reads the output of `dev_container_folders_script`.
-pub(super) fn dev_container_folders(output: &str) -> Vec<String> {
-    let folders = output.lines().filter_map(|l| l.strip_prefix("folder\t"));
-    folders.map(String::from).collect()
+/// A container that VS Code made for a project. Pilotlight never creates or builds one.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct DevContainer {
+    pub container: Container,
+    /// For the user.
+    pub name: String,
+    pub is_running: bool,
+    /// The folder on the host that it was made for.
+    pub local_folder: String,
+    /// Each a folder of the host, and where it is in the container.
+    pub mounts: Vec<(String, String)>,
+    /// Pilotlight cannot tell which user VS Code uses in it, so nothing runs there.
+    pub has_unknown_user: bool,
+}
+
+/// Reads the output of `dev_containers_script`.
+pub(super) fn dev_containers(output: &str) -> Vec<DevContainer> {
+    let mut found: Vec<DevContainer> = Vec::new();
+    for part in output.split("\ntool\t").skip(1) {
+        let Some((tool, text)) = part.split_once("\truns\n") else {
+            continue;
+        };
+        let Some(tool) = TOOLS.iter().find(|t| t.name == tool) else {
+            continue;
+        };
+        let start = found.len();
+        for line in text.lines() {
+            let parts: Vec<_> = line.split('\t').collect();
+            match (&parts[..], found[start..].last_mut()) {
+                (["dev container", id, running, name, folder], _) if is_id(id) => {
+                    found.push(DevContainer {
+                        container: Container {
+                            tool: tool.name,
+                            id: id.to_string(),
+                            user: None,
+                        },
+                        name: name.trim_start_matches('/').into(),
+                        is_running: *running == "true",
+                        local_folder: folder.trim_end_matches('/').into(),
+                        mounts: vec![],
+                        has_unknown_user: false,
+                    })
+                }
+                (["mount", from, to], Some(last)) => {
+                    last.mounts.push((from.to_string(), to.to_string()))
+                }
+                (["metadata", json], Some(last)) => match user_of(json) {
+                    Ok(user) => last.container.user = user,
+                    Err(()) => last.has_unknown_user = true,
+                },
+                _ => {}
+            }
+        }
+    }
+    found.retain(|c| c.local_folder.starts_with('/'));
+    found
+}
+
+/// The user that VS Code uses in the container, from the settings that it keeps in a label: a list,
+/// and the last one wins. None = the container's own default.
+fn user_of(json: &str) -> Result<Option<String>, ()> {
+    let text: String = serde_json::from_str(json).map_err(|_| ())?;
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let settings: serde_json::Value = serde_json::from_str(&text).map_err(|_| ())?;
+    let settings = match settings {
+        serde_json::Value::Array(list) => list,
+        one => vec![one],
+    };
+    let find = |key: &str| {
+        settings
+            .iter()
+            .rev()
+            .find_map(|s| s.get(key).and_then(|v| v.as_str()))
+    };
+    match find("remoteUser").or_else(|| find("containerUser")) {
+        None => Ok(None),
+        Some(user) if is_user(user) => Ok(Some(user.into())),
+        Some(_) => Err(()),
+    }
+}
+
+/// A name or a number, maybe with a group. Goes into a script, so nothing else is accepted.
+fn is_user(user: &str) -> bool {
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-' | ':');
+    (1..=64).contains(&user.len()) && !user.starts_with('-') && user.chars().all(is_plain)
+}
+
+/// A container on the host, and the user that scripts in it run as.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Container {
+    /// `name` of its tool.
+    tool: &'static str,
+    id: String,
+    /// None = the container's own default.
+    user: Option<String>,
+}
+
+impl Container {
+    /// Names it in the `id` of an item: `TOOL/ID/USER`. `from_tag` reads it.
+    pub fn tag(&self) -> String {
+        let user = self.user.as_deref().unwrap_or_default();
+        format!("{}/{}/{user}", self.tool, self.id)
+    }
+
+    /// Only what `tag` makes.
+    pub fn from_tag(tag: &str) -> Option<Container> {
+        let mut parts = tag.split('/');
+        let (tool, id, user) = (parts.next()?, parts.next()?, parts.next()?);
+        let tool = TOOLS.iter().find(|t| t.name == tool)?;
+        let user = (!user.is_empty()).then(|| user.to_string());
+        let is_fine = parts.next().is_none() && is_id(id) && user.as_deref().is_none_or(is_user);
+        is_fine.then(|| Container {
+            tool: tool.name,
+            id: id.into(),
+            user,
+        })
+    }
+
+    /// `sh` that runs `script` once in the container, as its user, if it is a running dev container and
+    /// its tool runs. `script` may end with `return`. Its output and errors come out together.
+    pub fn exec(&self, script: &str) -> String {
+        let (tool, id) = (self.tool(), &self.id);
+        let user = match &self.user {
+            Some(user) => format!(" --user '{user}'"),
+            None => String::new(),
+        };
+        let inner = quote(&format!("main() {{\n{script}\n}}\nmain"));
+        format!(
+            r#"{start}
+tool() {{ call "$program" {options} "$@"; }}
+case $(tool container inspect --format '{{{{.State.Running}}}} {{{{index .Config.Labels "{LOCAL_FOLDER}"}}}}' '{id}') in
+  'true '?*) ;;
+  *) echo 'its dev container does not run'; return 1 ;;
+esac
+tool exec{user} '{id}' sh -c {inner} sh"#,
+            start = tool_start(SYSTEM_RUN, tool, ONLY_READS),
+            options = tool.options,
+        )
+    }
+
+    /// Like `exec`, but the script goes on after it, whatever happened.
+    pub fn exec_and_go_on(&self, script: &str) -> String {
+        format!("inside() {{\n{}\n}}\ninside\n", self.exec(script))
+    }
+
+    /// `sh` that starts the container, if its tool runs.
+    pub fn start_script(&self) -> String {
+        let tool = self.tool();
+        format!(
+            "{}\ncall \"$program\" {} {} '{}'",
+            tool_start(SYSTEM_RUN, tool, CHANGES),
+            tool.options,
+            START.command,
+            self.id
+        )
+    }
+
+    /// `sh` for the first line of the answer of the container in a list, before what runs in it.
+    /// `name`: of the container, for the user.
+    pub fn answer(&self, name: &str) -> String {
+        let name: String = name.chars().filter(|c| !c.is_control()).collect();
+        let tag = quote(&self.tag());
+        format!("printf '\\n{ANSWER}\\t%s\\t%s\\n' {tag} {}", quote(&name))
+    }
+
+    fn tool(&self) -> &'static Tool {
+        TOOLS.iter().find(|t| t.name == self.tool).unwrap()
+    }
+}
+
+/// Starts the answer of a dev container in a list: `ANSWER`, its tag and its name, by `answer`. What
+/// follows comes from the container.
+pub(super) const ANSWER: &str = "in dev container";
+
+/// The `id` of an item without its container, and the container if it has one. `item` as from `in_item`.
+pub(super) fn place_of(item: &str) -> Option<(&str, Option<Container>)> {
+    match item.split_once('@') {
+        None => Some((item, None)),
+        Some((rest, tag)) => Some((rest, Some(Container::from_tag(tag)?))),
+    }
+}
+
+/// `script` itself on the host, or `exec` of it in the container.
+pub(super) fn in_place(script: String, place: Option<&Container>) -> String {
+    match place {
+        None => script,
+        Some(container) => container.exec(&script),
+    }
+}
+
+/// The `id` of an item, with the container where it is.
+pub(super) fn in_item(id: &str, container: Option<&Container>) -> String {
+    match container {
+        None => id.into(),
+        Some(container) => format!("{id}@{}", container.tag()),
+    }
 }
 
 /// Goes into a script, so nothing else is accepted.
@@ -330,32 +537,42 @@ fn action_script(system_run: &str, action: &QuickAction) -> Result<String, Strin
     if !is_id(id) {
         return Err(unknown());
     }
-    let Tool {
-        program,
-        runs,
-        idle,
-        options,
-        ..
-    } = tool;
     let bus = match verb.shows_output {
         true => ONLY_READS,
         false => CHANGES,
     };
     // 100 lines can still be long. The end of them matters most.
     Ok(format!(
+        r#"{start}
+output=$(call "$program" {options} {command} '{id}')
+status=$?
+printf '%s\n' "$output" | tail -c 200000
+return "$status""#,
+        start = tool_start(system_run, tool, bus),
+        options = tool.options,
+        command = verb.command
+    ))
+}
+
+/// `sh` that finds the program of the tool if the tool runs, and otherwise returns 1. `bus` is
+/// `ONLY_READS` or `CHANGES`.
+fn tool_start(system_run: &str, tool: &Tool, bus: &str) -> String {
+    let Tool {
+        name,
+        program,
+        runs,
+        idle,
+        ..
+    } = tool;
+    format!(
         r#"system_run='{system_run}'
 {find}
 {PRELUDE}
 {bus}
 if ! {runs}; then echo '{name}: {idle}'; return 1; fi
-if ! program=$(find_program {program}); then echo '{name}: {NOT_FOUND}'; return 1; fi
-output=$(call "$program" {options} {command} '{id}')
-status=$?
-printf '%s\n' "$output" | tail -c 200000
-return "$status""#,
+if ! program=$(find_program {program}); then echo '{name}: {NOT_FOUND}'; return 1; fi"#,
         find = find_program(PROGRAMS),
-        command = verb.command
-    ))
+    )
 }
 
 #[cfg(test)]

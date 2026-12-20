@@ -517,6 +517,60 @@ The Swift code was written without a Mac. The app builds on a Mac, reported by G
 
 A Mac as the host is not tested, see issue #19. The tasks of projects with a dev container come with issue #42.
 
+## Quick actions: dev containers (issue #42)
+
+### On Linux, without a Mac
+
+The scripts that the app sends, run by `sh` in the devcontainer, without SSH, with a fake `docker` and `dockerd` at the place of a rootless Docker (20 December 2026). Its `exec` ran the script on the same machine with another home folder. No real Docker or Podman was used, so the `inspect` templates are not tested.
+
+| Case | Result |
+|---|---|
+| Task of a project with a running dev container | read and run through `docker exec --user vscode`, with the command of the copy in the container. Its last run is in the container's home folder, none on the host |
+| The same dev container stopped | only "Start dev container", which called `docker start` and no `exec` |
+| No dev container, or Docker stopped | the reason, and nothing runs |
+| Claude Code session in a dev container | listed with the others, and Stop goes through `docker exec` |
+
+### On the Mac
+
+Prepare, with the app built from this change:
+
+1. The host needs an SSH name in Settings, and Pilotlight's public key. The SSH account must be able to use Docker without `sudo`.
+2. On the host, make a project with a dev container: `mkdir -p ~/pilotlight-test/web/.devcontainer && cd ~/pilotlight-test/web`. Write this to `.devcontainer/devcontainer.json`:
+
+   ```json
+   {
+     "image": "mcr.microsoft.com/devcontainers/javascript-node:22",
+     "remoteUser": "node",
+     "features": { "ghcr.io/anthropics/devcontainer-features/claude-code:1": {} }
+   }
+   ```
+
+   and this to `package.json`:
+
+   ```json
+   { "scripts": { "build": "for i in $(seq 60); do echo step $i; sleep 1; done; whoami; hostname" } }
+   ```
+
+3. Open the folder in VS Code on the Mac with Remote SSH, then "Dev Containers: Reopen in Container". In its terminal, start a background session of Claude Code: `claude --bg --name pilotlight-test "Run the command: touch /tmp/pilotlight-test"`.
+4. Close VS Code. In Settings, under the host, add the project folder `~/pilotlight-test/*` and save.
+
+| Case | How | Expected | Result |
+|---|---|---|---|
+| List | select the host, open `~/pilotlight-test/web` under "Tasks" | `npm: build`, with its command | not tested |
+| Run in the container | Run `build`, then Log after it ended | the log ends with `node` and the id of the container, not the host's name. `ls ~/.local/state/pilotlight/tasks` on the host does not list it | not tested |
+| Notification | Run `build`, close the main window | "succeeded after 1 min" | not tested |
+| Stop | Run `build`, then Stop | it asks first, then stops. `docker exec <container> pgrep -f pilotlight` finds nothing | not tested |
+| Tools of features | a task that needs a program which a dev container feature puts on the PATH, such as `nvm` or `mise` | it runs. Pilotlight uses `sh -l` in the container, not VS Code's `remoteEnv` or its probe of the user's shell | not tested |
+| Claude Code session | look under "Coding agent sessions" | `pilotlight-test` shows with "dev container" and the container's name, and Stop works as on the host | not tested |
+| Container stopped | `docker stop <container>`, then Refresh | under "Tasks", "its dev container is stopped" with "Start dev container". No task runs on the host | not tested |
+| Start | press "Start dev container", then Refresh | the container runs, and `build` shows again with Run | not tested |
+| No container | `docker rm -f <container>`, then Refresh | "Pilotlight never creates one", no Run, and `docker ps -a` shows no new container | not tested |
+| Docker stopped | `sudo systemctl stop docker.service`, then Refresh | the same reason, and Docker stays stopped | not tested |
+| Podman | the same with Podman's Dev Containers setting | as with Docker | not tested |
+| Phone hotspot | Run and Log | as at home | not tested |
+
+Not done: a task that runs in a dev container whose project folder was later removed from Settings does not show, so it cannot be stopped from Pilotlight. A Mac as the host is not tested, see issue #19.
+
 ## Host page: the new layout
 
 On the Mac, in the main window. The layout was written without a Mac.

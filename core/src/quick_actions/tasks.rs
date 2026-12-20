@@ -9,11 +9,17 @@
 //! - `log.2`, `log.1`, `log`: the output, the oldest part first
 //! - `stopped`: exists if the user stopped it
 //! - `end`: the exit code of the task, and the time. What it started can still run after that
+//!
+//! The tasks of a project with a dev container never run on the host. They are read and run only in
+//! its running dev container, as the user that VS Code uses there, and their last runs are in that
+//! user's home folder in the container. A stopped dev container can be started. Pilotlight never
+//! creates or builds one.
 
 mod mise;
 mod package_json;
 mod tasks_json;
 
+use super::containers::{self, in_item, in_place, place_of, Container, DevContainer, ANSWER};
 use super::{
     find_program, plain_text, project_folders, quote, Plugin, QuickAction, QuickActionItem,
     QuickActionResult, QuickActionTone, ACCOUNT, NOT_FOUND, READ_LIMIT,
@@ -72,6 +78,7 @@ struct Run {
 }
 
 const RUN: &str = "Run";
+const START: &str = "Start dev container";
 const STOP: &str = "Stop";
 const LOG: &str = "Log";
 
@@ -109,6 +116,8 @@ impl Plugin for Tasks {
                     group: run.group.clone(),
                     label: run.label.clone(),
                     task: Err("no longer in this project".into()),
+                    place: place_of(key).and_then(|(_, place)| place),
+                    can_start: false,
                 };
                 items.push(item(&found, Some(run), listing.now, host));
             }
@@ -117,6 +126,36 @@ impl Plugin for Tasks {
             true => Err("no tasks in the project folders".into()),
             false => Ok(items),
         }
+    }
+
+    /// The tasks of the projects in running dev containers, read there.
+    fn list_inside(&self, output: &str) -> Option<String> {
+        let listing = read(output);
+        let mut projects: Vec<(&Container, Vec<(String, &str)>)> = Vec::new();
+        for &project in &listing.in_dev_containers {
+            let Inside::Runs(container, inner) = inside(project, &listing.dev_containers) else {
+                continue;
+            };
+            let shown = (inner, project.folder);
+            match projects.iter_mut().find(|(c, _)| *c == container) {
+                Some((_, list)) => list.push(shown),
+                None => projects.push((container, vec![shown])),
+            }
+        }
+        let scripts = projects.iter().map(|(container, list)| {
+            let calls = list
+                .iter()
+                .map(|(inner, shown)| format!("project {} {}", quote(inner), quote(shown)));
+            let script = format!(
+                "{}\n{}\n{}",
+                container.answer(""),
+                list_functions(false),
+                calls.collect::<Vec<_>>().join("\n")
+            );
+            container.exec_and_go_on(&script)
+        });
+        let script: String = scripts.collect();
+        (!script.is_empty()).then_some(script)
     }
 
     fn needs_list(&self, action: &QuickAction) -> bool {
@@ -137,7 +176,10 @@ impl Plugin for Tasks {
         let found = listing.found.iter().find(|f| f.id == action.item);
         match found.map(|f| (f, &f.task)) {
             Some((found, Ok((folder, task)))) => match &task.run {
-                Ok(run) => Ok(start_script(found, folder, &task.command, run)),
+                Ok(run) => {
+                    let script = start_script(found, folder, &task.command, run);
+                    Ok(in_place(script, found.place.as_ref()))
+                }
                 Err(e) => Err(e.clone()),
             },
             _ => Err("This is not a quick action for tasks.".into()),
@@ -145,15 +187,18 @@ impl Plugin for Tasks {
     }
 
     fn script(&self, action: &QuickAction) -> Result<String, String> {
-        let key = &action.item;
-        match action.label.as_str() {
-            STOP if is_key(key) => Ok(stop_script(key)),
-            LOG if is_key(key) => Ok(log_script(key)),
-            _ => Err(format!(
-                "{:?} is not a quick action for tasks.",
-                action.label
-            )),
+        let wrong = || format!("{:?} is not a quick action for tasks.", action.label);
+        let (key, place) = place_of(&action.item).ok_or_else(wrong)?;
+        if !is_key(key) {
+            return Err(wrong());
         }
+        let script = match (action.label.as_str(), &place) {
+            (STOP, _) => stop_script(key),
+            (LOG, _) => log_script(key),
+            (START, Some(container)) => return Ok(container.start_script()),
+            _ => return Err(wrong()),
+        };
+        Ok(in_place(script, place.as_ref()))
     }
 
     fn result(&self, action: &QuickAction, success: bool, output: &str) -> QuickActionResult {
@@ -185,18 +230,35 @@ pub fn read_task_ends(
     route: SshRoute,
     items: Vec<String>,
 ) -> Result<Vec<TaskEnd>, CoreError> {
-    let script = format!("{}\nlist_runs", state_functions());
-    match run_script(&ssh_folder, &host, route, &script, READ_LIMIT) {
+    match run_script(&ssh_folder, &host, route, &ends_script(&items), READ_LIMIT) {
         Script::Finished { output, .. } => Ok(ends(&output, items)),
         Script::NotStarted(e) | Script::Lost(e) => Err(e.into()),
     }
 }
 
+/// The last runs on the host, and in the dev containers of these items.
+fn ends_script(items: &[String]) -> String {
+    let mut script = format!("{}\nlist_runs\n", state_functions());
+    let mut seen = Vec::new();
+    for (_, place) in items.iter().filter_map(|item| place_of(item)) {
+        let Some(container) = place.filter(|c| !seen.contains(c)) else {
+            continue;
+        };
+        let inner = format!("{}\n{}\nlist_runs", container.answer(""), state_functions());
+        script += &container.exec_and_go_on(&inner);
+        seen.push(container);
+    }
+    script
+}
+
 fn ends(output: &str, items: Vec<String>) -> Vec<TaskEnd> {
-    let runs = read(output).runs;
+    let Listing { runs, answered, .. } = read(output);
     let end = |item: String| {
+        let place = place_of(&item).and_then(|(_, place)| place);
+        let is_unknown = place.is_some_and(|c| !answered.contains(&c.tag()));
         let message = match runs.get(&item).map(|run| (run, &run.state)) {
             Some((_, State::Running)) => return None,
+            None if is_unknown => Some(UNFOLLOWED.into()),
             None | Some((_, State::Stopped)) => None,
             Some((run, State::Ended { code, at } | State::Leftover { code, at })) => {
                 let took = duration(at.saturating_sub(run.started));
@@ -210,6 +272,7 @@ fn ends(output: &str, items: Vec<String>) -> Vec<TaskEnd> {
 }
 
 const LOST: &str = "ended without a result, for example because the host restarted";
+const UNFOLLOWED: &str = "result unknown: its dev container does not answer";
 
 fn how_it_ended(code: u32) -> String {
     match code {
@@ -250,18 +313,27 @@ struct LastRun {
 
 /// A row of the list.
 struct Found<'a> {
+    /// `key`, with the dev container where it runs, as from `in_item`.
     id: String,
     group: String,
     label: String,
     /// The folder and the task. Err = why there is none, for the user.
     task: Result<(&'a str, Task), String>,
+    /// The dev container where the task runs. None = on the host.
+    place: Option<Container>,
+    /// The row offers to start `place`.
+    can_start: bool,
 }
 
 struct Listing<'a> {
     now: u64,
-    /// By key.
+    /// By `id` of the row.
     runs: HashMap<String, LastRun>,
     found: Vec<Found<'a>>,
+    in_dev_containers: Vec<DevProject<'a>>,
+    dev_containers: Vec<DevContainer>,
+    /// The tags of the dev containers that answered.
+    answered: HashSet<String>,
 }
 
 /// What a script printed: lines that the script wrote itself, each with the text that follows it. That
@@ -285,26 +357,47 @@ fn blocks(output: &str) -> Vec<(Vec<&str>, String)> {
     blocks
 }
 
+/// Reads the output of `list_script`, then of `list_inside`, and of `ends_script`.
 fn read(output: &str) -> Listing<'_> {
     let (mut now, mut home, mut is_mac) = (0, "", false);
     let mut programs = Vec::new();
-    let (mut folder, mut real_folder, mut has_dev_container) = ("", "", false);
+    let (mut folder, mut real_folder, mut shown) = ("", "", None);
     let (mut runs, mut found) = (HashMap::new(), Vec::new());
+    let (mut in_dev_containers, mut dev_containers) = (Vec::new(), Vec::new());
+    let (mut place, mut answered) = (None, HashSet::new());
+    // The groups, in the order of the project folders.
+    let mut order = Vec::new();
     for (line, text) in blocks(output) {
         match line[..] {
             ["now", time] => now = time.parse().unwrap_or(0),
             ["home", path] => home = path,
             ["system", name] => is_mac = name == "Darwin",
             ["program", name] => programs.push(name),
+            ["containers"] => dev_containers = containers::dev_containers(&text),
+            // Only a container prints this, and what follows is from there.
+            [ANSWER, tag, _] => {
+                place = Container::from_tag(tag);
+                answered.insert(tag.to_string());
+                programs.clear();
+            }
             ["run", key, started, state] => {
                 if let Some(run) = last_run(started, state, &text) {
-                    runs.insert(key.to_string(), run);
+                    runs.insert(in_item(key, place.as_ref()), run);
                 }
             }
             ["project", path, real] => {
-                (folder, real_folder, has_dev_container) = (path, real, false)
+                (folder, real_folder, shown) = (path, real, None);
+                if place.is_none() {
+                    order.push(project_folders::short(path, home));
+                }
             }
-            ["dev container"] => has_dev_container = true,
+            // The folder on the host, when the project is in a dev container.
+            ["shown", path] => shown = Some(path),
+            ["dev container", config] => in_dev_containers.push(DevProject {
+                folder,
+                real: real_folder,
+                config,
+            }),
             ["tasks", runner, word] => {
                 let Some(runner) = TASK_RUNNERS.iter().find(|r| r.name() == runner) else {
                     continue;
@@ -315,22 +408,23 @@ fn read(output: &str) -> Listing<'_> {
                     is_mac,
                     programs: &programs,
                 };
-                let group = project_folders::short(folder, home);
+                let group = project_folders::short(shown.unwrap_or(folder), home);
                 match runner.tasks(&project, word, &text) {
                     Ok(tasks) => found.extend(tasks.into_iter().map(|mut task| {
                         // The host does not keep an empty line at the end.
                         task.command.truncate(task.command.trim_end().len());
-                        if has_dev_container {
-                            task.run = Err(DEV_CONTAINER.into());
-                        } else if let Err(e) = check(&task) {
+                        if let Err(e) = check(&task) {
                             task.run = Err(e);
                         }
+                        // The real folder: a link to a project is not another project.
+                        let key = key(runner.name(), real_folder, &task.name);
                         Found {
-                            // The real folder: a link to a project is not another project.
-                            id: key(runner.name(), real_folder, &task.name),
+                            id: in_item(&key, place.as_ref()),
                             group: group.clone(),
                             label: format!("{}: {}", task.tool, plain_text(&task.name)),
                             task: Ok((folder, task)),
+                            place: place.clone(),
+                            can_start: false,
                         }
                     })),
                     Err(e) => found.push(Found {
@@ -338,18 +432,125 @@ fn read(output: &str) -> Listing<'_> {
                         group,
                         label: runner.name().into(),
                         task: Err(e),
+                        place: None,
+                        can_start: false,
                     }),
                 }
             }
             _ => {}
         }
     }
-    Listing { now, runs, found }
+    // A row for each project whose tasks cannot be read in its dev container.
+    for &project in &in_dev_containers {
+        let (start, reason) = match inside(project, &dev_containers) {
+            Inside::Runs(container, _) if answered.contains(&container.tag()) => continue,
+            Inside::Runs(..) => (None, NO_ANSWER),
+            Inside::Stopped(container) => (Some(container.clone()), DEV_CONTAINER_STOPPED),
+            Inside::Unavailable(why) => (None, why),
+        };
+        found.push(Found {
+            id: in_item(&key("dev container", project.real, ""), start.as_ref()),
+            group: project_folders::short(project.folder, home),
+            label: "Dev container".into(),
+            task: Err(reason.into()),
+            can_start: start.is_some(),
+            place: start,
+        });
+    }
+    found.sort_by_key(|f| {
+        order
+            .iter()
+            .position(|g| *g == f.group)
+            .unwrap_or(usize::MAX)
+    });
+    Listing {
+        now,
+        runs,
+        found,
+        in_dev_containers,
+        dev_containers,
+        answered,
+    }
 }
 
-/// A hard rule: such a task never runs on the host.
-const DEV_CONTAINER: &str =
-    "not available: the project has a dev container, so its tasks do not run on the host";
+// Hard rules: the tasks of a project with a dev container never run on the host, and Pilotlight never
+// creates a dev container.
+const NO_DEV_CONTAINER: &str =
+    "not available: the project has a dev container, but Docker or Podman \
+     has none for it. Pilotlight never creates one: open the project in VS Code";
+const DEV_CONTAINER_STOPPED: &str = "its dev container is stopped. Start it to see the tasks";
+const NO_ANSWER: &str = "not available: its dev container did not answer";
+const NOT_MOUNTED: &str = "not available: the project is not in its dev container";
+const UNKNOWN_USER: &str =
+    "not available: Pilotlight cannot tell which user VS Code uses in its dev container";
+
+/// Where the tasks of a project with a dev container are.
+enum Inside<'a> {
+    /// With the folder of the project in it.
+    Runs(&'a Container, String),
+    Stopped(&'a Container),
+    /// The reason, for the user.
+    Unavailable(&'static str),
+}
+
+/// A project of the host with a dev container.
+#[derive(Clone, Copy)]
+struct DevProject<'a> {
+    /// As from the project folders in the settings.
+    folder: &'a str,
+    /// The same folder without links.
+    real: &'a str,
+    /// The folder that has the dev container, without links: the project or one above it.
+    config: &'a str,
+}
+
+impl DevProject<'_> {
+    /// The project folder in each way that VS Code may have opened it, each with the folder that has
+    /// the dev container. With links, only if the project itself has it.
+    fn paths(&self) -> Vec<(&str, &str)> {
+        let folder = self.folder.trim_end_matches('/');
+        let mut paths = vec![(self.real, self.config)];
+        if self.config == self.real && folder != self.real {
+            paths.push((folder, folder));
+        }
+        paths
+    }
+}
+
+fn inside<'a>(project: DevProject, all: &'a [DevContainer]) -> Inside<'a> {
+    let paths = project.paths();
+    let own = all
+        .iter()
+        .filter(|c| paths.iter().any(|(_, config)| c.local_folder == *config));
+    let (running, stopped): (Vec<_>, Vec<_>) = own.partition(|c| c.is_running);
+    let Some(dev) = running.first() else {
+        return match stopped.first() {
+            Some(dev) => Inside::Stopped(&dev.container),
+            None => Inside::Unavailable(NO_DEV_CONTAINER),
+        };
+    };
+    if dev.has_unknown_user {
+        return Inside::Unavailable(UNKNOWN_USER);
+    }
+    // The part of the path inside the mount that holds the project, and where that mount is.
+    let inside_mount = |(from, to): &(String, String)| {
+        let from = from.trim_end_matches('/');
+        let rests = paths.iter().filter_map(|(path, _)| path.strip_prefix(from));
+        let rest = rests
+            .into_iter()
+            .find(|r| r.is_empty() || r.starts_with('/'))?;
+        Some((from.len(), format!("{}{rest}", to.trim_end_matches('/'))))
+    };
+    match dev
+        .mounts
+        .iter()
+        .filter_map(inside_mount)
+        .max_by_key(|m| m.0)
+    {
+        Some((_, folder)) => Inside::Runs(&dev.container, folder),
+        None => Inside::Unavailable(NOT_MOUNTED),
+    }
+}
 
 /// What the user cannot see must not run.
 fn check(task: &Task) -> Result<(), String> {
@@ -439,6 +640,9 @@ fn item(found: &Found, last: Option<&LastRun>, now: u64, host: &str) -> QuickAct
     if last.is_some() {
         actions.push(action(LOG, None, None));
     }
+    if found.can_start {
+        actions.push(action(START, None, None));
+    }
     let tone = match last.map(|run| &run.state) {
         Some(State::Ended { code, .. } | State::Leftover { code, .. }) if *code != 0 => {
             QuickActionTone::Failed
@@ -514,13 +718,41 @@ list_runs() {{
     )
 }
 
+/// On the host. The projects with a dev container are read there, by `list_inside`.
 fn list_script(folders: &[String]) -> String {
+    let globs: Vec<_> = folders.iter().map(|f| project_folders::glob(f)).collect();
+    format!(
+        r#"{functions}
+printf 'now\t%s\nhome\t%s\n' "$(date +%s)" "$HOME"
+projects=$(for folder in {globs}; do project "$folder"; done)
+printf '%s\n' "$projects"
+case "$newline$projects" in
+  *"${{newline}}dev container$tab"*)
+    echo containers
+    (
+{containers}
+    ) | indented ;;
+esac
+"#,
+        functions = list_functions(true),
+        globs = globs.join(" "),
+        containers = containers::dev_containers_script(),
+    )
+}
+
+/// `sh`: `project FOLDER`, which prints the project and its tasks, and before that the programs and the
+/// last runs. On the host, a project with a dev container only says so. In a dev container,
+/// `project FOLDER SHOWN` also prints the folder on the host.
+fn list_functions(on_host: bool) -> String {
     let mut runners = String::new();
     for runner in TASK_RUNNERS {
         let (name, list) = (runner.name(), runner.list());
         runners += &format!("  runner='{name}'\n  {}\n", list.trim());
     }
-    let globs: Vec<_> = folders.iter().map(|f| project_folders::glob(f)).collect();
+    let dev_container = match on_host {
+        true => r#"  if has_dev_container; then printf 'dev container\t%s\n' "$above"; exit; fi"#,
+        false => r#"  if [ -n "$2" ]; then printf 'shown\t%s\n' "$2"; fi"#,
+    };
     format!(
         r#"{find}
 {state}
@@ -545,21 +777,19 @@ project() {{ (
   real=$(pwd -P)
   case "$1$real" in *"$newline"* | *"$tab"*) exit ;; esac
   printf 'project\t%s\t%s\n' "$1" "$real"
-  if has_dev_container; then echo 'dev container'; fi
+{dev_container}
 {runners}
 ) }}
 
-printf 'now\t%s\nhome\t%s\nsystem\t%s\n' "$(date +%s)" "$HOME" "$(uname)"
+printf 'system\t%s\n' "$(uname)"
 for name in {programs}; do
   if find_program "$name" >/dev/null; then printf 'program\t%s\n' "$name"; fi
 done
 list_runs
-for folder in {globs}; do project "$folder"; done
 "#,
         find = find_program(PROGRAMS),
         state = state_functions(),
         programs = PROGRAMS.join(" "),
-        globs = globs.join(" "),
     )
 }
 
@@ -653,7 +883,8 @@ status=$?
 rmdir "$dir.lock"
 return "$status""#,
         state = state_functions(),
-        key = found.id,
+        // Without the dev container: the folder is in there.
+        key = place_of(&found.id).map(|(key, _)| key).unwrap_or_default(),
         about = quote(&about),
         task = quote(&task),
         WATCH = quote(WATCH),
@@ -779,6 +1010,41 @@ mod tests {
         }
     }
 
+    #[test]
+    fn finds_the_dev_container_also_through_a_link() {
+        let container = Container::from_tag(&format!("Docker/{}/", "a".repeat(64))).unwrap();
+        let dev = |folder: &str, mount: &str| DevContainer {
+            container: container.clone(),
+            name: "web".into(),
+            is_running: true,
+            local_folder: folder.into(),
+            mounts: vec![(mount.into(), "/workspaces/web".into())],
+            has_unknown_user: false,
+        };
+        // VS Code opened ~/code/web, which is a link to /data/web.
+        let project = DevProject {
+            folder: "/home/me/code/web/",
+            real: "/data/web",
+            config: "/data/web",
+        };
+        for (folder, mount) in [
+            ("/data/web", "/data/web"),
+            ("/home/me/code/web", "/home/me/code/web"),
+            ("/home/me/code/web", "/data"),
+        ] {
+            match inside(project, &[dev(folder, mount)]) {
+                Inside::Runs(_, inner) if inner.starts_with("/workspaces/web") => {}
+                _ => panic!("{folder} {mount}"),
+            }
+        }
+        let is_unavailable = |dev: DevContainer, why: &str| matches!(inside(project, &[dev]), Inside::Unavailable(w) if w == why);
+        assert!(is_unavailable(
+            dev("/home/me/code/api", "/data/web"),
+            NO_DEV_CONTAINER
+        ));
+        assert!(is_unavailable(dev("/data/web", "/srv"), NOT_MOUNTED));
+    }
+
     /// The names of the folders on the hosts depend on it.
     #[test]
     fn a_key_never_changes() {
@@ -832,14 +1098,20 @@ mod tests {
                     .env("HOME", self.dir.path(""))
                     .env("SHELL", "/bin/sh")
                     .env("PATH", "/usr/bin:/bin")
+                    .env("XDG_RUNTIME_DIR", self.dir.path("run"))
                     .output()
                     .unwrap();
                 assert!(out.stderr.is_empty(), "{out:?}");
                 (out.status.success(), String::from_utf8(out.stdout).unwrap())
             }
 
+            /// As `read_list` does.
             fn list(&self) -> String {
-                self.run(&Tasks.list(&self.settings).unwrap()).1
+                let output = self.run(&Tasks.list(&self.settings).unwrap()).1;
+                match Tasks.list_inside(&output) {
+                    Some(script) => format!("{output}\n{}", self.run(&script).1),
+                    None => output,
+                }
             }
 
             fn items(&self) -> Vec<QuickActionItem> {
@@ -1110,7 +1382,7 @@ mod tests {
                 .map(|i| (i.group.unwrap(), i.state, i.actions.len()))
                 .collect();
             let expected = [
-                ("~/code/inside", DEV_CONTAINER, 0),
+                ("~/code/inside", NO_DEV_CONTAINER, 0),
                 ("~/code/my app", "not run yet", 1),
             ];
             assert_eq!(rows, expected.map(|(a, b, c)| (a.into(), b.into(), c)));
@@ -1120,6 +1392,132 @@ mod tests {
             std::fs::write(host.dir.path("code/.devcontainer.json"), "{}").unwrap();
             assert!(matches!(host.act(&run), QuickActionResult::Failed(_)));
             assert!(host.items().iter().all(|i| i.actions.is_empty()));
+        }
+
+        const ID: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+        impl Host {
+            /// "my app" gets a dev container that Rootless Docker runs, and in it the project has its
+            /// own command. The fake `docker exec` runs the script with the home folder of the container.
+            fn with_dev_container(inside: &str) -> Host {
+                let host = Host::new("echo on the host");
+                std::fs::create_dir_all(host.dir.path("bin")).unwrap();
+                std::fs::create_dir_all(host.dir.path("code/my app/.devcontainer")).unwrap();
+                let mounted = host.dir.path("mnt/my app/.vscode");
+                std::fs::create_dir_all(&mounted).unwrap();
+                let file = serde_json::json!({"tasks": [
+                    {"label": "build", "type": "shell", "command": inside}
+                ]});
+                std::fs::write(format!("{mounted}/tasks.json"), file.to_string()).unwrap();
+                std::fs::create_dir_all(host.dir.path("container home")).unwrap();
+                std::fs::create_dir_all(host.dir.path("run")).unwrap();
+                host.dir.script(
+                    "bin/docker",
+                    r#"echo "docker $*" >> "$HOME/calls"
+while [ "${1#--}" != "$1" ]; do shift 2; done
+case "$1" in
+  ps) cat "$HOME/ids" ;;
+  container) case "$*" in
+      *'dev container'*) cat "$HOME/inspect" ;;
+      *) head -n 1 "$HOME/inspect" | awk -F '\t' '{ print $3 " " $5 }' ;;
+    esac ;;
+  exec) shift; [ "$1" != --user ] || { echo "exec as $2" >> "$HOME/calls"; shift 2; }
+    shift; cd / && exec env HOME="$HOME/container home" "$@" ;;
+esac"#,
+                );
+                host.dir.script("bin/dockerd", "read -r line");
+                host.container(true);
+                host
+            }
+
+            fn container(&self, is_running: bool) {
+                std::fs::write(self.dir.path("ids"), format!("{ID}\n")).unwrap();
+                let inspect = format!(
+                    "dev container\t{ID}\t{is_running}\t/app_devcontainer\t{}\n\
+                     mount\t{}\t{}\nmetadata\t{:?}\n",
+                    self.dir.path("code/my app"),
+                    self.dir.path("code/my app"),
+                    self.dir.path("mnt/my app"),
+                    r#"[{"remoteUser":"root"},{"remoteUser":"vscode"}]"#,
+                );
+                std::fs::write(self.dir.path("inspect"), inspect).unwrap();
+            }
+
+            fn start_docker(&self) -> std::process::Child {
+                let child = Command::new(self.dir.path("bin/dockerd"))
+                    .stdin(std::process::Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                std::fs::write(self.dir.path("run/docker.pid"), child.id().to_string()).unwrap();
+                child
+            }
+
+            fn calls(&self) -> String {
+                let calls = std::fs::read_to_string(self.dir.path("calls")).unwrap_or_default();
+                let _ = std::fs::remove_file(self.dir.path("calls"));
+                calls
+            }
+
+            fn end_of(&self, item: &str) -> Option<TaskEnd> {
+                let (_, output) = self.run(&ends_script(&[item.into()]));
+                ends(&output, vec![item.into()]).pop()
+            }
+        }
+
+        #[test]
+        fn the_tasks_of_a_dev_container_run_only_in_it() {
+            let host = Host::with_dev_container("echo in the container; pwd");
+            let mut docker = host.start_docker();
+            let item = host.items().remove(0);
+            assert_eq!(item.command.as_deref(), Some("echo in the container; pwd"));
+            assert_eq!(item.group.as_deref(), Some("~/code/my app"));
+            let place = format!("@Rootless Docker/{ID}/vscode");
+            assert!(item.id.ends_with(&place), "{item:?}");
+
+            let run = host.action("Run");
+            assert_eq!(host.act(&run), QuickActionResult::Started);
+            assert!(host.calls().contains("exec as vscode\n"));
+            let end = wait_for(|| host.end_of(&run.item)).message.unwrap();
+            assert!(end.starts_with("succeeded after "), "{end}");
+            let log = format!("in the container\n{}", host.dir.path("mnt/my app"));
+            assert_eq!(host.act(&host.action("Log")), QuickActionResult::Text(log));
+            let state = |home: &str| format!("{home}.local/state/pilotlight/tasks");
+            assert!(std::fs::metadata(host.dir.path(&state("container home/"))).is_ok());
+            assert!(std::fs::metadata(host.dir.path(&state(""))).is_err());
+
+            // Stopped: it can only be started, and nothing runs in it.
+            host.container(false);
+            let item = host.items().remove(0);
+            let labels: Vec<_> = item.actions.iter().map(|a| a.label.as_str()).collect();
+            assert_eq!(
+                (item.state.as_str(), labels),
+                (DEV_CONTAINER_STOPPED, vec![START])
+            );
+            host.calls();
+            assert_eq!(host.act(&item.actions[0]), QuickActionResult::Done);
+            let calls = host.calls();
+            assert!(calls.contains(&format!(" start {ID}\n")), "{calls}");
+            assert!(!calls.contains(" exec "), "{calls}");
+            // Its tasks did not end, but they can no longer be followed.
+            let end = host.end_of(&run.item).unwrap().message;
+            assert_eq!(end.as_deref(), Some(UNFOLLOWED));
+
+            // Without one, and without Docker, nothing runs anywhere.
+            std::fs::write(host.dir.path("ids"), "").unwrap();
+            let item = host.items().remove(0);
+            assert_eq!(
+                (item.state.as_str(), item.actions.len()),
+                (NO_DEV_CONTAINER, 0)
+            );
+            docker.kill().unwrap();
+            docker.wait().unwrap();
+            host.container(true);
+            let item = host.items().remove(0);
+            assert_eq!(
+                (item.state.as_str(), item.actions.len()),
+                (NO_DEV_CONTAINER, 0)
+            );
+            assert!(!host.calls().contains(" exec "));
         }
 
         impl Host {
