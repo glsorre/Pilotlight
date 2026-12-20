@@ -13,6 +13,7 @@ mod processes;
 mod temperature;
 mod uptime;
 
+pub(crate) use containers::problem;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 

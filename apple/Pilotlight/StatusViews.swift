@@ -326,12 +326,163 @@ struct Bars: View {
     }
 }
 
+/// An action that waits for the answer to its question. It keeps its host: the user can select another.
+struct AskedAction {
+    let action: QuickAction
+    let hostId: String
+}
+
+/// What the user can do on the host over SSH. It does not know what the actions are about.
+struct QuickActionsView: View {
+    let host: HostSettings
+    @Binding var asked: AskedAction?
+    @Environment(AppModel.self) private var model
+
+    private var isBusy: Bool { model.runningActions[host.id] != nil || model.actionReads[host.id] != nil }
+
+    var body: some View {
+        Section("Quick actions") {
+            HStack {
+                if isBusy { ProgressView().controlSize(.small) }
+                Text(state).foregroundStyle(.secondary)
+                Spacer()
+                Button("Refresh") { Task { await model.refreshActions(of: host) } }
+                    .disabled(isBusy || model.actionRoute(of: host) == nil)
+            }
+            if let ended = model.actionResults[host.id], let problem = ended.problem {
+                HStack {
+                    Text(problem).foregroundStyle(.red).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("OK") { model.dismissActionResult(host.id) }
+                }
+            }
+        }
+        ForEach(model.quickActions[host.id] ?? [], id: \.title) { section in
+            Section("Quick actions: \(section.title)") {
+                switch section.content {
+                case .unavailable(let reason):
+                    Text("Not available: \(reason)").foregroundStyle(.secondary).textSelection(.enabled)
+                case .items(let items):
+                    ForEach(items, id: \.id) { row($0) }
+                }
+            }
+        }
+    }
+
+    private var state: String {
+        if let action = model.runningActions[host.id] { return "\(action.label): \(action.title)…" }
+        if model.actionReads[host.id] != nil { return "Reading over SSH…" }
+        if model.actionRoute(of: host) == nil {
+            return model.statuses[host.id] == nil ? "Checking the host…" : "Not available while the host does not answer."
+        }
+        return "Read over SSH when you look."
+    }
+
+    private func row(_ item: QuickActionItem) -> some View {
+        HStack {
+            VStack(alignment: .leading) {
+                Text(item.label)
+                Text(item.detail).font(.callout).foregroundStyle(.secondary)
+            }
+            .textSelection(.enabled)
+            Spacer()
+            ForEach(item.actions, id: \.label) { action in
+                Button(action.label) {
+                    if action.question == nil {
+                        model.run(action, on: host.id)
+                    } else {
+                        asked = AskedAction(action: action, hostId: host.id)
+                    }
+                }
+                .accessibilityLabel("\(action.label) \(action.title)")
+            }
+            .disabled(isBusy)
+        }
+    }
+}
+
+extension ActionResult {
+    /// Nil = nothing went wrong.
+    var problem: String? {
+        switch result {
+        case .done, .text: nil
+        case .failed(let text), .unknown(let text): "\(action.label) \(action.title): \(text)"
+        }
+    }
+
+    var text: String? {
+        if case .text(let text) = result { text } else { nil }
+    }
+}
+
+/// Reads the quick actions while the host is shown, and shows their questions and logs. For the whole
+/// form, because its rows can come and go.
+struct QuickActionDialogs: ViewModifier {
+    let host: HostSettings
+    @Binding var asked: AskedAction?
+    @Environment(AppModel.self) private var model
+
+    private struct Shown: Equatable {
+        let host: HostSettings
+        let route: SshRoute?
+    }
+
+    func body(content: Content) -> some View {
+        let ended = model.actionResults[host.id]
+        content
+            .task(id: Shown(host: host, route: model.actionRoute(of: host))) { await model.refreshActions(of: host) }
+            .confirmationDialog(
+                asked?.action.question ?? "",
+                isPresented: Binding { asked != nil } set: { if !$0 { asked = nil } },
+                presenting: asked
+            ) { asked in
+                Button(asked.action.label, role: .destructive) { model.run(asked.action, on: asked.hostId) }
+            }
+            .sheet(isPresented: Binding { ended?.text != nil } set: { if !$0 { model.dismissActionResult(host.id) } }) {
+                if let ended, let text = ended.text {
+                    LogView(title: "\(ended.action.label): \(ended.action.title)", text: text) {
+                        model.dismissActionResult(host.id)
+                    }
+                }
+            }
+    }
+}
+
+/// The last lines of a log, as they were when the user asked.
+struct LogView: View {
+    let title: String
+    let text: String
+    let close: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            Text(title).font(.headline)
+            ScrollView([.horizontal, .vertical]) {
+                Text(text.isEmpty ? "The log is empty." : text)
+                    .font(.callout.monospaced())
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .defaultScrollAnchor(.bottomLeading)
+            HStack {
+                Spacer()
+                Button("Done", action: close).keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding()
+        .frame(minWidth: 600, minHeight: 400)
+    }
+}
+
 struct MainView: View {
     static let windowID = "main"
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
     @Environment(\.controlActiveState) private var activeState
     @State private var selection: String?
+    /// Waits for the answer to its question.
+    @State private var asked: AskedAction?
 
     private var selected: HostSettings? {
         model.settings.hosts.first { $0.id == selection } ?? model.primaryHost
@@ -348,12 +499,14 @@ struct MainView: View {
                 Form {
                     HostHeader(host: host)
                     if host.outsideAddress != nil { SshRouteSection(host: host) }
+                    if host.sshName != nil { QuickActionsView(host: host, asked: $asked) }
                     // While the host does not answer, its agent cannot either.
                     if model.statuses[host.id]?.path.answers == true, let vitals = model.vitals[host.id] {
                         VitalsView(sections: vitals)
                     }
                 }
                 .formStyle(.grouped)
+                .modifier(QuickActionDialogs(host: host, asked: $asked))
                 .navigationTitle(host.name)
                 .safeAreaInset(edge: .bottom) {
                     VStack(alignment: .leading, spacing: 8) {

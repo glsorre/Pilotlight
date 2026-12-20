@@ -375,3 +375,39 @@ Prepare, with the app built from this change:
 | Settings open during a change | open Settings, change the route in the main window, then change and save something in Settings | the new route stays | not tested |
 | Back to automatic | press it in the panel | the line disappears, the main window shows Automatic | not tested |
 | A different machine | after a login that worked, enter the address of another machine with an SSH server as the outside address. Test "SSH login outside Tailscale" | "Host key verification failed", with the address used | not tested |
+
+## Quick actions: containers (issue #39)
+
+### On Linux, without a Mac
+
+The code behind the app, in the devcontainer, against a real SSH server on the same machine (OpenSSH 10.0, 20 December 2026). `docker` and `dockerd` were fake programs, at the place of a rootless Docker. No real Docker or Podman was used.
+
+| Case | Result |
+|---|---|
+| Docker stopped | "not running", and `docker` was not called |
+| List, log, restart, stop | work, each with one call of `docker` |
+| Connection ended on the host during a stop | "Result unknown", and `docker stop` was called once |
+| Another host key | refused, and `docker` was not called |
+
+### On the Mac
+
+Prepare, with the app built from this change:
+
+1. The host needs an SSH name in Settings, and Pilotlight's public key. The SSH account must be able to use Docker or Podman without `sudo`.
+2. On the host, make a container for the test: `docker run -d --name pilotlight-test alpine sh -c 'while true; do date; sleep 1; done'`. For Podman, use `podman` in the same command.
+3. Open Pilotlight's main window and select the host.
+
+| Case | How | Expected | Result |
+|---|---|---|---|
+| List | compare with `docker ps --all` on the host | the same containers and states | not tested |
+| Home, all four actions | Log, Stop, Start and Restart on `pilotlight-test` | Stop and Restart name the container and the host and ask first. Log shows the last 100 lines. The state changes after each action | not tested |
+| Phone hotspot, all four actions | as above | as above | not tested |
+| Cancel | Stop, then Cancel | the container still runs | not tested |
+| Connection lost | press Stop and confirm, then turn the Mac's Wi-Fi off at once. `docker stop` needs about 10 s for this container | "Result unknown" after about 15 s. With Wi-Fi on again, the list shows the real state. `docker events --since 5m --until 0s --filter container=pilotlight-test` on the host shows one stop | not tested |
+| Docker stopped | `sudo systemctl stop docker.service`, leave `docker.socket` running, then Refresh | "Docker: not running", and `systemctl is-active docker.service` still says `inactive` | not tested |
+| Docker stopped after the list | stop Docker as above without Refresh, then press Start | "Docker: not running", and Docker stays stopped | not tested |
+| No access | an SSH account that is not in the `docker` group | "not available: this SSH account has no access to it" | not tested |
+| Podman, container started by Pilotlight | Start, then wait a minute with no other login on the host | it still runs. Without lingering (`loginctl show-user $USER -p Linger`), systemd may stop it when the last login ends | not tested |
+| Host asleep | suspend the host | "Not available while the host does not answer." | not tested |
+
+A Mac as the host is not tested, see issue #19.

@@ -4,6 +4,7 @@ pub mod config;
 pub mod host_agent;
 pub mod host_watch;
 pub(crate) mod mesh;
+pub mod quick_actions;
 pub mod relay;
 pub mod reminders;
 pub mod server_builds;
