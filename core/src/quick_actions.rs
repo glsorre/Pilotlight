@@ -285,7 +285,13 @@ pub fn panel_quick_actions(
         if rows.iter().any(|r| r.pin.is_same(&pin)) {
             continue;
         }
-        let found = all.iter().find(|(p, _)| p.is_same(&pin));
+        // Several can share a pin, such as an old and a new dev container of one folder: the one that
+        // runs, else the first.
+        let mut same = all.iter().filter(|(p, _)| p.is_same(&pin));
+        let found = same
+            .clone()
+            .find(|(_, i)| i.is_active)
+            .or_else(|| same.next());
         let section = sections.iter().find(|s| s.title == pin.section);
         let content = match (found, section.map(|s| &s.content)) {
             (Some((_, item)), _) => PanelContent::Item((*item).clone()),
@@ -484,6 +490,21 @@ mod tests {
         let rows = panel_quick_actions(sections.to_vec(), vec![pin]);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].content, PanelContent::Item(made("Docker/2")));
+        // Of two items with the same key, such as an old and a new dev container of one folder, the
+        // running one.
+        let running = QuickActionItem {
+            is_active: true,
+            ..made("Docker/4")
+        };
+        let sections = [section(
+            "Containers",
+            vec![made("Docker/2"), running.clone()],
+        )];
+        let rows = panel_quick_actions(
+            sections.to_vec(),
+            vec![pin_of("Containers".into(), running.clone())],
+        );
+        assert_eq!(rows[0].content, PanelContent::Item(running));
         // Without a key, the id is what the pin remembers.
         let plain = item("Docker/3", QuickActionTone::Quiet, false);
         assert_eq!(pin_of("Containers".into(), plain).item, "Docker/3");
