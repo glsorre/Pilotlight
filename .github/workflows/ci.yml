@@ -1,8 +1,15 @@
 name: CI
 
+# Macs are the expensive part, so nothing runs twice: not for a push to a pull request, and not again
+# after the merge.
 on:
-  push:
   pull_request:
+    paths-ignore: ["**.md"]
+
+# A newer push makes the older run pointless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   rust:
