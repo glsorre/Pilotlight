@@ -530,6 +530,17 @@ The scripts that the app sends, run by `sh` in the devcontainer, without SSH, wi
 | No dev container, or Docker stopped | the reason, and nothing runs |
 | Claude Code session in a dev container | listed with the others, and Stop goes through `docker exec` |
 
+On the Linux host, with rootless Podman and the dev container of this repository, 20 December 2026. The scripts of the app were run by hand on the host, first from a terminal, then through `ssh localhost`, as the app sends them. Not through the app.
+
+| Case | Result |
+|---|---|
+| List of the dev containers | the running one of the project, with `remoteUser` `vscode` and the project mounted at `/workspaces/Pilotlight`, and a stopped one of another folder |
+| Tasks in the dev container, from a terminal | the five mise tasks of the project, trusted |
+| The same through SSH, with Podman cut off from D-Bus | "Permission denied" on the `cgroup.procs` of the container, from `crun`. An SSH login is outside the user's systemd, which manages the cgroup of a rootless container |
+| The same through SSH, with the user's D-Bus | the five mise tasks |
+
+Not tested yet: a run, a log and a stop of a task in the dev container, and a Claude Code session there, through the app.
+
 ### On the Mac
 
 Prepare, with the app built from this change:

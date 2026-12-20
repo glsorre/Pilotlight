@@ -96,9 +96,15 @@ call() {
 }
 "#;
 
-/// Otherwise Podman asks systemd for a new scope each time. Only starting a container needs that.
+/// Otherwise Podman asks systemd for a new scope each time. Only starting a container and `exec`
+/// need that.
 const ONLY_READS: &str = "bus=unix:path=/dev/null";
 const CHANGES: &str = "bus=${DBUS_SESSION_BUS_ADDRESS:-}";
+/// Rootless Podman moves what `exec` runs into the cgroup of the container, which the user's systemd
+/// manages. Over SSH, only systemd can put it in a place from which that move is allowed. A login over
+/// SSH may not have the address of the user's bus, so this also looks for it.
+const EXEC: &str = r#"bus=${DBUS_SESSION_BUS_ADDRESS:-}
+if [ -z "$bus" ] && [ -S "$user_run/bus" ]; then bus=unix:path=$user_run/bus; fi"#;
 
 const SYSTEM_RUN: &str = "/run";
 
@@ -462,7 +468,7 @@ case $(tool container inspect --format '{{{{.State.Running}}}} {{{{index .Config
   *) echo 'its dev container does not run'; return 1 ;;
 esac
 tool exec{user} '{id}' sh -c {inner} sh"#,
-            start = tool_start(SYSTEM_RUN, tool, ONLY_READS),
+            start = tool_start(SYSTEM_RUN, tool, EXEC),
             options = tool.options,
         )
     }
@@ -570,7 +576,7 @@ return "$status""#,
 }
 
 /// `sh` that finds the program of the tool if the tool runs, and otherwise returns 1. `bus` is
-/// `ONLY_READS` or `CHANGES`.
+/// `ONLY_READS`, `CHANGES` or `EXEC`.
 fn tool_start(system_run: &str, tool: &Tool, bus: &str) -> String {
     let Tool {
         name,
