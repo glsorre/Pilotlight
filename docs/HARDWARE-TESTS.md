@@ -341,3 +341,37 @@ Nothing visible should change. On the Mac, with the app built from this change:
 | Settings, "Test" for the connection and the relay | both work | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
 | Home, host asleep: Wake | "This Mac sent the wake packet", then "is up" | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
 | Phone hotspot, host asleep: Wake | "The relay sent the wake packet", then "is up" | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+
+## SSH route for quick actions (issue #11)
+
+### On Linux, without a Mac
+
+`check_ssh` in the devcontainer against real SSH servers on one machine, each with its own host key (OpenSSH 10.0, 20 December 2026). It is the code behind the app's "SSH login" tests. Port 22 was not free to use, so the login that stores the key ran `ssh` itself, with the options of the mesh route and another port.
+
+| Case | Result |
+|---|---|
+| First login, at the outside address | refused, with the hint to log in over the mesh network first |
+| First login, with the options of the mesh route | works, and the key is stored under the host's `id` |
+| Same machine, then at the outside address | works |
+| Another machine at the address, key of the same type | refused: "Host key verification failed" |
+| Another machine at the address, with only a key of another type | refused: "Host key verification failed" |
+
+### On the Mac
+
+Prepare, with the app built from this change:
+
+1. The host needs an SSH name and an SSH address outside Tailscale in Settings, and Pilotlight's public key.
+2. Open Pilotlight's main window and select the host. The line below "SSH route" shows the address in use.
+
+| Case | How | Expected | Result |
+|---|---|---|---|
+| Login on both addresses | Settings, "Test" for "SSH login" first, because only this one accepts a new host key, then for "SSH login outside Tailscale" | both work | not tested |
+| Home | route on Automatic | the SSH name | not tested |
+| Phone hotspot | route on Automatic | the SSH name | not tested |
+| Tailscale off on the Mac | route on Automatic | the outside address and its port | not tested |
+| Host asleep | route on Automatic | "No address while the host does not answer." | not tested |
+| Override, network change | choose "Outside Tailscale", then switch to the hotspot and back | the outside address stays, the connection status is as without the override | not tested |
+| Override, restart | quit and open Pilotlight | the outside address stays, and the panel shows "Back to automatic" | not tested |
+| Settings open during a change | open Settings, change the route in the main window, then change and save something in Settings | the new route stays | not tested |
+| Back to automatic | press it in the panel | the line disappears, the main window shows Automatic | not tested |
+| A different machine | after a login that worked, enter the address of another machine with an SSH server as the outside address. Test "SSH login outside Tailscale" | "Host key verification failed", with the address used | not tested |

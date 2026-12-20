@@ -35,6 +35,12 @@ struct SettingsView: View {
             revert()
             NSApp.activate(ignoringOtherApps: true)
         }
+        // The main window and the panel change the SSH route: saving this draft must not undo that.
+        .onChange(of: model.settings) { _, new in
+            for host in new.hosts {
+                if let i = draft.hosts.firstIndex(where: { $0.id == host.id }) { draft.hosts[i].sshRoute = host.sshRoute }
+            }
+        }
     }
 
     private func revert() {
@@ -135,15 +141,21 @@ private struct HostForm: View {
                         return "Works"
                     }
                 }
-                if let name = host.sshName {
-                    TestButton(title: "SSH login") {
-                        try checkSsh(folder: AppModel.sshFolder, sshName: name)
+                if host.sshName != nil {
+                    TestButton(title: "SSH login") { [host] in
+                        try checkSsh(folder: AppModel.sshFolder, host: host, route: .mesh)
                         return "Works"
                     }
                 }
                 if let address = host.outsideAddress {
                     TestButton(title: "SSH address outside Tailscale") {
                         try describe(checkOutsideAddress(address: address))
+                    }
+                    if host.sshName != nil {
+                        TestButton(title: "SSH login outside Tailscale") { [host] in
+                            try checkSsh(folder: AppModel.sshFolder, host: host, route: .outside)
+                            return "Works"
+                        }
                     }
                 }
             }

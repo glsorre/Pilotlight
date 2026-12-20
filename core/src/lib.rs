@@ -14,6 +14,7 @@ pub mod sleep;
 #[path = "sleep_mac.rs"]
 pub mod sleep;
 pub mod ssh;
+pub mod ssh_route;
 pub mod status;
 pub mod vitals;
 pub mod vscode;
