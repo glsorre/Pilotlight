@@ -21,6 +21,8 @@ const SILENCE: Duration = Duration::from_secs(12);
 /// How long the host's sleep may wait for the Macs. logind itself allows 5 s.
 const RECEIPT_LIMIT: Duration = Duration::from_secs(2);
 const CONNECT_LIMIT: Duration = Duration::from_secs(3);
+/// An agent that is awake says hello at once.
+const HELLO_LIMIT: Duration = Duration::from_secs(3);
 /// How often the agent looks for new VS Code Server builds, for each connected Mac.
 const READ_BUILDS: Duration = Duration::from_secs(30);
 /// How often the agent looks, during a sleep, whether a waiting Mac has given up.
@@ -319,6 +321,8 @@ pub enum End {
     Sleep,
     /// No connection: the agent or the host is down.
     NotReachable(String),
+    /// The host is up, but no agent listens there.
+    Refused(String),
     /// Closed without a word.
     NotAllowed,
     NotAnAgent,
@@ -332,7 +336,7 @@ impl std::fmt::Display for End {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
             End::Sleep => f.write_str("The host goes to sleep."),
-            End::NotReachable(e) => write!(f, "The host agent cannot be reached: {e}"),
+            End::NotReachable(e) | End::Refused(e) => write!(f, "The host agent cannot be reached: {e}"),
             End::NotAllowed => f.write_str(
                 "The host agent closed the connection. This Mac's Tailscale IP is probably not in its allow list.",
             ),
@@ -366,7 +370,21 @@ pub fn follow(
 
 /// Connects, and closes again after the hello.
 pub(crate) fn greet(address: &str) -> Result<(), End> {
-    read_hello(&mut connect(address, SILENCE)?).map(|_| ())
+    greet_within(address, SILENCE)
+}
+
+/// For a host that announced its sleep. False = it accepts connections at most, as in a dark wake:
+/// nothing shows that it is awake, or that its agent is gone.
+pub(crate) fn sleep_is_over(address: &str) -> bool {
+    match greet_within(address, HELLO_LIMIT) {
+        // Another program on that port also means that the agent is gone.
+        Ok(()) | Err(End::OtherProtocol(_) | End::Refused(_) | End::NotAnAgent) => true,
+        Err(_) => false,
+    }
+}
+
+fn greet_within(address: &str, silence: Duration) -> Result<(), End> {
+    read_hello(&mut connect(address, silence)?).map(|_| ())
 }
 
 /// Connects, and closes again once it has the server builds. Empty = the agent is too old to
@@ -390,9 +408,13 @@ pub fn server_builds(address: &str) -> Result<Vec<EditorBuilds>, String> {
 fn connect(address: &str, silence: Duration) -> Result<BufReader<TcpStream>, End> {
     let to = address.to_string();
     let connect = limited(move || {
-        TcpStream::connect_timeout(&resolve(&to)?, CONNECT_LIMIT).map_err(|e| format!("{to}: {e}"))
+        let connected = TcpStream::connect_timeout(&resolve(&to)?, CONNECT_LIMIT);
+        Ok(connected.map_err(|e| match e.kind() {
+            ErrorKind::ConnectionRefused => End::Refused(format!("{to}: {e}")),
+            _ => End::NotReachable(format!("{to}: {e}")),
+        }))
     });
-    let stream = connect.map_err(End::NotReachable)?;
+    let stream = connect.map_err(End::NotReachable)??;
     let limit = stream.set_read_timeout(Some(silence));
     limit.map_err(|e| End::NotReachable(e.to_string()))?;
     Ok(BufReader::new(stream))
@@ -711,9 +733,6 @@ mod tests {
         let nobody = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = nobody.local_addr().unwrap().to_string();
         drop(nobody);
-        assert!(matches!(
-            follow(&address, |_| (), |_| ()),
-            End::NotReachable(_)
-        ));
+        assert!(matches!(follow(&address, |_| (), |_| ()), End::Refused(_)));
     }
 }

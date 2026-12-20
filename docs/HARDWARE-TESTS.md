@@ -119,6 +119,8 @@ Set the host agent port in Settings first. Keep the main window open.
 | Same test, agent stopped on the host | a message that it cannot be reached | not tested |
 | Port saved, host awake | "Host agent: connected" in the main window | not tested |
 | Suspend the host | "Asleep" with the time of the notice, within about 10 s, in all three places | works, reported by Giuseppe (19 December 2026). Exact time and whether all three places agreed not recorded |
+| Suspend and wake the host, with the rule that only the agent's hello ends "Asleep" (#8) | "Asleep", then the connection state within about 10 s of the wake | not tested |
+| Stop the agent while "Asleep" shows, then wake the host | the connection state, because the agent's port refuses | not tested |
 | Hibernate the host | the same | not tested |
 | Wake the host | the connection state again, and "Host agent: connected" | works, reported by Giuseppe (19 December 2026) |
 | Pull the host's network cable | "Unreachable" within about 20 s | works, reported by Giuseppe (19 December 2026). Exact time not recorded |
@@ -148,7 +150,7 @@ CI runs the agent as a LaunchDaemon on GitHub's macOS 15 runner, without Tailsca
 | Remote SSH, server installed on the Mac | the same builds as in `~/.vscode-server/cli/servers` | not tested |
 | OrbStack running, with a devcontainer | the same builds as in the `vscode` volume | not tested |
 | OrbStack stopped | "Is it running?", and heartbeats go on | not tested |
-| The app shows this host as "Asleep" | "Asleep", also during a dark wake once the app's new rule is in | not tested |
+| The app shows this host as "Asleep" | "Asleep", also during a dark wake | not tested |
 
 ## Server builds (issue #9)
 

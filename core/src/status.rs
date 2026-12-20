@@ -35,7 +35,7 @@ pub enum Path {
     Internet,
     /// Does not answer. `check_host` cannot tell why.
     Unreachable,
-    /// Does not answer, and announced its sleep at `since`. Only from `HostWatch`.
+    /// Announced its sleep at `since`, and its agent has not said hello again. Only from `HostWatch`.
     Asleep {
         since: SystemTime,
     },

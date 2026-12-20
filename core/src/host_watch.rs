@@ -1,7 +1,8 @@
 //! The Mac's view of one host over time: checks how it is reached, follows its host agent, and
-//! remembers the sleep notice. Only a notice turns "unreachable" into "asleep".
+//! remembers the sleep notice. Only a notice makes a host "asleep", and an answer to Tailscale does
+//! not end it: a Mac also answers during a dark wake. The host agent's hello does.
 
-use crate::host_agent::{agent_address, follow, greet, End, Message};
+use crate::host_agent::{agent_address, follow, greet, sleep_is_over, End, Message};
 use crate::server_builds::EditorBuilds;
 use crate::settings::HostSettings;
 use crate::status::{check_host, CheckListener, Path, Status};
@@ -10,8 +11,8 @@ use std::net::{Shutdown, TcpStream};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
-/// A host still answers for a moment after its notice. Only a later answer proves that it woke up,
-/// or never slept.
+/// A host still answers for a moment after its notice. Without Tailscale the agent cannot be asked,
+/// so then a later answer has to be enough.
 const FALLS_ASLEEP: Duration = Duration::from_secs(15);
 const NO_PORT: &str = "This host has no host agent port.";
 
@@ -53,7 +54,8 @@ impl HostWatch {
         Arc::default()
     }
 
-    /// `check_host`, but "asleep" for a host that announced its sleep.
+    /// `check_host`, but "asleep" for a host that announced its sleep, until its agent says hello or
+    /// is gone.
     pub fn check(
         &self,
         tailscale: Option<String>,
@@ -61,7 +63,13 @@ impl HostWatch {
         listener: Arc<dyn CheckListener>,
     ) -> Status {
         let start = SystemTime::now();
-        self.with_notice(start, check_host(tailscale, host, listener))
+        // A first answer does not tell yet whether the host is awake.
+        let listener = match self.lock().notice {
+            Some(_) => Arc::new(Quiet),
+            None => listener,
+        };
+        let address = agent_address(&host);
+        self.with_notice(start, address, check_host(tailscale, host, listener))
     }
 
     /// Listens to the host agent until the connection ends, often for hours: call it off the main
@@ -131,23 +139,41 @@ impl HostWatch {
     }
 }
 
+struct Quiet;
+impl CheckListener for Quiet {
+    fn on_progress(&self, _: Status) {}
+}
+
 impl HostWatch {
-    /// `start`: when the check began.
-    fn with_notice(&self, start: SystemTime, status: Status) -> Status {
-        let mut state = self.lock();
-        let Some(since) = state.notice else {
+    /// `start`: when the check began. `agent`: its address.
+    fn with_notice(&self, start: SystemTime, agent: Option<String>, status: Status) -> Status {
+        let Some(since) = self.lock().notice else {
             return status;
         };
-        if status.path == Path::Unreachable {
-            return Status {
-                path: Path::Asleep { since },
-                ..status
-            };
-        }
-        if start.duration_since(since).is_ok_and(|t| t > FALLS_ASLEEP) {
+        let is_over = match status.path {
+            Path::Unreachable => false,
+            Path::Lan | Path::TailscaleDirect | Path::TailscaleRelayed => {
+                agent.is_none_or(|a| sleep_is_over(&a))
+            }
+            _ => {
+                if start.duration_since(since).is_ok_and(|t| t > FALLS_ASLEEP) {
+                    self.lock().notice = None;
+                }
+                return status;
+            }
+        };
+        // Asking took a moment: there may be a hello or another notice by now.
+        let mut state = self.lock();
+        if is_over && state.notice == Some(since) {
             state.notice = None;
         }
-        status
+        match state.notice {
+            Some(since) => Status {
+                path: Path::Asleep { since },
+                ..status
+            },
+            None => status,
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -204,9 +230,12 @@ mod tests {
         end
     }
 
-    fn checked(watch: &HostWatch, start: SystemTime, path: Path) -> Path {
-        let detail = String::new();
-        watch.with_notice(start, Status { path, detail }).path
+    fn checked(watch: &HostWatch, host: &HostSettings, start: SystemTime, path: Path) -> Path {
+        let status = Status {
+            path,
+            detail: String::new(),
+        };
+        watch.with_notice(start, agent_address(host), status).path
     }
 
     fn is_asleep(path: Path) -> bool {
@@ -214,32 +243,68 @@ mod tests {
     }
 
     #[test]
-    fn asleep_needs_a_notice_and_no_answer() {
+    fn a_host_is_asleep_from_the_notice_until_its_agent_says_hello() {
         let (agent, host) = start_agent();
         let watch = HostWatch::new();
-        let now = SystemTime::now;
+        let check = |path| checked(&watch, &host, SystemTime::now(), path);
         let end = follow_in_thread(&watch, &host);
-        assert_eq!(
-            checked(&watch, now(), Path::Unreachable),
-            Path::Unreachable,
-            "no notice"
-        );
+        assert_eq!(check(Path::Unreachable), Path::Unreachable, "no notice");
 
         let start = std::time::Instant::now();
         agent.going_to_sleep();
         assert!(start.elapsed() < Duration::from_secs(1), "no receipt");
         assert!(end.recv_timeout(LIMIT).unwrap().check_now);
-        // Still falling asleep: this answer does not cancel the notice.
-        assert_eq!(checked(&watch, now(), Path::Lan), Path::Lan);
-        assert!(is_asleep(checked(&watch, now(), Path::Unreachable)));
+        assert!(is_asleep(check(Path::Unreachable)));
         // A network change or the Mac's own sleep.
         watch.stop();
-        assert!(is_asleep(checked(&watch, now(), Path::Unreachable)));
+        assert!(is_asleep(check(Path::Unreachable)));
+        // A dark wake: Tailscale and the agent's port answer, but there is no hello.
+        assert!(is_asleep(check(Path::Lan)));
+        assert!(is_asleep(check(Path::Unreachable)));
 
-        // It sleeps, wakes up, and then loses its power.
-        let later = now() + FALLS_ASLEEP * 2;
-        assert_eq!(checked(&watch, later, Path::Lan), Path::Lan);
-        assert_eq!(checked(&watch, later, Path::Unreachable), Path::Unreachable);
+        // It wakes up, and then loses its power.
+        agent.awake();
+        assert_eq!(check(Path::Lan), Path::Lan);
+        assert_eq!(check(Path::Unreachable), Path::Unreachable);
+    }
+
+    fn with_notice_now() -> Arc<HostWatch> {
+        let watch = HostWatch::new();
+        watch.lock().notice = Some(SystemTime::now());
+        watch
+    }
+
+    #[test]
+    fn without_an_agent_tailscale_counts_again() {
+        let (_agent, mut host) = start_agent();
+        let nobody = TcpListener::bind("127.0.0.1:0").unwrap();
+        let free = nobody.local_addr().unwrap().port();
+        drop(nobody);
+        for port in [Some(free), None] {
+            host.agent_port = port;
+            let watch = with_notice_now();
+            let check = |path| checked(&watch, &host, SystemTime::now(), path);
+            assert!(is_asleep(check(Path::Unreachable)));
+            assert_eq!(
+                check(Path::TailscaleDirect),
+                Path::TailscaleDirect,
+                "{port:?}"
+            );
+            assert_eq!(check(Path::Unreachable), Path::Unreachable, "{port:?}");
+        }
+    }
+
+    #[test]
+    fn without_tailscale_only_a_later_answer_ends_the_sleep() {
+        let (_agent, host) = start_agent();
+        let watch = with_notice_now();
+        let now = SystemTime::now();
+        assert_eq!(checked(&watch, &host, now, Path::Internet), Path::Internet);
+        assert!(is_asleep(checked(&watch, &host, now, Path::Unreachable)));
+        let later = now + FALLS_ASLEEP * 2;
+        checked(&watch, &host, later, Path::Internet);
+        let path = checked(&watch, &host, later, Path::Unreachable);
+        assert_eq!(path, Path::Unreachable);
     }
 
     #[test]
@@ -251,7 +316,7 @@ mod tests {
         end.recv_timeout(LIMIT).unwrap();
         agent.awake();
         let _end = follow_in_thread(&watch, &host);
-        let path = checked(&watch, SystemTime::now(), Path::Unreachable);
+        let path = checked(&watch, &host, SystemTime::now(), Path::Unreachable);
         assert_eq!(path, Path::Unreachable);
     }
 
