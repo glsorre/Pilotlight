@@ -1,5 +1,6 @@
 // Issue #2: what can a sandboxed app do? Throwaway. run.sh builds and runs it twice:
 // without the sandbox (control) and with it.
+// Own modes: "own-key" (own-key.sh) and "netbird" (netbird.sh).
 // Arguments: <tailscale path> <tailnet name> <ssh name> <broadcast ip> <tcp host:port>
 import Foundation
 
@@ -8,6 +9,11 @@ let args = Array(CommandLine.arguments.dropFirst())
 let sandboxed = ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil
 if args.first == "own-key" {
     ownKey(Array(args.dropFirst()))
+    print("done")
+    exit(0)
+}
+if args.first == "netbird" {
+    netbird(Array(args.dropFirst()))
     print("done")
     exit(0)
 }
@@ -21,7 +27,9 @@ func report(_ name: String, _ ok: Bool, _ detail: String) {
     print("\(ok ? "OK  " : "FAIL") \(name): \(text)")
 }
 
-func run(_ name: String, _ path: String, _ arguments: [String], showOutput: Bool = true) {
+/// Returns the output, or nil if it failed.
+@discardableResult
+func run(_ name: String, _ path: String, _ arguments: [String], showOutput: Bool = true) -> String? {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: path)
     p.arguments = arguments
@@ -32,7 +40,8 @@ func run(_ name: String, _ path: String, _ arguments: [String], showOutput: Bool
     p.standardError = pipe
     p.standardInput = FileHandle.nullDevice
     do { try p.run() } catch {
-        return report(name, false, "cannot start: \(error.localizedDescription)")
+        report(name, false, "cannot start: \(error.localizedDescription)")
+        return nil
     }
     var hung = false
     DispatchQueue.global().asyncAfter(deadline: .now() + 20) {
@@ -48,6 +57,33 @@ func run(_ name: String, _ path: String, _ arguments: [String], showOutput: Bool
         .trimmingCharacters(in: .whitespacesAndNewlines)
     let shown = ok && !showOutput ? "(\(data.count) bytes of output)" : text
     report(name, ok, "\(hung ? "hung, killed" : "exit \(p.terminationStatus)") \(shown)")
+    return ok ? text : nil
+}
+
+/// Issue #34. Arguments: <netbird path> <host name or NetBird IP> <port>. Shows no names or addresses.
+func netbird(_ a: [String]) {
+    guard a.count == 3 else { return report("netbird", false, "wrong arguments: see netbird.sh") }
+    run("netbird status --detail", a[0], ["status", "--detail"], showOutput: false)
+    guard let text = run("netbird status --json", a[0], ["status", "--json"], showOutput: false) else { return }
+    // The exit code is also 0 without a login, or if the connection belongs to another user. So only
+    // the host in the list proves that it works. Warnings can come before the JSON.
+    let name = "host in the JSON"
+    guard let start = text.firstIndex(of: "{"),
+          let all = try? JSONSerialization.jsonObject(with: Data(text[start...].utf8)) as? [String: Any]
+    else { return report(name, false, "the output is not JSON") }
+    let peers = (all["peers"] as? [String: Any])?["details"] as? [[String: Any]] ?? []
+    let wanted = a[1].lowercased()
+    let found = peers.first {
+        let host = ($0["fqdn"] as? String ?? "").lowercased()
+        return host == wanted || host.hasPrefix(wanted + ".") || $0["netbirdIp"] as? String == wanted
+    }
+    guard let peer = found, let ip = peer["netbirdIp"] as? String else {
+        let state = all["daemonStatus"] as? String ?? "unknown"
+        return report(name, false, "not among \(peers.count) peers; NetBird says \(state)")
+    }
+    let fields = ["status", "connectionType"].map { "\($0) \(peer[$0] as? String ?? "missing")" }
+    report(name, true, fields.joined(separator: ", "))
+    tcp("\(ip):\(a[2])")
 }
 
 /// SSH with a key that lives in the app's own folder. Steps: create | test <ssh name> | delete.
