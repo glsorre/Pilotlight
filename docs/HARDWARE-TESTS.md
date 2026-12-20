@@ -158,7 +158,7 @@ On the Mac, `pilotlight --config pilotlight.json vscode <host>` shows the builds
 
 | Case | Expected | Result |
 |---|---|---|
-| Remote SSH, the Mac's version installed | "ready", and the same number of builds as in the host's folders | "ready for 1.144.1", 3 builds (20 December 2026), from the Mac, which the command called away. The number was not compared with the host's folders |
+| Remote SSH, the Mac's version installed | "ready", and the same number of builds as in the host's folders | "ready for 1.144.1", 3 builds (20 December 2026), from the Mac, which the command called away. The number was not compared with the host's folders. Later, after an update, the commit of the Mac's VS Code was in the host's folders, reported by Giuseppe (20 December 2026) |
 | `pilotlight agent <host>` open during the first connection after a VS Code update | a new `ServerBuilds` message within about 35 s of the install | not tested |
 | Dev Containers, normal Docker | "unknown: the agent's account cannot read Docker's volumes" | not tested |
 | Dev Containers, rootless Docker or Podman | the same builds as in the `vscode` volume | rootless Podman: "will download for 1.144.1", 1 build (20 December 2026). A devcontainer with that volume showed one build, of 1.151.0, so both fit. Assumes that the devcontainer runs on the same host |
@@ -174,10 +174,10 @@ For the cases with an update: set `update.mode` to `manual` and keep an older VS
 |---|---|---|
 | The sandboxed app starts with an older VS Code, away | the warning shows, so the update check works in the sandbox. No "update check failed" line | works, reported by Giuseppe (20 December 2026) for the test steps as a whole. Exact texts and times not recorded |
 | Home, server installed | "Remote SSH: server ready", and no warning | works, reported by Giuseppe (20 December 2026) for the test steps as a whole. Exact texts and times not recorded |
-| Home, VS Code updated, not connected yet | "server will download at the next connection" within about 30 s of the update | not tested |
-| Then connect with Remote SSH | "server ready" within about 35 s of the install | not tested |
+| Home, VS Code updated, not connected yet | "server will download at the next connection" within about 30 s of the update | works, reported by Giuseppe (20 December 2026). Exact time not recorded |
+| Then connect with Remote SSH | "server ready" within about 35 s of the install | works, reported by Giuseppe (20 December 2026). Exact time not recorded |
 | Away, update pending | one warning in the panel and the main window, with the right host names | works, reported by Giuseppe (20 December 2026) for the test steps as a whole. Exact texts and times not recorded |
-| Away, host asleep | the warning says "may need" | not tested |
+| Away, host asleep | the warning says "may need" | works, reported by Giuseppe (20 December 2026). Exact text not recorded |
 | Home, all hosts asleep, relay running | no warning | not tested |
 | VS Code and Insiders installed | separate lines for each | not tested |
 | No VS Code in `/Applications` | "VS Code not found in Applications" | not tested |
@@ -189,7 +189,7 @@ For the cases with an update: set `update.mode` to `manual` and keep an older VS
 |---|---|---|
 | Away, press "Remind me at home" for the first time | macOS asks to allow notifications, then "Reminder set" | works, reported by Giuseppe (20 December 2026) for the test steps as a whole. Exact texts and times not recorded |
 | Quit and reopen the app away, then come home | "Reminder set" after the restart, then exactly one notification within about a minute of coming home | works, reported by Giuseppe (20 December 2026) for the test steps as a whole. Exact texts and times not recorded |
-| Set it, update VS Code while away, then come home | no notification | not tested |
+| Set it, update VS Code while away, then come home | no notification | works, reported by Giuseppe (20 December 2026) |
 | Set it, press Cancel, then come home | no notification | not tested |
 | Notifications not allowed | a message to allow them, and no reminder | not tested |
 
