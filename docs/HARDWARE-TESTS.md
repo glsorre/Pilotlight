@@ -147,16 +147,26 @@ For the cases with an update: set `update.mode` to `manual` and keep an older VS
 
 | Case | Expected | Result |
 |---|---|---|
-| The sandboxed app starts with an older VS Code, away | the warning shows, so the update check works in the sandbox. No "update check failed" line | not tested |
-| Home, server installed | "Remote SSH: server ready", and no warning | not tested |
+| The sandboxed app starts with an older VS Code, away | the warning shows, so the update check works in the sandbox. No "update check failed" line | works, reported by Giuseppe (20 December 2026) for the test steps as a whole. Exact texts and times not recorded |
+| Home, server installed | "Remote SSH: server ready", and no warning | works, reported by Giuseppe (20 December 2026) for the test steps as a whole. Exact texts and times not recorded |
 | Home, VS Code updated, not connected yet | "server will download at the next connection" within about 30 s of the update | not tested |
 | Then connect with Remote SSH | "server ready" within about 35 s of the install | not tested |
-| Away, update pending | one warning in the panel and the main window, with the right host names | not tested |
+| Away, update pending | one warning in the panel and the main window, with the right host names | works, reported by Giuseppe (20 December 2026) for the test steps as a whole. Exact texts and times not recorded |
 | Away, host asleep | the warning says "may need" | not tested |
 | Home, all hosts asleep, relay running | no warning | not tested |
 | VS Code and Insiders installed | separate lines for each | not tested |
 | No VS Code in `/Applications` | "VS Code not found in Applications" | not tested |
 | Stop the host agent | "unknown: host agent not reachable" | not tested |
+
+### Reminder
+
+| Case | Expected | Result |
+|---|---|---|
+| Away, press "Remind me at home" for the first time | macOS asks to allow notifications, then "Reminder set" | works, reported by Giuseppe (20 December 2026) for the test steps as a whole. Exact texts and times not recorded |
+| Quit and reopen the app away, then come home | "Reminder set" after the restart, then exactly one notification within about a minute of coming home | works, reported by Giuseppe (20 December 2026) for the test steps as a whole. Exact texts and times not recorded |
+| Set it, update VS Code while away, then come home | no notification | not tested |
+| Set it, press Cancel, then come home | no notification | not tested |
+| Notifications not allowed | a message to allow them, and no reminder | not tested |
 
 ## Sandbox (issue #2)
 

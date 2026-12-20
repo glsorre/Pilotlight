@@ -129,6 +129,16 @@ struct UpdateWarnings: View {
             VStack(alignment: .leading, spacing: 4) {
                 Label(warning.text, systemImage: "exclamationmark.triangle")
                 if showsAdvice { Text(warning.advice).foregroundStyle(.secondary) }
+                if model.reminders.contains(warning.quality) {
+                    HStack {
+                        Text("Reminder set").foregroundStyle(.secondary)
+                        Button("Cancel") { model.cancelReminder(warning.quality) }
+                            .accessibilityLabel("Cancel the reminder")
+                    }
+                } else {
+                    Button("Remind me at home") { model.remindAtHome(warning.quality) }
+                }
+                if let error = model.reminderError { Text(error).foregroundStyle(.red) }
             }
             .font(.callout)
             .textSelection(.enabled)

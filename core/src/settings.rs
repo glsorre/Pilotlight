@@ -65,15 +65,20 @@ pub fn load_settings(path: String) -> Result<AppSettings, CoreError> {
 pub fn save_settings(path: String, settings: AppSettings) -> Result<(), CoreError> {
     check(&settings)?;
     let text = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
+    Ok(replace_file(&path, &(text + "\n"))?)
+}
+
+/// In one step, so that a crash cannot leave half a file.
+pub(crate) fn replace_file(path: &str, text: &str) -> Result<(), String> {
     let new = format!("{path}.new");
     let write = || {
-        if let Some(folder) = std::path::Path::new(&path).parent() {
+        if let Some(folder) = std::path::Path::new(path).parent() {
             std::fs::create_dir_all(folder)?;
         }
-        std::fs::write(&new, text + "\n")?;
-        std::fs::rename(&new, &path)
+        std::fs::write(&new, text)?;
+        std::fs::rename(&new, path)
     };
-    write().map_err(|e| format!("{path}: {e}").into())
+    write().map_err(|e| format!("{path}: {e}"))
 }
 
 fn check(s: &AppSettings) -> Result<(), String> {

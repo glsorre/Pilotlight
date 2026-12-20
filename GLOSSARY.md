@@ -39,6 +39,10 @@ _Avoid_: Server version, remote server
 A VS Code update that exists but is not installed on the Mac. It may not be downloaded yet.
 _Avoid_: New version, available download
 
+**Reminder**:
+One notification, asked for by the user while away, that comes the next time the Mac is home if there is still a pending update.
+_Avoid_: Alert, snooze
+
 **Asleep**:
 The state of a host that announced it was going to sleep and has not answered since.
 _Avoid_: Offline, down
