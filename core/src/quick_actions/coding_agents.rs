@@ -7,6 +7,7 @@ mod codex;
 use super::{
     find_program, Plugin, QuickAction, QuickActionItem, QuickActionResult, ACCOUNT, NOT_FOUND,
 };
+use crate::settings::HostSettings;
 use crate::vitals::{duration, problem};
 
 /// A coding agent. To support another one, add it to `CODING_AGENTS`. The vitals have a list of
@@ -55,7 +56,7 @@ impl Plugin for CodingAgents {
     }
 
     /// One block for each coding agent on the host, after the time of its clock.
-    fn list(&self) -> String {
+    fn list(&self, _: &HostSettings) -> Result<String, String> {
         let mut script = format!("{}\nprintf 'now\\t%s\\n' \"$(date +%s)\"\n", find());
         for agent in CODING_AGENTS {
             script += &format!(
@@ -73,7 +74,7 @@ fi
                 list = agent.list(),
             );
         }
-        script
+        Ok(script)
     }
 
     fn items(&self, output: &str, host: &str) -> Result<Vec<QuickActionItem>, String> {
@@ -89,6 +90,8 @@ fi
                 id: name.into(),
                 label: name.into(),
                 detail,
+                command: None,
+                group: None,
                 is_active: false,
                 actions: vec![],
             };
@@ -160,15 +163,29 @@ fn item(agent: &str, session: &Session, now: Option<u64>, host: &str) -> QuickAc
         question: Some(format!(
             "Stop the {agent} session {name} on {host}? Its conversation is kept."
         )),
+        command: None,
     };
     let can_stop = session.can_stop && is_id(&session.id);
     QuickActionItem {
         label: format!("{agent}: {name}"),
         detail: details.into_iter().flatten().collect::<Vec<_>>().join(", "),
+        command: None,
+        group: None,
         is_active: session.is_active,
         actions: can_stop.then(stop).into_iter().collect(),
         id,
     }
+}
+
+/// The folders of all sessions. Reads the output of `list`.
+pub(super) fn folders(output: &str) -> Vec<String> {
+    let parts = output.split("\nagent\t").skip(1);
+    let sessions = parts.filter_map(|part| {
+        let (name, text) = part.split_once('\n')?;
+        let agent = CODING_AGENTS.iter().find(|a| a.name() == name)?;
+        agent.sessions(text).ok()
+    });
+    sessions.flatten().map(|s| s.folder).collect()
 }
 
 /// Goes into a script, so nothing else is accepted. Not an option either.
@@ -318,6 +335,7 @@ mod tests {
             label: label.into(),
             title: "Docs".into(),
             question: None,
+            command: None,
         }
     }
 
@@ -392,7 +410,7 @@ done"#;
         fn codex_is_asked_only_if_its_server_runs() {
             let dir = host();
             let labels = || {
-                let (_, output) = run(&dir, &CodingAgents.list());
+                let (_, output) = run(&dir, &CodingAgents.list(&HostSettings::default()).unwrap());
                 let items = CodingAgents.items(&output, "laptop").unwrap();
                 let labels: Vec<_> = items.into_iter().map(|i| i.label).collect();
                 labels.join(", ")

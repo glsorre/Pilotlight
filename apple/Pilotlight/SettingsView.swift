@@ -131,6 +131,7 @@ private struct HostForm: View {
                     Text("After a wake, Pilotlight uses the SSH name to keep this Mac awake. A Mac on battery may not wake.")
                 }
             }
+            if host.sshName != nil { ProjectFoldersSection(host: $host) }
             Section("Test") {
                 TestButton(title: "Connection") { [host, tailscale] in
                     try describe(checkHost(tailscale: tailscale, host: host, listener: ProgressListener { _ in }))
@@ -172,6 +173,78 @@ private struct HostForm: View {
         } set: { new in
             let digits = new.trimmingCharacters(in: .whitespacesAndNewlines)
             if digits.isEmpty { host.agentPort = nil } else if let port = UInt16(digits) { host.agentPort = port }
+        }
+    }
+}
+
+/// Quick actions run the tasks of these folders only.
+private struct ProjectFoldersSection: View {
+    @Binding var host: HostSettings
+    @Environment(AppModel.self) private var model
+    @State private var new = ""
+    @State private var suggestions: Result<[String], any Error>?
+    @State private var isLooking = false
+
+    var body: some View {
+        Section {
+            ForEach(host.projectFolders, id: \.self) { folder in
+                HStack {
+                    Text(folder).textSelection(.enabled)
+                    Spacer()
+                    Button("Remove") { host.projectFolders.removeAll { $0 == folder } }
+                        .accessibilityLabel("Remove \(folder)")
+                }
+            }
+            HStack {
+                TextField("Add a folder", text: $new, prompt: Text("~/code/app or ~/code/*")).onSubmit(addNew)
+                Button("Add", action: addNew).disabled(new.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            LabeledContent("Folders in use on the host") {
+                // The host must answer. The main window shows whether it does.
+                Button("Look") { look() }.disabled(isLooking || model.actionRoute(of: host) == nil)
+            }
+            switch suggestions {
+            case .success(let folders):
+                let left = folders.filter { !host.projectFolders.contains($0) }
+                if left.isEmpty { Text("No other folders found").foregroundStyle(.secondary) }
+                ForEach(left, id: \.self) { folder in
+                    HStack {
+                        Text(folder).foregroundStyle(.secondary).textSelection(.enabled)
+                        Spacer()
+                        Button("Add") { add(folder) }.accessibilityLabel("Add \(folder)")
+                    }
+                }
+            case .failure(let error):
+                Text(message(of: error)).foregroundStyle(.red).textSelection(.enabled)
+            case nil:
+                if isLooking { ProgressView().controlSize(.small) }
+            }
+        } header: {
+            Text("Project folders")
+        } footer: {
+            Text("Quick actions can run the tasks that these projects define. A * stands for any folder on one level, so it also approves projects that you add there later.")
+        }
+    }
+
+    private func addNew() {
+        add(new.trimmingCharacters(in: .whitespacesAndNewlines))
+        new = ""
+    }
+
+    private func add(_ folder: String) {
+        if !folder.isEmpty, !host.projectFolders.contains(folder) { host.projectFolders.append(folder) }
+    }
+
+    /// In dev containers and coding agent sessions. It never searches the disk.
+    private func look() {
+        guard let route = model.actionRoute(of: host) else { return }
+        isLooking = true
+        suggestions = nil
+        Task { [host] in
+            suggestions = await inBackground {
+                try suggestProjectFolders(sshFolder: AppModel.sshFolder, host: host, route: route)
+            }
+            isLooking = false
         }
     }
 }

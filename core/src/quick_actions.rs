@@ -4,6 +4,8 @@
 
 mod coding_agents;
 mod containers;
+pub(crate) mod project_folders;
+mod tasks;
 
 use crate::settings::HostSettings;
 use crate::ssh::{run_script, Script};
@@ -38,6 +40,10 @@ pub struct QuickActionItem {
     pub label: String,
     /// Its state, for the user.
     pub detail: String,
+    /// What it runs, exactly. The app shows it like code.
+    pub command: Option<String>,
+    /// For the user: items with the same one belong together. The app folds those that do not run.
+    pub group: Option<String>,
     /// It runs now. The app shows the others after it, and less prominently.
     pub is_active: bool,
     pub actions: Vec<QuickAction>,
@@ -55,11 +61,15 @@ pub struct QuickAction {
     pub title: String,
     /// Ask this first. None = do not ask.
     pub question: Option<String>,
+    /// What it runs, exactly, if a project defines that. Show it with the question.
+    pub command: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
 pub enum QuickActionResult {
     Done,
+    /// It runs on by itself. `read_task_ends` tells when it ends.
+    Started,
     /// What the user asked to see.
     Text(String),
     /// The reason, written for the user.
@@ -73,19 +83,32 @@ pub enum QuickActionResult {
 trait Plugin: Sync {
     /// For the user.
     fn title(&self) -> &'static str;
-    /// Only reads, and starts nothing.
-    fn list(&self) -> String;
+    /// Only reads, and starts nothing. Err = there is nothing to ask the host, with the reason.
+    fn list(&self, host: &HostSettings) -> Result<String, String>;
     /// Reads the output of `list`. The error is the reason why there is nothing, for the user.
     /// `host`: its name, for the questions.
     fn items(&self, output: &str, host: &str) -> Result<Vec<QuickActionItem>, String>;
     /// The script of one action. Err = it is not on the list.
     fn script(&self, action: &QuickAction) -> Result<String, String>;
+    /// True = the script depends on what the host reports. Then the list is read again right before, and
+    /// `script_from_list` makes the script.
+    fn needs_list(&self, _: &QuickAction) -> bool {
+        false
+    }
+    /// Like `script`. Err also if the action is no longer on this list exactly as the user saw it.
+    fn script_from_list(&self, _: &QuickAction, _: &str, _: &str) -> Result<String, String> {
+        Err("This is not a quick action.".into())
+    }
     /// What its output means.
     fn result(&self, action: &QuickAction, success: bool, output: &str) -> QuickActionResult;
 }
 
 /// In the order in which the app shows them.
-const PLUGINS: &[&dyn Plugin] = &[&containers::Containers, &coding_agents::CodingAgents];
+const PLUGINS: &[&dyn Plugin] = &[
+    &containers::Containers,
+    &coding_agents::CodingAgents,
+    &tasks::Tasks,
+];
 
 // For the user.
 const NOT_FOUND: &str = "not found on this host";
@@ -115,6 +138,31 @@ find_program() {{
     )
 }
 
+/// One word for `sh`, whatever it contains.
+fn quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
+/// Without colours and other codes for a terminal.
+fn plain_text(text: &str) -> String {
+    let mut plain = String::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            // "ESC [ 3 1 m": ends with the first letter or sign from '@' on.
+            '\x1b' => {
+                if chars.next() == Some('[') {
+                    chars.by_ref().find(|c| ('@'..='~').contains(c));
+                }
+            }
+            '\n' | '\t' => plain.push(c),
+            c if c.is_control() => {}
+            c => plain.push(c),
+        }
+    }
+    plain.trim_end().into()
+}
+
 /// The SSH route for quick actions now. `path` as in `active_ssh_route`. None = they are unavailable:
 /// the host does not answer, or that is not known yet. An override does not change that.
 #[uniffi::export]
@@ -122,6 +170,18 @@ pub fn quick_action_route(host: HostSettings, path: Option<Path>) -> Option<SshR
     match path? {
         Path::Unreachable | Path::Asleep { .. } => None,
         _ => active_ssh_route(host, path),
+    }
+}
+
+fn read_list(
+    plugin: &dyn Plugin,
+    ssh_folder: &str,
+    host: &HostSettings,
+    route: SshRoute,
+) -> Result<String, String> {
+    match run_script(ssh_folder, host, route, &plugin.list(host)?, READ_LIMIT) {
+        Script::Finished { output, .. } => Ok(output),
+        Script::NotStarted(e) | Script::Lost(e) => Err(e),
     }
 }
 
@@ -133,10 +193,8 @@ pub fn read_quick_actions(
     route: SshRoute,
 ) -> Vec<QuickActionSection> {
     let read = |plugin: &dyn Plugin| {
-        let items = match run_script(&ssh_folder, &host, route, &plugin.list(), READ_LIMIT) {
-            Script::Finished { output, .. } => plugin.items(&output, &host.name),
-            Script::NotStarted(e) | Script::Lost(e) => Err(e),
-        };
+        let items = read_list(plugin, &ssh_folder, &host, route)
+            .and_then(|output| plugin.items(&output, &host.name));
         QuickActionSection {
             title: plugin.title().into(),
             content: match items {
@@ -167,7 +225,16 @@ pub fn run_quick_action(
     let plugin = PLUGINS.iter().find(|p| p.title() == action.section);
     let script = plugin
         .ok_or_else(|| format!("{:?} is not a quick action.", action.section))
-        .and_then(|plugin| Ok((plugin, plugin.script(&action)?)));
+        .and_then(|plugin| {
+            let script = match plugin.needs_list(&action) {
+                false => plugin.script(&action)?,
+                true => {
+                    let list = read_list(*plugin, &ssh_folder, &host, route)?;
+                    plugin.script_from_list(&action, &list, &host.name)?
+                }
+            };
+            Ok((plugin, script))
+        });
     let (plugin, script) = match script {
         Ok(found) => found,
         Err(e) => return QuickActionResult::Failed(e),
@@ -196,6 +263,7 @@ mod tests {
             label: "Stop".into(),
             title: "db".into(),
             question: None,
+            command: None,
         };
         let result = |ended| result_of(&containers::Containers, &action, ended);
         let finished = Script::Finished {

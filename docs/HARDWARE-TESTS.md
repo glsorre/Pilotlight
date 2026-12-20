@@ -454,6 +454,69 @@ Prepare, with the app built from this change:
 
 A Mac as the host is not tested, see issue #19. Sessions in dev containers come with issue #42.
 
+## Quick actions: project folders and tasks (issue #41)
+
+### On Linux, without a Mac
+
+The code behind the app, in the devcontainer, against a real SSH server on the same machine (OpenSSH 10.0, 20 December 2026), with a home folder of its own, mise 2026.12.14 and a real npm.
+
+| Case | Result |
+|---|---|
+| List of two projects in `~/code/*` | the tasks of mise, `package.json` and `tasks.json`, each with its command. A mise task that needs an argument says so, without Run |
+| mise project without trust | its tasks are shown without Run, and `mise trust --show` still says "untrusted" afterwards |
+| mise task with a dependency, then every SSH connection and the server ended | it still runs, and after a new login it shows as running, with its log |
+| Stop on it | ended in less than a second, and none of its processes was left |
+| npm script, and a `tasks.json` task with exit code 4 | "succeeded" and "failed with exit code 4", with their logs |
+
+After that run, a review changed the scripts. The table was not repeated over SSH. With the changed scripts and the real mise, without SSH:
+
+| Case | Result |
+|---|---|
+| A trusted project whose `[env]` runs a command while mise reads it | reading the list did not run it |
+| A task that depends on a task of the folder above the project | no Run: it is not in this project |
+| A task that is a file, after a change in the file | the last run no longer counts as approval: it asks again |
+
+The tests in `core/src/quick_actions/tasks.rs` run the same scripts with real processes. Run once by hand with `bash` as `sh` and without `setsid`, as on a Mac, they passed too. That is no test on a Mac.
+
+What mise 2026.12.14 does: `mise run` trusts the project and the folders above it by itself, and so does every command if `CI` is set. So Pilotlight runs the tasks only if `mise trust --show` reports no "untrusted". `mise tasks ls` runs commands in the templates of a trusted project, except with `MISE_SAFE=1`. Pilotlight needs that, so mise must be 2026.7.12 or newer. `mise tasks ls` does not report that a task has `confirm`: such a task starts, and fails with "there was nobody to ask".
+
+### On the Mac
+
+The Swift code was written without a Mac, so it was not compiled yet. Prepare, with the app built from this change:
+
+1. The host needs an SSH name in Settings, and Pilotlight's public key.
+2. On the host, make a project: `mkdir -p ~/pilotlight-test/app && cd ~/pilotlight-test/app`, then write this to `mise.toml` and run `mise trust --all`:
+
+   ```toml
+   [tasks.build]
+   run = "for i in $(seq 180); do echo step $i; sleep 1; done"
+   [tasks.dev]
+   run = "while true; do date; sleep 1; done"
+   ```
+
+3. In Settings, under the host, add the project folder `~/pilotlight-test/*` and save.
+
+| Case | How | Expected | Result |
+|---|---|---|---|
+| List | select the host, open the project under "Quick actions" | `mise: build` and `mise: dev`, each with its command and "not run yet" | not tested |
+| First run | Run on `build` | it asks first, and shows the whole command. After Cancel nothing runs | not tested |
+| Away, Mac asleep | on the phone hotspot, Run `build`, then close the Mac's lid for four minutes | after the Mac wakes and the host answers, within about a minute a notification: "mise: build in app on HOST", "succeeded after 3 min" | not tested |
+| Window closed | Run `build`, close the main window | the notification still comes | not tested |
+| App restarted | Run `build`, quit Pilotlight and open it again | the notification still comes | not tested |
+| Dev server | Run `dev`, then Log, then Stop | it shows as running, the log has the last 100 lines, Stop asks first. `pgrep -f pilotlight/tasks` on the host finds nothing. No notification | not tested |
+| Connection lost | Run `build` and turn the Mac's Wi-Fi off at once, then on again | "Result unknown" or a normal start. The list shows the real state, the task ran at most once, and the notification comes if it runs | not tested |
+| Second run | Run `build` again after it ended | it does not ask | not tested |
+| Changed command | change `build` in `mise.toml`, then Run, once with and once without Refresh | with Refresh, it says that the command has changed, and asks. Without, it refuses and reads the list again | not tested |
+| Two Macs, or a click on an old list | start `dev` on the host's list twice | the second one says that it changed or already runs. `pgrep -fc 'sleep 1'` shows one | not tested |
+| Dev container | `mkdir .devcontainer` in the project, then Refresh | the tasks have no Run, and say why | not tested |
+| Not approved | a project outside the folders in Settings | it does not show | not tested |
+| Wrong folder | add `~/code/**`, then Save | Settings says why not | not tested |
+| Suggestions | Settings, "Look", with a dev container and a Claude Code session in other projects | their folders, each with Add. Nothing is approved before Add and Save | not tested |
+| Host restarted | restart the host while `dev` runs | "ended without a result, for example because the host restarted" | not tested |
+| Last login ends | Run `dev`, with no other login on the host for a minute, then Refresh | it still runs. With `KillUserProcesses=yes` in `logind.conf`, systemd ends it with the login | not tested |
+
+A Mac as the host is not tested, see issue #19. The tasks of projects with a dev container come with issue #42.
+
 ## Host page: the new layout
 
 On the Mac, in the main window. The layout was written without a Mac.

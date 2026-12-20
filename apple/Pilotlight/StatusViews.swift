@@ -482,6 +482,8 @@ struct QuickActionsView: View {
     let host: HostSettings
     @Binding var asked: AskedAction?
     @State private var showsInactive = false
+    /// Groups that show all their items.
+    @State private var openGroups: Set<String> = []
     @Environment(AppModel.self) private var model
 
     private var isBusy: Bool { model.runningActions[host.id] != nil || model.actionReads[host.id] != nil }
@@ -506,7 +508,8 @@ struct QuickActionsView: View {
                         Text("\(section.title) not available: \(reason)")
                             .foregroundStyle(.secondary).textSelection(.enabled)
                     case .items(let items):
-                        rows(items)
+                        rows(items.filter { $0.group == nil })
+                        groups(items)
                     }
                 }
             } else {
@@ -573,6 +576,26 @@ struct QuickActionsView: View {
         }
     }
 
+    /// One line for each group. While it is folded, only what runs shows below it.
+    private func groups(_ items: [QuickActionItem]) -> some View {
+        let names = items.compactMap(\.group).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+        return ForEach(names.map { "group/\($0)" }, id: \.self) { id in
+            let all = items.filter { $0.group.map { "group/\($0)" } == id }
+            let isOpen = openGroups.contains(id)
+            Button { openGroups.formSymmetricDifference([id]) } label: {
+                HStack(spacing: 6) {
+                    Text(all.first?.group ?? "")
+                    Text("\(all.count)").foregroundStyle(.secondary)
+                    FoldMark(isOpen: isOpen)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(isOpen ? "Shown" : "Hidden")
+            ForEach(all.filter { isOpen || $0.isActive }, id: \.pageId) { row($0) }
+        }
+    }
+
     private func row(_ item: QuickActionItem) -> some View {
         HStack(spacing: 8) {
             // The text below says the same.
@@ -583,7 +606,12 @@ struct QuickActionsView: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.label)
+                    .foregroundStyle(item.group != nil && item.actions.isEmpty ? .secondary : .primary)
                 Text(item.detail).font(.callout).foregroundStyle(.secondary)
+                // The question shows all of it.
+                if let command = item.command {
+                    Text(command).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(3)
+                }
             }
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
@@ -616,7 +644,7 @@ extension QuickAction {
     /// Only for actions with a symbol that everyone knows. Nil = show the label.
     fileprivate var symbol: String? {
         switch label {
-        case "Start": "play.fill"
+        case "Start", "Run": "play.fill"
         case "Stop": "stop.fill"
         case "Restart": "arrow.triangle.2.circlepath"
         default: nil
@@ -628,7 +656,7 @@ extension ActionResult {
     /// Nil = nothing went wrong.
     var problem: String? {
         switch result {
-        case .done, .text: nil
+        case .done, .started, .text: nil
         case .failed(let text), .unknown(let text): "\(action.label) \(action.title): \(text)"
         }
     }
@@ -656,10 +684,18 @@ struct QuickActionDialogs: ViewModifier {
             .task(id: Shown(host: host, route: model.actionRoute(of: host))) { await model.refreshActions(of: host) }
             .confirmationDialog(
                 asked?.action.question ?? "",
-                isPresented: Binding { asked != nil } set: { if !$0 { asked = nil } },
+                isPresented: Binding { asked != nil && asked?.action.command == nil } set: { if !$0 { asked = nil } },
                 presenting: asked
             ) { asked in
                 Button(asked.action.label, role: .destructive) { model.run(asked.action, on: asked.hostId) }
+            }
+            .sheet(isPresented: Binding { asked?.action.command != nil } set: { if !$0 { asked = nil } }) {
+                if let question = asked, let command = question.action.command {
+                    CommandQuestion(question: question.action.question ?? "", command: command, answer: question.action.label) {
+                        asked = nil
+                        if $0 { model.run(question.action, on: question.hostId) }
+                    }
+                }
             }
             .sheet(isPresented: Binding { ended?.text != nil } set: { if !$0 { model.dismissActionResult(host.id) } }) {
                 if let ended, let text = ended.text {
@@ -668,6 +704,35 @@ struct QuickActionDialogs: ViewModifier {
                     }
                 }
             }
+    }
+}
+
+/// Shows the whole command, however long it is: the user approves exactly this.
+struct CommandQuestion: View {
+    let question: String
+    let command: String
+    /// For the button.
+    let answer: String
+    /// True = yes.
+    let close: (Bool) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(question).font(.headline).fixedSize(horizontal: false, vertical: true)
+            ScrollView {
+                Text(command)
+                    .font(.callout.monospaced())
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { close(false) }.keyboardShortcut(.cancelAction)
+                Button(answer) { close(true) }
+            }
+        }
+        .padding()
+        .frame(width: 520, height: 300)
     }
 }
 

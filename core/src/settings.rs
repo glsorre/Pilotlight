@@ -1,5 +1,6 @@
 //! The client's settings: several hosts and one relay on one home LAN, saved to one JSON file.
 
+use crate::quick_actions::project_folders;
 use crate::ssh_route::SshRoute;
 use crate::wake::parse_mac;
 use crate::CoreError;
@@ -42,6 +43,10 @@ pub struct HostSettings {
     #[serde(default)]
     #[uniffi(default = None)]
     pub ssh_route: Option<SshRoute>,
+    /// Folders whose tasks quick actions may run, such as `~/code/*`. Here `*` is any name on one level.
+    #[serde(default)]
+    #[uniffi(default = [])]
+    pub project_folders: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
@@ -113,6 +118,9 @@ fn check(s: &AppSettings) -> Result<(), String> {
         if h.agent_port == Some(0) {
             return Err(format!("{name}: the host agent port must not be 0."));
         }
+        for folder in &h.project_folders {
+            project_folders::check(folder).map_err(|e| format!("{name}: {e}"))?;
+        }
         if h.outside_address.as_deref().is_some_and(|a| !has_port(a)) {
             return Err(format!(
                 "{name}: the SSH address outside Tailscale must be name:port."
@@ -171,6 +179,7 @@ mod tests {
                     agent_port: Some(7778),
                     is_mac: true,
                     ssh_route: Some(SshRoute::Outside),
+                    project_folders: vec!["~/code/*".into(), "/srv/my app".into()],
                 },
                 HostSettings {
                     id: "2".into(),
@@ -240,7 +249,7 @@ mod tests {
         let path = dir.path("s.json");
         save_settings(path.clone(), two_hosts()).unwrap();
         type Change = fn(&mut AppSettings);
-        let cases: [(&str, Change); 11] = [
+        let cases: [(&str, Change); 12] = [
             ("agent port", |s| s.hosts[0].agent_port = Some(0)),
             ("name", |s| s.hosts[0].name = " ".into()),
             ("two hosts", |s| s.hosts[1].name = "laptop".into()),
@@ -257,6 +266,9 @@ mod tests {
             }),
             ("SSH address", |s| {
                 s.hosts[0].outside_address = Some("home.example.com".into())
+            }),
+            ("project folder", |s| {
+                s.hosts[0].project_folders = vec!["~/code/**".into()]
             }),
             ("relay", |s| {
                 s.relay.as_mut().unwrap().address = "100.64.0.1".into()
