@@ -129,7 +129,7 @@ Set the host agent port in Settings first. Keep the main window open.
 
 ## Host agent on macOS (issue #8)
 
-Setup steps: `host-agent/README-macos.md`. There is no second Mac, so the Mac is the host, on AC power and on Wi-Fi, and a Linux laptop on the home LAN is the client. On the Mac, `/Library/Logs/pilotlight-host-agent.log` shows each message from macOS with its time.
+Setup steps: `host-agent/README-macos.md`. The host is a second Mac, on AC power and on Wi-Fi. The client is the Mac with the app, on the home LAN. Waiting for that second Mac (20 December 2026). On the Mac, `/Library/Logs/pilotlight-host-agent.log` shows each message from macOS with its time.
 
 CI runs the agent as a LaunchDaemon on GitHub's macOS 15 runner, without Tailscale and without sleep. That is not a substitute for the cases below.
 
@@ -137,7 +137,7 @@ CI runs the agent as a LaunchDaemon on GitHub's macOS 15 runner, without Tailsca
 |---|---|---|
 | Set up from the written steps alone | `Hello`, then a `Heartbeat` every 5 s | not tested |
 | Firewall on, steps followed | the same | not tested |
-| Sleep from the Apple menu | `Sleep` on the laptop; "will sleep" and "going to sleep" without unconfirmed connections in the log | not tested |
+| Sleep from the Apple menu | `Sleep` on the client; "will sleep" and "going to sleep" without unconfirmed connections in the log | not tested |
 | Let the Mac fall asleep by itself | the same | not tested |
 | Dark wake: `wake` without an SSH name | the wake says "went back to sleep"; no `Hello`, and no "has powered on" in the log | not tested |
 | Full wake: `wake` with an SSH name, so with `caffeinate` | "has powered on" in the log, then `Hello`. No source confirms it | not tested |
@@ -148,7 +148,7 @@ CI runs the agent as a LaunchDaemon on GitHub's macOS 15 runner, without Tailsca
 | Remote SSH, server installed on the Mac | the same builds as in `~/.vscode-server/cli/servers` | not tested |
 | OrbStack running, with a devcontainer | the same builds as in the `vscode` volume | not tested |
 | OrbStack stopped | "Is it running?", and heartbeats go on | not tested |
-| The app on a second Mac shows this host as "Asleep" | "Asleep", also during a dark wake | not tested: no second Mac |
+| The app shows this host as "Asleep" | "Asleep", also during a dark wake once the app's new rule is in | not tested |
 
 ## Server builds (issue #9)
 

@@ -52,6 +52,6 @@ echo 'listen = 0.0.0.0:7778' | sudo tee $CONF
 sudo launchctl kickstart -k system/$LABEL
 until_ok 20 grep -q "not a Tailscale address" $LOG
 sleep 15
-! pgrep -x pilotlight-host-agent
+if pgrep -x pilotlight-host-agent; then echo "still runs with a wrong config" >&2; exit 1; fi
 [ "$(grep -c "not a Tailscale address" $LOG)" = 1 ]
 echo "the host agent works as a LaunchDaemon"
