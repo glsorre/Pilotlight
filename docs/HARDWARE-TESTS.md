@@ -482,7 +482,7 @@ What mise 2026.12.14 does: `mise run` trusts the project and the folders above i
 
 ### On the Mac
 
-The Swift code was written without a Mac, so it was not compiled yet. Prepare, with the app built from this change:
+The Swift code was written without a Mac. The app builds on a Mac, reported by Giuseppe (20 December 2026). Prepare, with the app built from this change:
 
 1. The host needs an SSH name in Settings, and Pilotlight's public key.
 2. On the host, make a project: `mkdir -p ~/pilotlight-test/app && cd ~/pilotlight-test/app`, then write this to `mise.toml` and run `mise trust --all`:
