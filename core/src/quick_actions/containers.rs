@@ -3,8 +3,8 @@
 //! like the vitals do.
 
 use super::{
-    find_program, plain_text, Plugin, QuickAction, QuickActionItem, QuickActionResult, ACCOUNT,
-    NOT_FOUND,
+    find_program, plain_text, Plugin, QuickAction, QuickActionItem, QuickActionResult,
+    QuickActionTone, ACCOUNT, NOT_FOUND,
 };
 use crate::settings::HostSettings;
 use crate::vitals::problem;
@@ -159,10 +159,12 @@ impl Plugin for Containers {
             let Some((tool, state)) = head.split_once('\t') else {
                 continue;
             };
-            let line = |detail: String| QuickActionItem {
+            let line = |state: String| QuickActionItem {
                 id: tool.into(),
                 label: tool.into(),
-                detail,
+                state,
+                tone: QuickActionTone::Quiet,
+                detail: String::new(),
                 command: None,
                 group: None,
                 is_active: false,
@@ -277,13 +279,22 @@ fn container(tool: &str, line: &str, host: &str) -> Option<QuickActionItem> {
         command: None,
     };
     let actions = verbs.iter().map(action).collect();
-    let details = [image, status].into_iter().filter(|d| !d.is_empty());
+    let is_active = matches!(state, "running" | "paused" | "restarting");
+    let tone = match state {
+        // From the health check of the container.
+        "running" if status.contains("(unhealthy)") => QuickActionTone::Failed,
+        "running" | "restarting" => QuickActionTone::Working,
+        _ => QuickActionTone::Quiet,
+    };
+    let details = [tool, image].into_iter().filter(|d| !d.is_empty());
     Some(QuickActionItem {
-        label: format!("{tool}: {name}"),
+        label: name.into(),
+        state: if status.is_empty() { state } else { status }.into(),
+        tone,
         detail: details.collect::<Vec<_>>().join(", "),
         command: None,
         group: None,
-        is_active: matches!(state, "running" | "paused" | "restarting"),
+        is_active,
         actions,
         id: item,
     })
@@ -381,16 +392,42 @@ mod tests {
         };
         let rows: Vec<_> = items
             .iter()
-            .map(|i| (i.label.as_str(), i.detail.as_str(), labels(i)))
+            .map(|i| {
+                (
+                    i.label.as_str(),
+                    i.state.as_str(),
+                    i.detail.as_str(),
+                    labels(i),
+                )
+            })
             .collect();
         let expected = [
-            ("Docker: db", "postgres:17, Up 3 hours", "Stop Restart Log"),
-            ("Docker: old", "alpine, Exited (0) 2 days ago", "Start Log"),
-            ("Podman", "not used since the start of the host", ""),
+            (
+                "db",
+                "Up 3 hours",
+                "Docker, postgres:17",
+                "Stop Restart Log",
+            ),
+            (
+                "old",
+                "Exited (0) 2 days ago",
+                "Docker, alpine",
+                "Start Log",
+            ),
+            ("Podman", "not used since the start of the host", "", ""),
         ];
-        assert_eq!(rows, expected.map(|(a, b, c)| (a, b, c.to_string())));
+        assert_eq!(rows, expected.map(|(a, b, c, d)| (a, b, c, d.to_string())));
         let active: Vec<_> = items.iter().map(|i| i.is_active).collect();
         assert_eq!(active, [true, false, false]);
+        let tone = |state: &str, status: &str| {
+            let line = format!("{ID}\t{state}\tdb\talpine\t{status}");
+            container("Docker", &line, "laptop").unwrap().tone
+        };
+        assert_eq!(tone("running", "Up 3 hours"), QuickActionTone::Working);
+        let unhealthy = tone("running", "Up 3 hours (unhealthy)");
+        assert_eq!(unhealthy, QuickActionTone::Failed);
+        // Also after a normal stop, the exit code is often not 0.
+        assert_eq!(tone("exited", "Exited (137)"), QuickActionTone::Quiet);
         let questions: Vec<_> = items[0].actions.iter().map(|a| &a.question).collect();
         let stop = Some("Stop the container db on laptop?".to_string());
         let restart = Some("Restart the container db on laptop?".to_string());
@@ -400,11 +437,7 @@ mod tests {
 
     #[test]
     fn says_why_there_are_no_containers() {
-        let detail = |output: &str| {
-            Containers.items(output, "laptop").unwrap()[0]
-                .detail
-                .clone()
-        };
+        let detail = |output: &str| Containers.items(output, "laptop").unwrap()[0].state.clone();
         let closed = "\ntool\tDocker\truns\npermission denied while trying to connect to the \
                       docker API at unix:///run/docker.sock\n\nend\t1\n";
         let text = "not available: this SSH account has no access to it";
@@ -508,7 +541,11 @@ for name in docker dockerd podman; do echo "$HOME/$name"; done"#;
             fn list(&self) -> Vec<(String, String)> {
                 let (_, output) = self.run(&list_script(&self.0.path("system")));
                 let items = Containers.items(&output, "laptop").unwrap();
-                items.into_iter().map(|i| (i.label, i.detail)).collect()
+                let row = |i: QuickActionItem| match i.detail.is_empty() {
+                    true => (i.label, i.state),
+                    false => (i.label, format!("{}, {}", i.state, i.detail)),
+                };
+                items.into_iter().map(row).collect()
             }
 
             fn act(&self, tool: &str, label: &str) -> QuickActionResult {
@@ -561,7 +598,7 @@ for name in docker dockerd podman; do echo "$HOME/$name"; done"#;
             std::fs::create_dir_all(host.0.path("system")).unwrap();
             let docker = host.start("dockerd", "system/docker.pid");
             let podman = host.start("catatonit", "libpod/tmp/pause.pid");
-            let db = |tool: &str| (format!("{tool}: db"), "postgres, Up 1 hour".to_string());
+            let db = |tool: &str| ("db".to_string(), format!("Up 1 hour, {tool}, postgres"));
             assert_eq!(host.list(), [db("Docker"), db("Podman")]);
             host.calls();
 

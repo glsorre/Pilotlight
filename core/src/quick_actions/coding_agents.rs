@@ -5,7 +5,8 @@ mod claude_code;
 mod codex;
 
 use super::{
-    find_program, Plugin, QuickAction, QuickActionItem, QuickActionResult, ACCOUNT, NOT_FOUND,
+    find_program, Plugin, QuickAction, QuickActionItem, QuickActionResult, QuickActionTone,
+    ACCOUNT, NOT_FOUND,
 };
 use crate::settings::HostSettings;
 use crate::vitals::{duration, problem};
@@ -86,10 +87,12 @@ fi
             let Some(agent) = CODING_AGENTS.iter().find(|a| a.name() == name) else {
                 continue;
             };
-            let line = |detail: String| QuickActionItem {
+            let line = |state: String| QuickActionItem {
                 id: name.into(),
                 label: name.into(),
-                detail,
+                state,
+                tone: QuickActionTone::Quiet,
+                detail: String::new(),
                 command: None,
                 group: None,
                 is_active: false,
@@ -140,6 +143,16 @@ fn find() -> String {
     find_program(&programs)
 }
 
+/// Not for "blocked" and "done": whether they need the user is not known.
+fn tone(state: &str) -> QuickActionTone {
+    match state {
+        "busy" | "working" => QuickActionTone::Working,
+        "failed" => QuickActionTone::Failed,
+        _ if state.starts_with("waiting") => QuickActionTone::Waiting,
+        _ => QuickActionTone::Quiet,
+    }
+}
+
 fn item(agent: &str, session: &Session, now: Option<u64>, host: &str) -> QuickActionItem {
     let id = format!("{agent}/{}", session.id);
     let folder = plain(&session.folder);
@@ -150,7 +163,7 @@ fn item(agent: &str, session: &Session, now: Option<u64>, host: &str) -> QuickAc
     let age = now.zip(session.started);
     let age = age.map(|(now, at)| format!("started {} ago", duration(now.saturating_sub(at))));
     let details = [
-        Some(session.state.clone()),
+        Some(agent.into()),
         session.kind.map(Into::into),
         Some(folder).filter(|f| !f.is_empty()),
         age,
@@ -167,7 +180,9 @@ fn item(agent: &str, session: &Session, now: Option<u64>, host: &str) -> QuickAc
     };
     let can_stop = session.can_stop && is_id(&session.id);
     QuickActionItem {
-        label: format!("{agent}: {name}"),
+        label: name.clone(),
+        state: session.state.clone(),
+        tone: tone(&session.state),
         detail: details.into_iter().flatten().collect::<Vec<_>>().join(", "),
         command: None,
         group: None,
@@ -210,7 +225,11 @@ mod tests {
         let items = CodingAgents.items(&output, "laptop").unwrap();
         items
             .into_iter()
-            .map(|i| (i.label, i.detail, !i.actions.is_empty()))
+            .map(|i| {
+                let texts = [i.state, i.detail].into_iter().filter(|t| !t.is_empty());
+                let text = texts.collect::<Vec<_>>().join(", ");
+                (i.label, text, !i.actions.is_empty())
+            })
             .collect()
     }
 
@@ -238,23 +257,22 @@ mod tests {
         ];
         let output = format!("\nagent\tClaude Code\n[{}]\nend\t0\n", sessions.join(",\n"));
         let tail = "/home/me/app, started 3 h 10 min ago";
-        let background = |state: &str| format!("{state}, background, {tail}");
+        let background = |state: &str| format!("{state}, Claude Code, background, {tail}");
         let expected = [
-            row("Claude Code: Fix", &format!("busy, {tail}"), false),
-            row("Claude Code: app", &format!("idle, {tail}"), false),
-            row(
-                "Claude Code: app 7c5dcf5d",
-                &background("waiting for permission"),
-                true,
-            ),
-            row("Claude Code: app 7c5dcf5e", &background("blocked"), true),
-            row("Claude Code: app 7c5dcf5f", &background("done"), false),
-            row("Claude Code: app x; reboot", &background("waiting"), false),
+            row("Fix", &format!("busy, Claude Code, {tail}"), false),
+            row("app", &format!("idle, Claude Code, {tail}"), false),
+            row("app 7c5dcf5d", &background("waiting for permission"), true),
+            row("app 7c5dcf5e", &background("blocked"), true),
+            row("app 7c5dcf5f", &background("done"), false),
+            row("app x; reboot", &background("waiting"), false),
         ];
         assert_eq!(rows(&output), expected);
         let items = CodingAgents.items(&output, "laptop").unwrap();
         let active: Vec<_> = items.iter().map(|i| i.is_active).collect();
         assert_eq!(active, [true, true, true, false, false, true]);
+        let tones: Vec<_> = items.iter().map(|i| i.tone).collect();
+        use QuickActionTone::{Quiet, Waiting, Working};
+        assert_eq!(tones, [Working, Quiet, Waiting, Quiet, Quiet, Waiting]);
         let question =
             "Stop the Claude Code session app 7c5dcf5d on laptop? Its conversation is kept.";
         assert_eq!(items[2].actions[0].question.as_deref(), Some(question));
@@ -296,14 +314,14 @@ mod tests {
         let tail = "/home/me/app, started 1 min ago";
         let expected = [
             row(
-                "Codex: app",
-                &format!("waiting for permission, {tail}"),
+                "app",
+                &format!("waiting for permission, Codex, {tail}"),
                 false,
             ),
-            row("Codex: app", &format!("waiting for input, {tail}"), false),
-            row("Codex: app", &format!("busy, subagent, {tail}"), false),
-            row("Codex: app", &format!("idle, {tail}"), false),
-            row("Codex: session", "state unknown", false),
+            row("app", &format!("waiting for input, Codex, {tail}"), false),
+            row("app", &format!("busy, Codex, subagent, {tail}"), false),
+            row("app", &format!("idle, Codex, {tail}"), false),
+            row("session", "state unknown, Codex", false),
         ];
         assert_eq!(rows(&output), expected);
     }
@@ -415,7 +433,7 @@ done"#;
                 let labels: Vec<_> = items.into_iter().map(|i| i.label).collect();
                 labels.join(", ")
             };
-            assert_eq!(labels(), "Claude Code: a 7c5dcf5d, Codex");
+            assert_eq!(labels(), "a 7c5dcf5d, Codex");
             assert_eq!(calls(&dir), "agents --json\n");
 
             let folder = dir.path("codex home/app-server-control");
@@ -426,14 +444,14 @@ done"#;
             let _server = std::os::unix::net::UnixListener::bind(&short).unwrap();
             let link = format!("{folder}/app-server-control.sock");
             std::os::unix::fs::symlink(&short, link).unwrap();
-            assert_eq!(labels(), "Claude Code: a 7c5dcf5d, Codex: b, Codex: c");
+            assert_eq!(labels(), "a 7c5dcf5d, b, c");
             let proxy = "app-server proxy\n";
             assert_eq!(calls(&dir), format!("agents --json\n{proxy}{proxy}"));
 
             // A proxy that hangs does not hide the sessions of Claude Code.
             dir.script("codex", "exec sleep 60");
             let start = std::time::Instant::now();
-            assert_eq!(labels(), "Claude Code: a 7c5dcf5d, Codex");
+            assert_eq!(labels(), "a 7c5dcf5d, Codex");
             assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
             std::fs::remove_file(short).unwrap();
         }

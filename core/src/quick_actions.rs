@@ -38,7 +38,10 @@ pub struct QuickActionItem {
     pub id: String,
     /// For the user.
     pub label: String,
-    /// Its state, for the user.
+    /// For the user, such as "waiting for permission".
+    pub state: String,
+    pub tone: QuickActionTone,
+    /// What else helps to recognize it, for the user. Can be empty.
     pub detail: String,
     /// What it runs, exactly. The app shows it like code.
     pub command: Option<String>,
@@ -47,6 +50,18 @@ pub struct QuickActionItem {
     /// It runs now. The app shows the others after it, and less prominently.
     pub is_active: bool,
     pub actions: Vec<QuickAction>,
+}
+
+/// How the app marks the state of an item.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
+pub enum QuickActionTone {
+    /// It waits for something, most likely for the user.
+    Waiting,
+    /// It works now.
+    Working,
+    Failed,
+    /// Nothing to look at.
+    Quiet,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, uniffi::Record)]

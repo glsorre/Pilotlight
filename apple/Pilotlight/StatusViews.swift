@@ -352,7 +352,7 @@ private struct SectionTitle: View {
         case "Temperature": "thermometer.medium"
         case "Disk": "internaldrive"
         case "Network": "network"
-        case "Coding agents": "terminal"
+        case "Coding agents", "Coding agent sessions": "terminal"
         case "Containers": "shippingbox"
         case "Tasks": "hammer"
         case "Uptime": "clock"
@@ -719,6 +719,24 @@ struct AskedAction {
     let hostId: String
 }
 
+/// The shape differs too, not only the colour. The text beside it says the same.
+struct ToneMark: View {
+    let tone: QuickActionTone
+
+    var body: some View {
+        switch tone {
+        case .waiting: mark("exclamationmark.circle.fill", .orange, size: 13)
+        case .working: mark("circle.fill", .green, size: 8)
+        case .failed: mark("xmark.circle.fill", .red, size: 13)
+        case .quiet: mark("circle", .secondary, size: 8)
+        }
+    }
+
+    private func mark(_ symbol: String, _ color: Color, size: CGFloat) -> some View {
+        Image(systemName: symbol).font(.system(size: size)).foregroundStyle(color).accessibilityHidden(true)
+    }
+}
+
 /// What the user can do on the host over SSH. It does not know what the actions are about.
 struct QuickActionsView: View {
     let host: HostSettings
@@ -789,9 +807,17 @@ struct QuickActionsView: View {
                 Text("Not available: \(reason)").foregroundStyle(.secondary).textSelection(.enabled)
             case .items(let items):
                 let active = items.filter(\.isActive).count
-                HStack {
+                let waiting = items.filter { $0.tone == .waiting }.count
+                HStack(spacing: 12) {
                     SectionTitle(title: section.title)
                     Spacer()
+                    if waiting > 0 {
+                        HStack(spacing: 4) {
+                            ToneMark(tone: .waiting)
+                            Text("\(waiting) waiting")
+                        }
+                        .font(.callout.weight(.medium))
+                    }
                     if active > 0 { Text("\(active) active").font(.callout).foregroundStyle(.secondary) }
                 }
                 rows(items.filter { $0.group == nil })
@@ -817,9 +843,9 @@ struct QuickActionsView: View {
         ForEach(others, id: \.id) { row($0) }
         if folds {
             Button { showsInactive.toggle() } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
+                    FoldMark(isOpen: showsInactive).frame(width: 20)
                     Text("\(inactive.count) not running")
-                    FoldMark(isOpen: showsInactive)
                 }
                 .contentShape(Rectangle())
             }
@@ -839,34 +865,52 @@ struct QuickActionsView: View {
             let all = items.filter { $0.group.map { "group/\($0)" } == id }
             let isOpen = openGroups.contains(id)
             Button { openGroups.formSymmetricDifference([id]) } label: {
-                HStack(spacing: 6) {
-                    Text(all.first?.group ?? "")
-                    Text("\(all.count)").foregroundStyle(.secondary)
-                    FoldMark(isOpen: isOpen)
+                HStack(spacing: 8) {
+                    FoldMark(isOpen: isOpen).frame(width: 20)
+                    Text(all.first?.group ?? "").fontWeight(.medium)
+                    Text("\(all.count)").foregroundStyle(.secondary).monospacedDigit()
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityValue(isOpen ? "Shown" : "Hidden")
-            ForEach(all.filter { isOpen || $0.isActive }, id: \.id) { row($0) }
+            ForEach(all.filter { isOpen || $0.isActive }, id: \.id) { row($0).padding(.leading, 28) }
         }
     }
 
     private func row(_ item: QuickActionItem) -> some View {
-        HStack(spacing: 8) {
-            // The text below says the same.
-            Image(systemName: item.isActive ? "circle.fill" : "circle")
-                .font(.system(size: 8))
-                .foregroundStyle(item.isActive ? Color.green : Color.secondary)
-                .frame(width: 20)
-                .accessibilityHidden(true)
+        let running = model.runningActions[host.id].flatMap { $0.item == item.id ? $0 : nil }
+        return HStack(spacing: 8) {
+            Group {
+                if running == nil {
+                    ToneMark(tone: item.tone)
+                } else {
+                    ProgressView().controlSize(.small).accessibilityHidden(true)
+                }
+            }
+            .frame(width: 20)
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.label)
                     .foregroundStyle(item.group != nil && item.actions.isEmpty ? .secondary : .primary)
-                Text(item.detail).font(.callout).foregroundStyle(.secondary)
-                // The question shows all of it.
+                Group {
+                    if let running {
+                        Text("\(running.label)…")
+                    } else {
+                        Text(item.state)
+                            .fontWeight(item.tone == .waiting || item.tone == .failed ? .medium : .regular)
+                            .foregroundStyle(item.tone == .quiet ? .secondary : .primary)
+                    }
+                    if !item.detail.isEmpty { Text(item.detail).foregroundStyle(.secondary) }
+                }
+                .font(.callout)
+                // The question shows all of it, and so does the pointer.
                 if let command = item.command {
-                    Text(command).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(3)
+                    Text(command)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(command)
                 }
             }
             .textSelection(.enabled)
