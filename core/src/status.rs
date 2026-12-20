@@ -1,26 +1,15 @@
 //! How the Mac reaches a host right now (issue #3). Only observes: never changes the network.
 
+use crate::mesh::{mesh, Mesh, Reached, Via};
 use crate::settings::{is_argument, HostSettings, RelaySettings};
-use crate::wake::{run_limited, tailscale_cmd};
+use crate::wake::run_limited;
 use crate::CoreError;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
-use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-/// One ping first, so that "relayed" shows at once. Two more if nothing answered.
-const FIRST_PINGS: [u32; 2] = [1, 2];
-/// More pings after a relayed answer: after a quiet period Tailscale answers over DERP until it
-/// has found the direct path again.
-const MORE_PINGS: u32 = 12;
-const QUICK_PINGS: u32 = 3;
-/// Mac App Store and standalone app, then the installer's link and Homebrew.
-const TAILSCALE_PLACES: [&str; 3] = [
-    "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
-    "/usr/local/bin/tailscale",
-    "/opt/homebrew/bin/tailscale",
-];
 const ROUTE_LIMIT: Duration = Duration::from_secs(2);
 const CONNECT_LIMIT: Duration = Duration::from_secs(3);
 const MAX_ANSWER: u64 = 256;
@@ -63,24 +52,6 @@ pub struct Status {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum Via {
-    Direct(IpAddr),
-    Relayed,
-}
-
-/// Route of the last pong in `tailscale ping` output: later pongs have the settled route.
-fn parse_ping(out: &str) -> Option<(Via, &str)> {
-    let line = out.lines().rev().find(|l| l.starts_with("pong from "))?;
-    let (via, _) = line.rsplit_once(" via ")?.1.split_once(" in ")?;
-    if via.starts_with("DERP(") || via.starts_with("peer-relay(") {
-        return Some((Via::Relayed, line));
-    }
-    let ip = via.rsplit_once(':')?.0.trim_matches(['[', ']']);
-    let ip = ip.split('%').next()?.parse().ok()?;
-    Some((Via::Direct(ip), line))
-}
-
-#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Route {
     pub interface: String,
     /// No gateway in between: the address is on the Mac's own network segment.
@@ -115,11 +86,9 @@ pub(crate) fn route_to(ip: IpAddr) -> Option<Route> {
     parse_route(&String::from_utf8_lossy(&out.stdout))
 }
 
-pub(crate) fn is_tailscale(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v) => v.octets()[0] == 100 && (64..128).contains(&v.octets()[1]),
-        IpAddr::V6(v) => v.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
-    }
+/// 100.64.0.0/10, which internet providers and mesh networks share.
+pub(crate) fn is_shared(ip: Ipv4Addr) -> bool {
+    ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1])
 }
 
 fn is_public(ip: IpAddr) -> bool {
@@ -129,7 +98,7 @@ fn is_public(ip: IpAddr) -> bool {
                 || v.is_loopback()
                 || v.is_link_local()
                 || v.is_unspecified()
-                || is_tailscale(ip))
+                || is_shared(v))
         }
         IpAddr::V6(v) => v.segments()[0] & 0xe000 == 0x2000,
     }
@@ -144,7 +113,7 @@ pub(crate) fn is_tunnel(interface: &str) -> bool {
 fn classify_pong(via: &Via, lan: Option<IpAddr>, route: Option<&Route>) -> Path {
     match via {
         Via::Relayed => Path::TailscaleRelayed,
-        // Tailscale has proved who answered, so a match here is the host itself, not a
+        // The mesh network has proved who answered, so a match here is the host itself, not a
         // stranger with the same address. The route check also covers IPv6 and DHCP changes.
         Via::Direct(ip)
             if lan == Some(*ip) || route.is_some_and(|r| r.on_link && !is_tunnel(&r.interface)) =>
@@ -155,13 +124,11 @@ fn classify_pong(via: &Via, lan: Option<IpAddr>, route: Option<&Route>) -> Path 
     }
 }
 
-/// For an SSH address that answers while Tailscale does not reach the host.
-fn classify_address(ip: IpAddr, route: Option<&Route>, tailscale_if: Option<&str>) -> Path {
-    let vpn = route
-        .is_some_and(|r| is_tunnel(&r.interface) && Some(r.interface.as_str()) != tailscale_if);
-    if is_tailscale(ip) {
-        Path::Unreachable
-    } else if vpn {
+/// For an SSH address that answers while the mesh network does not reach the host.
+fn classify_address(ip: IpAddr, route: Option<&Route>, mesh_if: Option<&str>) -> Path {
+    let vpn =
+        route.is_some_and(|r| is_tunnel(&r.interface) && Some(r.interface.as_str()) != mesh_if);
+    if vpn {
         Path::OtherVpn
     } else if is_public(ip) {
         Path::Internet
@@ -171,69 +138,35 @@ fn classify_address(ip: IpAddr, route: Option<&Route>, tailscale_if: Option<&str
     }
 }
 
-/// Stops at the first direct pong, or after `count` pings.
-fn ping(tailscale: &str, name: &str, count: u32) -> Result<String, String> {
-    let mut cmd = tailscale_cmd(tailscale);
-    cmd.args(["ping", "-c", &count.to_string(), "--timeout", "2s", name]);
-    // Each ping takes at most 2 s, plus 1 s before the next.
-    let limit = Duration::from_secs(3 * u64::from(count) + 3);
-    let out = run_limited(&mut cmd, limit)
-        .map_err(|e| format!("cannot run {tailscale}: {e}"))?
-        .ok_or("`tailscale ping` hung")?;
-    // The exit code is 1 for a relayed-only answer, so only the text counts.
-    Ok(format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    ))
-}
-
-/// Asks Tailscale only. Err = no pong, with the reason. "Relayed" is final only after a longer
-/// look for a direct path; until then it goes to `on_progress`.
-pub fn probe_tailnet(
-    tailscale: &str,
-    name: &str,
+/// Asks the mesh network only. Err = not reached, with the reason. A state that may still change goes
+/// to `on_progress`.
+fn probe_mesh(
+    mesh: &dyn Mesh,
+    device: &str,
     lan: Option<IpAddr>,
     on_progress: impl Fn(Status),
 ) -> Result<Status, String> {
-    if !is_argument(name) {
-        return Err("The Tailscale name is missing or wrong.".into());
+    if !is_argument(device) {
+        return Err(format!("The {} name is missing or wrong.", mesh.name()));
     }
-    let mut text = String::new();
-    for count in FIRST_PINGS {
-        text = ping(tailscale, name, count)?;
-        if parse_ping(&text).is_some() {
-            break;
-        }
-    }
-    let Some(first) = tailnet_status(&text, lan) else {
-        let last = text.lines().rev().find(|l| !l.trim().is_empty());
-        return Err(format!("Tailscale: {}", last.unwrap_or("no output").trim()));
-    };
-    if first.path != Path::TailscaleRelayed {
-        return Ok(first);
-    }
-    on_progress(first.clone());
-    let more = ping(tailscale, name, MORE_PINGS).unwrap_or_default();
-    Ok(tailnet_status(&more, lan).unwrap_or(first))
+    let reached = mesh.probe(device, &|r| on_progress(mesh_status(r, lan)))?;
+    Ok(mesh_status(reached, lan))
 }
 
-/// A short look, for a decision that can wait a few seconds. None = no pong.
-pub(crate) fn quick_path(tailscale: &str, name: &str, lan: Option<IpAddr>) -> Option<Path> {
-    let text = ping(tailscale, name, QUICK_PINGS).ok()?;
-    Some(tailnet_status(&text, lan)?.path)
+/// A short look, for a decision that can wait a few seconds. None = no answer.
+pub(crate) fn quick_path(mesh: &dyn Mesh, device: &str, lan: Option<IpAddr>) -> Option<Path> {
+    Some(mesh_status(mesh.quick_look(device)?, lan).path)
 }
 
-fn tailnet_status(ping_output: &str, lan: Option<IpAddr>) -> Option<Status> {
-    let (via, line) = parse_ping(ping_output)?;
-    let route = match via {
+fn mesh_status(reached: Reached, lan: Option<IpAddr>) -> Status {
+    let route = match reached.via {
         Via::Direct(ip) => route_to(ip),
         Via::Relayed => None,
     };
-    Some(Status {
-        path: classify_pong(&via, lan, route.as_ref()),
-        detail: line.to_string(),
-    })
+    Status {
+        path: classify_pong(&reached.via, lan, route.as_ref()),
+        detail: reached.detail,
+    }
 }
 
 fn ssh_answers(addr: &SocketAddr) -> bool {
@@ -246,23 +179,20 @@ fn ssh_answers(addr: &SocketAddr) -> bool {
         && &banner == b"SSH-"
 }
 
-fn probe_address(address: &str) -> Result<Status, String> {
+fn probe_address(mesh: &dyn Mesh, address: &str) -> Result<Status, String> {
     let addr = resolve(address)?;
-    if is_tailscale(addr.ip()) {
+    let name = mesh.name();
+    if mesh.owns(addr.ip()) {
         return Err(format!(
-            "{address} is a Tailscale address. Enter one outside Tailscale, or leave the field empty."
+            "{address} is a {name} address. Enter one outside {name}, or leave the field empty."
         ));
     }
     if !ssh_answers(&addr) {
         return Err(format!("{address}: no SSH answer"));
     }
     let route = route_to(addr.ip());
-    // Tailscale's own interface is the one that leads to its service address.
-    let tailscale_if = route_to(IpAddr::from([100, 100, 100, 100]))
-        .map(|r| r.interface)
-        .filter(|i| is_tunnel(i) || i.starts_with("tailscale"));
     let interface = route.as_ref().map_or("unknown", |r| r.interface.as_str());
-    match classify_address(addr.ip(), route.as_ref(), tailscale_if.as_deref()) {
+    match classify_address(addr.ip(), route.as_ref(), mesh.interface().as_deref()) {
         Path::Unreachable => Err(format!(
             "{address} answers on {interface}, but nothing proves it is the host"
         )),
@@ -290,8 +220,9 @@ pub fn check_host(
         path: Path::Unreachable,
         detail,
     };
-    let no_pong = match probe_tailnet(
-        &tailscale_path(tailscale.as_deref()),
+    let mesh = mesh(tailscale.as_deref());
+    let no_pong = match probe_mesh(
+        &*mesh,
         &host.tailnet_name,
         parse_lan(&host.lan_address),
         |s| listener.on_progress(s),
@@ -299,7 +230,7 @@ pub fn check_host(
         Ok(s) => return s,
         Err(e) => e,
     };
-    match host.outside_address.map(check_outside_address) {
+    match host.outside_address.map(|a| outside_status(mesh, a)) {
         None => unreachable(no_pong),
         Some(Ok(s)) => s,
         Some(Err(e)) => unreachable(format!("{no_pong}; {e}")),
@@ -335,25 +266,25 @@ pub fn on_home_lan(paths: Vec<Path>) -> bool {
 #[uniffi::export]
 pub fn relay_on_lan(tailscale: Option<String>, relay: RelaySettings) -> bool {
     let lan = parse_lan(&relay.lan_address);
-    let path = quick_path(
-        &tailscale_path(tailscale.as_deref()),
-        relay_name(&relay),
-        lan,
-    );
+    let path = quick_path(&*mesh(tailscale.as_deref()), relay_name(&relay), lan);
     path == Some(Path::Lan)
 }
 
 /// Only the host's SSH address outside Tailscale, as `name:port`.
 #[uniffi::export]
 pub fn check_outside_address(address: String) -> Result<Status, CoreError> {
-    Ok(limited(move || probe_address(&address))?)
+    Ok(outside_status(mesh(None), address)?)
+}
+
+fn outside_status(mesh: Arc<dyn Mesh>, address: String) -> Result<Status, String> {
+    limited(move || probe_address(&*mesh, &address))
 }
 
 /// Reaches the relay over Tailscale, then asks it something that wakes nothing: the answer proves
 /// that the relay runs and allows this Mac.
 #[uniffi::export]
 pub fn check_relay(tailscale: Option<String>, relay: RelaySettings) -> Result<Status, CoreError> {
-    let status = probe_relay(&tailscale_path(tailscale.as_deref()), &relay)?;
+    let status = probe_relay(tailscale.as_deref(), &relay)?;
     let address = relay.address;
     // The relay refuses every request other than `wake <host>`.
     match ask_relay(&address, "test") {
@@ -365,10 +296,10 @@ pub fn check_relay(tailscale: Option<String>, relay: RelaySettings) -> Result<St
     }
 }
 
-/// Asks Tailscale only, not the relay itself.
-pub fn probe_relay(tailscale: &str, relay: &RelaySettings) -> Result<Status, String> {
+/// Asks the mesh network only, not the relay itself.
+pub fn probe_relay(tailscale: Option<&str>, relay: &RelaySettings) -> Result<Status, String> {
     let lan = parse_lan(&relay.lan_address);
-    probe_tailnet(tailscale, relay_name(relay), lan, |_| {})
+    probe_mesh(&*mesh(tailscale), relay_name(relay), lan, |_| {})
 }
 
 /// The relay's address without the port.
@@ -421,16 +352,6 @@ pub fn parse_lan(address: &Option<String>) -> Option<IpAddr> {
     address.as_deref()?.parse().ok()
 }
 
-/// A Mac app does not get the shell's PATH, so look in the usual places.
-pub fn tailscale_path(configured: Option<&str>) -> String {
-    let found = || {
-        TAILSCALE_PLACES
-            .into_iter()
-            .find(|p| std::path::Path::new(p).exists())
-    };
-    configured.or_else(found).unwrap_or("tailscale").to_string()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -445,28 +366,6 @@ mod tests {
             interface: interface.into(),
             on_link,
         }
-    }
-
-    #[test]
-    fn reads_the_last_pong() {
-        let via = |s| parse_ping(s).map(|(v, _)| v);
-        // Formats seen with Tailscale 1.106.6; names and addresses replaced.
-        let settled = "pong from host (100.64.0.1) via DERP(fra) in 61ms\n\
-            ping \"100.64.0.1\" timed out\n\
-            pong from host (100.64.0.1) via 192.168.1.10:41641 in 6ms\n";
-        assert_eq!(via(settled), Some(Via::Direct(ip("192.168.1.10"))));
-        assert_eq!(
-            via("pong from host (100.64.0.1) via [2001:db8::1]:41641 in 68ms"),
-            Some(Via::Direct(ip("2001:db8::1")))
-        );
-        let derp = "pong from host (100.64.0.1) via DERP(fra) in 50ms\ndirect connection not established\n";
-        assert_eq!(via(derp), Some(Via::Relayed));
-        // Format from the Tailscale source, not seen live.
-        assert_eq!(
-            via("pong from host (100.64.0.1) via peer-relay(192.0.2.1:7777:vni:1) in 9ms"),
-            Some(Via::Relayed)
-        );
-        assert_eq!(via("ping \"100.64.0.1\" timed out\nno reply\n"), None);
     }
 
     /// Runs `check_host` against a fake `tailscale`. `$3` is the number of pings asked for.

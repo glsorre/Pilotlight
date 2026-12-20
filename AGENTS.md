@@ -65,9 +65,10 @@ Starts after the core prototype works.
 | `core/src/host_watch.rs` | One host over time: its checks, the connection to its agent, and "asleep" from the sleep notice until the agent's hello |
 | `core/src/sleep.rs` | Linux only: hears about suspend and hibernate from logind |
 | `core/src/sleep_mac.rs` | macOS only: hears about sleep and wake from IOKit |
-| `core/src/wake.rs` | Magic packet, one `tailscale ping`, commands with a time limit |
+| `core/src/mesh.rs` | The mesh network of the Mac app: the interface, and `MESHES`. One file for each network in `core/src/mesh/`, so far only Tailscale |
+| `core/src/wake.rs` | Magic packet, commands with a time limit |
 | `core/src/wake_host.rs` | One wake of a host: home or away, waiting, keeping a Mac awake, its result |
-| `core/src/status.rs` | How the Mac reaches a host: ping and route parsing, classification; also the request to the relay |
+| `core/src/status.rs` | How the Mac reaches a host: route parsing, classification; also the request to the relay |
 | `core/src/reminders.rs` | Reminders to update at home, kept in `state.json` in the app's folder |
 | `core/src/vscode.rs` | VS Code on the Mac: its version, the update check, the server lines and the warning |
 | `core/src/bin/pilotlight.rs` | Client CLI: `wake <host>`, `status`, `agent <host>` and `vscode <host>` |

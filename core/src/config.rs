@@ -1,7 +1,7 @@
 //! What the hand-edited files of the relay and the host agent share: `key = value` lines, and who
 //! may connect. Both listen only on a Tailscale address and answer only listed ones.
 
-use crate::status::is_tailscale;
+use crate::mesh::tailscale::is_tailscale;
 use std::net::{IpAddr, SocketAddr};
 
 #[derive(Debug)]

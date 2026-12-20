@@ -3,6 +3,7 @@ uniffi::setup_scaffolding!();
 pub mod config;
 pub mod host_agent;
 pub mod host_watch;
+pub(crate) mod mesh;
 pub mod relay;
 pub mod reminders;
 pub mod server_builds;
