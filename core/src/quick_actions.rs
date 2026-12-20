@@ -2,6 +2,7 @@
 //! the host agent. The app shows them without knowing what they are about. To add an area, write a
 //! plugin and add it to `PLUGINS`.
 
+mod coding_agents;
 mod containers;
 
 use crate::settings::HostSettings;
@@ -84,7 +85,35 @@ trait Plugin: Sync {
 }
 
 /// In the order in which the app shows them.
-const PLUGINS: &[&dyn Plugin] = &[&containers::Containers];
+const PLUGINS: &[&dyn Plugin] = &[&containers::Containers, &coding_agents::CodingAgents];
+
+// For the user.
+const NOT_FOUND: &str = "not found on this host";
+const ACCOUNT: &str = "this SSH account";
+
+/// `sh` that defines `find_program`, for these programs only. The user's login shell knows the PATH. It
+/// can be any shell, so it gets only simple commands, and only the paths count in what it prints.
+fn find_program(programs: &[&str]) -> String {
+    let commands: Vec<_> = programs.iter().map(|p| format!("command -v {p}")).collect();
+    let commands = commands.join("; ");
+    format!(
+        r#"
+from_shell=$("${{SHELL:-/bin/sh}}" -l -c '{commands}' 2>/dev/null)
+
+find_program() {{
+  path=$(printf '%s\n' "$from_shell" | grep "^/.*/$1\$" | head -n 1)
+  if [ -x "$path" ]; then printf '%s\n' "$path"; return 0; fi
+  for folder in /usr/local/bin /usr/bin /bin /usr/local/sbin /usr/sbin /sbin /opt/homebrew/bin \
+    "$HOME/.local/bin" "$HOME/bin" "$HOME/.local/share/mise/shims" \
+    /Applications/OrbStack.app/Contents/MacOS/xbin \
+    /Applications/Docker.app/Contents/Resources/bin; do
+    if [ -x "$folder/$1" ]; then printf '%s\n' "$folder/$1"; return 0; fi
+  done
+  return 1
+}}
+"#
+    )
+}
 
 /// The SSH route for quick actions now. `path` as in `active_ssh_route`. None = they are unavailable:
 /// the host does not answer, or that is not known yet. An override does not change that.
@@ -103,7 +132,7 @@ pub fn read_quick_actions(
     host: HostSettings,
     route: SshRoute,
 ) -> Vec<QuickActionSection> {
-    let read = |plugin: &&dyn Plugin| {
+    let read = |plugin: &dyn Plugin| {
         let items = match run_script(&ssh_folder, &host, route, &plugin.list(), READ_LIMIT) {
             Script::Finished { output, .. } => plugin.items(&output, &host.name),
             Script::NotStarted(e) | Script::Lost(e) => Err(e),
@@ -116,7 +145,14 @@ pub fn read_quick_actions(
             },
         }
     };
-    PLUGINS.iter().map(read).collect()
+    // At the same time, each over its own connection: none waits for a slow one.
+    std::thread::scope(|scope| {
+        let reads: Vec<_> = PLUGINS
+            .iter()
+            .map(|plugin| scope.spawn(|| read(*plugin)))
+            .collect();
+        reads.into_iter().map(|r| r.join().unwrap()).collect()
+    })
 }
 
 /// Runs the action once, after the user answered its question. Read the actions again afterwards,

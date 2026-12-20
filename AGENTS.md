@@ -62,7 +62,7 @@ Starts after the core prototype works.
 | `core/src/settings.rs` | The client's settings: hosts and relay, one JSON file |
 | `core/src/ssh.rs` | Pilotlight's own SSH key, the login check, keeping a Mac awake, and running a script on a host once |
 | `core/src/ssh_route.rs` | The SSH route of a host: automatic or the user's override, and the address it stands for |
-| `core/src/quick_actions.rs` | The quick actions: the plugin interface, `PLUGINS`, reading them and running one. One file for each area in `core/src/quick_actions/`, so far only containers |
+| `core/src/quick_actions.rs` | The quick actions: the plugin interface, `PLUGINS`, reading them and running one. One file for each area in `core/src/quick_actions/`, so far containers and coding agents. Each coding agent has its own file in `core/src/quick_actions/coding_agents/` |
 | `core/src/config.rs` | What the relay and host agent configs share: `listen`, `allow`, and their checks |
 | `core/src/relay.rs` | The relay: its config, who may ask, and answering wake requests |
 | `core/src/host_agent.rs` | The host agent: its messages, who may connect, the sleep notice; also the Mac's side of the connection |
