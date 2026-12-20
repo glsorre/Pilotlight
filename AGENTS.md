@@ -78,7 +78,7 @@ Starts after the core prototype works.
 | `host-agent/` | Host agent setup steps, example config, service file |
 | `spike/` | Example client config, sandbox check, VS Code Server watcher |
 
-The host agent runs on Linux and macOS. It sends the sleep notice, the server builds and the vitals. The update check is in Mac builds only, through Apple's own TLS, behind the `update-check` feature. The host agent for a Mac is built with `--no-default-features`, so the relay and host agent contain no HTTP code. The devcontainer has no Apple SDK: it can type-check for macOS, but only a Mac or CI can link.
+The host agent runs on Linux and macOS. It sends the sleep notice, the server builds and the vitals. The update check is in Mac builds only, through Apple's own TLS, behind the `update-check` feature. The host agent for a Mac is built with `--no-default-features --features temperature`, so the relay and host agent contain no HTTP code. The app is built without `temperature`, which needs private macOS functions that the App Store refuses. The devcontainer has no Apple SDK: it can type-check for macOS, but only a Mac or CI can link.
 
 Checks, as in CI:
 

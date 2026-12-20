@@ -7,6 +7,7 @@ mod disk;
 mod gpu;
 mod memory;
 mod network;
+#[cfg(feature = "temperature")]
 mod temperature;
 mod uptime;
 
@@ -116,7 +117,7 @@ struct Entry {
 }
 
 /// In the order in which the app shows them.
-const PLUGINS: [Entry; 8] = [
+const PLUGINS: &[Entry] = &[
     Entry {
         title: "CPU",
         start: cpu::start,
@@ -129,6 +130,7 @@ const PLUGINS: [Entry; 8] = [
         title: "GPU",
         start: gpu::start,
     },
+    #[cfg(feature = "temperature")]
     Entry {
         title: "Temperature",
         start: temperature::start,
@@ -156,7 +158,7 @@ pub(crate) struct Vitals(Vec<(&'static str, Started)>);
 
 impl Vitals {
     pub fn start() -> Vitals {
-        Vitals(PLUGINS.map(|p| (p.title, (p.start)())).into())
+        Vitals(PLUGINS.iter().map(|p| (p.title, (p.start)())).collect())
     }
 
     pub fn read(&mut self) -> Vec<VitalsSection> {
@@ -199,7 +201,8 @@ mod tests {
         std::thread::sleep(FIRST_READ);
         let sections = vitals.read();
         let titles: Vec<_> = sections.iter().map(|s| s.title.as_str()).collect();
-        assert_eq!(titles, PLUGINS.map(|p| p.title));
+        let expected: Vec<_> = PLUGINS.iter().map(|p| p.title).collect();
+        assert_eq!(titles, expected);
         // A computer without a network is possible, one without a CPU or memory is not.
         for section in &sections[..2] {
             let VitalsContent::Readings(readings) = &section.content else {

@@ -18,7 +18,7 @@ until_ok() {
 }
 
 cargo build --bin pilotlight
-cargo build --release --no-default-features --bin pilotlight-host-agent
+cargo build --release --no-default-features --features temperature --bin pilotlight-host-agent
 otool -L target/release/pilotlight-host-agent
 if otool -L target/release/pilotlight-host-agent | grep -q Security.framework; then
   echo "the host agent contains TLS code" >&2
@@ -48,6 +48,7 @@ grep -q Hello "$TMP/out"
 grep -q ServerBuilds "$TMP/out"
 # GPU, temperature and network may be missing on a runner.
 grep -q "Usage: " "$TMP/out"
+grep -q " Temperature$" "$TMP/out"
 grep -q "Used: " "$TMP/out"
 grep -q "System.*: total: " "$TMP/out"
 grep -q "Codex: not running" "$TMP/out"

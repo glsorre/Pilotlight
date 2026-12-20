@@ -8,7 +8,8 @@ LIB_DIR=target/$TARGET/release
 OUT=apple/Generated
 
 rustup target add "$TARGET"
-cargo build --release -p pilotlight-core --target "$TARGET"
+# Without "temperature": the App Store refuses the private functions that it needs.
+cargo build --release -p pilotlight-core --target "$TARGET" --no-default-features --features update-check
 
 rm -rf "$OUT" && mkdir -p "$OUT/headers"
 cargo run --release -p pilotlight-core --features cli --bin uniffi-bindgen -- \
