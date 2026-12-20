@@ -177,6 +177,10 @@ PATH="$(dirname "$program"):$PATH"
             false => QuickActionResult::Failed(problem(output, ACCOUNT)),
         }
     }
+
+    fn matters_now(&self, item: &QuickActionItem) -> bool {
+        item.tone == QuickActionTone::Waiting
+    }
 }
 
 /// One block for each coding agent.

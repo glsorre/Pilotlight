@@ -241,8 +241,21 @@ struct SshRouteSection: View {
 struct PanelView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.controlActiveState) private var activeState
     /// Its own window. Unlike a menu, it does not close by itself after a click.
     @State private var panelWindow: NSWindow?
+    /// Waits for the answer to its question.
+    @State private var asked: AskedAction?
+
+    /// What the panel reads again when it changes.
+    private struct PanelReadKey: Equatable {
+        let isOpen: Bool
+        let hosts: [HostSettings]
+        let routes: [SshRoute?]
+    }
+
+    /// Its views can stay while it is closed, so this asks its window.
+    private var isOpen: Bool { activeState == .key }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -264,6 +277,7 @@ struct PanelView: View {
                         Group {
                             SshRouteOverride(host: host)
                             if model.wakes[host.id] != nil { WakeView(host: host) }
+                            PanelActions(host: host, asked: $asked)
                         }
                         .padding(.leading, 28)
                     }
@@ -284,8 +298,24 @@ struct PanelView: View {
             }
             .padding(6)
         }
-        .frame(width: 300)
+        .frame(width: 340)
         .background(WindowReader { panelWindow = $0 })
+        .onChange(of: isOpen, initial: true) {
+            model.panelIsOpen = isOpen
+            if !isOpen { asked = nil }
+        }
+        // Over SSH only while the panel is open: each time it opens, and when a route changes.
+        .task(id: readKey) {
+            guard readKey.isOpen else { return }
+            for host in model.settings.hosts where host.sshName != nil && model.runningActions[host.id] == nil {
+                Task { await model.refreshActions(of: host) }
+            }
+        }
+    }
+
+    private var readKey: PanelReadKey {
+        let hosts = model.settings.hosts
+        return PanelReadKey(isOpen: isOpen, hosts: hosts.map(\.forActions), routes: hosts.map { model.actionRoute(of: $0) })
     }
 
     /// The panel closes first, as a menu would.
@@ -935,6 +965,14 @@ struct QuickActionsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
+            if let error = model.pinErrors[host.id] {
+                Label {
+                    Text("The pin could not be saved: \(error)").textSelection(.enabled)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                }
+                .panel()
+            }
             if let ended = model.actionResults[host.id], let problem = ended.problem {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     // Red only for the mark: red text is hard to read.
@@ -1011,8 +1049,8 @@ struct QuickActionsView: View {
                     }
                     if active > 0 { Text("\(active) active").font(.callout).foregroundStyle(.secondary) }
                 }
-                rows(items.filter { $0.group == nil })
-                groups(items)
+                rows(items.filter { $0.group == nil }, in: section.title)
+                groups(items, in: section.title)
             }
         }
         .panel()
@@ -1030,11 +1068,11 @@ struct QuickActionsView: View {
 
     /// Many stopped containers would hide the running ones, so they are folded.
     @ViewBuilder
-    private func rows(_ items: [QuickActionItem]) -> some View {
+    private func rows(_ items: [QuickActionItem], in section: String) -> some View {
         let inactive = items.filter { !$0.isActive && !$0.actions.isEmpty }
         let others = items.filter { $0.isActive || $0.actions.isEmpty }
         let folds = inactive.count > 3 && others.contains { $0.isActive }
-        ForEach(others, id: \.id) { row($0) }
+        ForEach(others, id: \.id) { row($0, in: section) }
         if folds {
             Button { showsInactive.toggle() } label: {
                 HStack(spacing: 8) {
@@ -1048,12 +1086,12 @@ struct QuickActionsView: View {
             .accessibilityValue(showsInactive ? "Shown" : "Hidden")
         }
         if !folds || showsInactive {
-            ForEach(inactive, id: \.id) { row($0) }
+            ForEach(inactive, id: \.id) { row($0, in: section) }
         }
     }
 
     /// One line for each group. While it is folded, only what runs shows below it.
-    private func groups(_ items: [QuickActionItem]) -> some View {
+    private func groups(_ items: [QuickActionItem], in section: String) -> some View {
         let names = items.compactMap(\.group).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
         return ForEach(names.map { "group/\($0)" }, id: \.self) { id in
             let all = items.filter { $0.group.map { "group/\($0)" } == id }
@@ -1074,11 +1112,11 @@ struct QuickActionsView: View {
             }
             .buttonStyle(.plain)
             .accessibilityValue(isOpen ? "Shown" : "Hidden")
-            ForEach(all.filter { isOpen || $0.isActive }, id: \.id) { row($0).padding(.leading, 28) }
+            ForEach(all.filter { isOpen || $0.isActive }, id: \.id) { row($0, in: section).padding(.leading, 28) }
         }
     }
 
-    private func row(_ item: QuickActionItem) -> some View {
+    private func row(_ item: QuickActionItem, in section: String) -> some View {
         let running = model.runningActions[host.id].flatMap { $0.item == item.id ? $0 : nil }
         return HStack(spacing: 8) {
             Group {
@@ -1120,6 +1158,9 @@ struct QuickActionsView: View {
             Spacer()
             ForEach(item.actions, id: \.label) { button($0) }
                 .disabled(isBusy)
+            if !item.actions.isEmpty {
+                PinButton(host: host, pin: PinnedItem(section: section, item: item.id, label: item.label))
+            }
         }
     }
 
@@ -1175,6 +1216,210 @@ struct PlaceMark: View {
     }
 }
 
+/// Pins an item to the menu-bar panel, or unpins it.
+struct PinButton: View {
+    let host: HostSettings
+    let pin: PinnedItem
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let isPinned = host.isPinned(pin)
+        let help = isPinned ? "Unpin \(pin.label) from the menu bar" : "Pin \(pin.label) to the menu bar"
+        Button { model.setPinned(pin, !isPinned, on: host.id) } label: {
+            Image(systemName: isPinned ? "pin.fill" : "pin").frame(width: 16, height: 16)
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(isPinned ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+        .help(help)
+        .accessibilityLabel(help)
+    }
+}
+
+extension HostSettings {
+    func isPinned(_ pin: PinnedItem) -> Bool {
+        pinned.contains { $0.section == pin.section && $0.item == pin.item }
+    }
+
+    /// Without what does not change what quick actions read, so that a pin does not read them again.
+    var forActions: HostSettings {
+        var host = self
+        host.pinned = []
+        return host
+    }
+}
+
+/// The quick actions of one host in the menu-bar panel: what matters now and the pinned items. The main
+/// window has all of them. Questions and logs show here too: a sheet would take the focus from the panel.
+private struct PanelActions: View {
+    let host: HostSettings
+    @Binding var asked: AskedAction?
+    @Environment(AppModel.self) private var model
+
+    private var isBusy: Bool { model.runningActions[host.id] != nil || model.actionReads[host.id] != nil }
+
+    var body: some View {
+        if host.sshName != nil, model.actionRoute(of: host) != nil {
+            VStack(alignment: .leading, spacing: 6) {
+                if let rows = model.panelItems(of: host) {
+                    ForEach(rows, id: \.pin) { panelRow($0) }
+                        // Read again each time the panel opens, so these may be old for a moment.
+                        .opacity(model.actionReads[host.id] != nil ? 0.6 : 1)
+                } else if model.actionReads[host.id] != nil {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text("Reading quick actions…")
+                    }
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                }
+                if let error = model.pinErrors[host.id] { problem("The pin could not be saved: \(error)") }
+                if let ended = model.actionResults[host.id] { result(ended) }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func panelRow(_ row: PanelItem) -> some View {
+        switch row.content {
+        case .item(let item):
+            let running = model.runningActions[host.id].flatMap { $0.item == item.id ? $0 : nil }
+            HStack(spacing: 6) {
+                Group {
+                    if running == nil {
+                        ToneMark(tone: item.tone)
+                    } else {
+                        ProgressView().controlSize(.mini).accessibilityHidden(true)
+                    }
+                }
+                .frame(width: 16)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(item.label).lineLimit(1).truncationMode(.middle)
+                    Text(running.map { "\($0.label)…" } ?? subtitle(of: item))
+                        .font(.callout)
+                        .fontWeight(item.tone == .waiting || item.tone == .failed ? .medium : .regular)
+                        .foregroundStyle(item.tone == .quiet ? .secondary : .primary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .accessibilityElement(children: .combine)
+                Spacer(minLength: 4)
+                ForEach(item.actions, id: \.label) { button($0) }
+                    .disabled(isBusy)
+            }
+            .help(item.detail)
+            .contextMenu {
+                Button(row.isPinned ? "Unpin from the Menu Bar" : "Pin to the Menu Bar") {
+                    model.setPinned(row.pin, !row.isPinned, on: host.id)
+                }
+            }
+            if let asked, asked.hostId == host.id, asked.action.section == row.pin.section,
+                asked.action.item == item.id
+            {
+                question(asked)
+            }
+        case .missing(let reason):
+            HStack(spacing: 6) {
+                Image(systemName: "pin").foregroundStyle(.secondary).frame(width: 16).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(row.pin.label).lineLimit(1).truncationMode(.middle)
+                    Text(reason).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                }
+                .accessibilityElement(children: .combine)
+                Spacer(minLength: 4)
+                PinButton(host: host, pin: row.pin)
+            }
+        }
+    }
+
+    /// The state, and where the item is.
+    private func subtitle(of item: QuickActionItem) -> String {
+        [item.state, item.group ?? item.place ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    private func button(_ action: QuickAction) -> some View {
+        Button {
+            if action.question == nil {
+                model.run(action, on: host.id)
+            } else {
+                asked = AskedAction(action: action, hostId: host.id)
+            }
+        } label: {
+            if let symbol = action.symbol {
+                Image(systemName: symbol).frame(width: 16, height: 16)
+            } else {
+                Text(action.label).font(.callout)
+            }
+        }
+        .help("\(action.label) \(action.title)")
+        .accessibilityLabel("\(action.label) \(action.title)")
+    }
+
+    /// Shows the whole command, however long it is: the user approves exactly this.
+    private func question(_ asked: AskedAction) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(asked.action.question ?? "").fixedSize(horizontal: false, vertical: true)
+            if let command = asked.action.command {
+                ScrollView {
+                    Text(command)
+                        .font(.caption.monospaced())
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 100)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { self.asked = nil }
+                Button(asked.action.label) {
+                    self.asked = nil
+                    model.run(asked.action, on: asked.hostId)
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        }
+        .font(.callout)
+        .padding(8)
+        .background(.quinary, in: RoundedRectangle(cornerRadius: 6))
+    }
+
+    @ViewBuilder
+    private func result(_ ended: ActionResult) -> some View {
+        if let text = ended.text {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("\(ended.action.label): \(ended.action.title)").fontWeight(.medium)
+                ScrollView([.horizontal, .vertical]) {
+                    Text(text.isEmpty ? "The log is empty." : text)
+                        .font(.caption.monospaced())
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .defaultScrollAnchor(.bottomLeading)
+                .frame(height: 180)
+                HStack {
+                    Spacer()
+                    Button("Done") { model.dismissActionResult(host.id) }
+                }
+            }
+            .font(.callout)
+            .padding(8)
+            .background(.quinary, in: RoundedRectangle(cornerRadius: 6))
+        } else if let text = ended.problem {
+            problem(text) { model.dismissActionResult(host.id) }
+        }
+    }
+
+    /// Red only for the mark: red text is hard to read.
+    private func problem(_ text: String, dismiss: (() -> Void)? = nil) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red).accessibilityHidden(true)
+            Text(text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            if let dismiss { Button("OK", action: dismiss) }
+        }
+        .font(.callout)
+    }
+}
+
 extension QuickActionItem {
     /// It offers to start its dev container, which is stopped then.
     fileprivate var startsPlace: Bool { actions.contains { $0.label == "Start dev container" } }
@@ -1222,7 +1467,7 @@ struct QuickActionDialogs: ViewModifier {
     func body(content: Content) -> some View {
         let ended = model.actionResults[host.id]
         content
-            .task(id: Shown(host: host, route: model.actionRoute(of: host))) { await model.refreshActions(of: host) }
+            .task(id: Shown(host: host.forActions, route: model.actionRoute(of: host))) { await model.refreshActions(of: host) }
             .confirmationDialog(
                 asked?.action.question ?? "",
                 isPresented: Binding { asked != nil && asked?.action.command == nil } set: { if !$0 { asked = nil } },

@@ -50,10 +50,13 @@ struct SettingsView: View {
             revert()
             NSApp.activate(ignoringOtherApps: true)
         }
-        // The main window and the panel change the SSH route: saving this draft must not undo that.
+        // The main window and the panel change the SSH route and the pins: saving this draft must not
+        // undo that.
         .onChange(of: model.settings) { _, new in
             for host in new.hosts {
-                if let i = draft.hosts.firstIndex(where: { $0.id == host.id }) { draft.hosts[i].sshRoute = host.sshRoute }
+                guard let i = draft.hosts.firstIndex(where: { $0.id == host.id }) else { continue }
+                draft.hosts[i].sshRoute = host.sshRoute
+                draft.hosts[i].pinned = host.pinned
             }
         }
     }

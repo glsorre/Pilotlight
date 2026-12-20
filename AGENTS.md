@@ -62,7 +62,7 @@ Starts after the core prototype works.
 | `core/src/settings.rs` | The client's settings: hosts and relay, one JSON file |
 | `core/src/ssh.rs` | Pilotlight's own SSH key, the login check, keeping a Mac awake, and running a script on a host once |
 | `core/src/ssh_route.rs` | The SSH route of a host: automatic or the user's override, and the address it stands for |
-| `core/src/quick_actions.rs` | The quick actions: the plugin interface, `PLUGINS`, reading them and running one. One file for each area in `core/src/quick_actions/`, so far containers, coding agents, tasks and notebooks. `containers.rs` also lists the dev containers and runs a script in one. Each coding agent has its own file in `core/src/quick_actions/coding_agents/`, each task runner in `core/src/quick_actions/tasks/` |
+| `core/src/quick_actions.rs` | The quick actions: the plugin interface, `PLUGINS`, reading them, running one, and what the menu-bar panel shows of them. One file for each area in `core/src/quick_actions/`, so far containers, coding agents, tasks and notebooks. `containers.rs` also lists the dev containers and runs a script in one. Each coding agent has its own file in `core/src/quick_actions/coding_agents/`, each task runner in `core/src/quick_actions/tasks/` |
 | `core/src/quick_actions/project_folders.rs` | The project folders of a host: the check of their globs, and the suggestions |
 | `core/src/config.rs` | What the relay and host agent configs share: `listen`, `allow`, and their checks |
 | `core/src/relay.rs` | The relay: its config, who may ask, and answering wake requests |

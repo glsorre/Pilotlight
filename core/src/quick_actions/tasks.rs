@@ -214,6 +214,10 @@ impl Plugin for Tasks {
             _ => QuickActionResult::Done,
         }
     }
+
+    fn matters_now(&self, item: &QuickActionItem) -> bool {
+        item.is_active
+    }
 }
 
 /// A task that no longer runs.
