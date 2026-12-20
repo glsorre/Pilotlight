@@ -9,7 +9,7 @@ LABEL=studio.flatlock.pilotlight.host-agent
 LOG=/Library/Logs/pilotlight-host-agent.log
 CONF=/etc/pilotlight/host-agent.conf
 IP=100.64.0.3
-trap 'status=$?; cat "$LOG" || true; exit $status' EXIT
+trap 'status=$?; [ $status = 0 ] || sudo launchctl print system/$LABEL || true; ls -ld /Library/Logs "$LOG" || true; cat "$LOG" || true; exit $status' EXIT
 
 # Until <seconds> <command>: fails if the command does not work in time.
 until_ok() {
@@ -30,6 +30,7 @@ sudo ifconfig lo0 alias $IP 255.255.255.255
 sudo install -d /usr/local/bin /etc/pilotlight
 sudo install -m 755 target/release/pilotlight-host-agent /usr/local/bin/
 printf 'listen = %s:7778\nallow = %s\n' $IP $IP | sudo tee $CONF
+sudo install -m 644 -o "$USER" /dev/null $LOG
 sed "s/YOUR_ACCOUNT/$USER/" host-agent/$LABEL.plist | sudo tee /Library/LaunchDaemons/$LABEL.plist > /dev/null
 plutil -lint /Library/LaunchDaemons/$LABEL.plist
 sudo launchctl bootstrap system /Library/LaunchDaemons/$LABEL.plist

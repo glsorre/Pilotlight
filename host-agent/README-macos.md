@@ -27,13 +27,14 @@ cargo build --release --no-default-features --bin pilotlight-host-agent
 
 ## 2. Install it
 
-In the same folder, with your normal account. The `sed` line writes your account into the service file, so run it without `sudo -i`:
+In the same folder, with your normal account. Your account owns the log file and goes into the service file, so run this without `sudo -i`:
 
 ```sh
 PLIST=studio.flatlock.pilotlight.host-agent.plist
 sudo install -d /usr/local/bin /etc/pilotlight
 sudo install -m 755 target/release/pilotlight-host-agent /usr/local/bin/
 sudo install -m 644 host-agent/host-agent.example.conf /etc/pilotlight/host-agent.conf
+sudo install -m 644 -o "$USER" /dev/null /Library/Logs/pilotlight-host-agent.log
 sed "s/YOUR_ACCOUNT/$USER/" host-agent/$PLIST | sudo tee /Library/LaunchDaemons/$PLIST > /dev/null
 ```
 
