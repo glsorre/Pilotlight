@@ -1,5 +1,6 @@
 //! Client: `pilotlight [--config <path>] wake <host>` | `status` | `agent <host>` | `vscode <host>`.
-use pilotlight_core::host_agent::{agent_address, follow};
+use pilotlight_core::host_agent::{agent_address, follow, server_builds};
+use pilotlight_core::server_builds::Builds;
 use pilotlight_core::settings::{load_settings, AppSettings, HostSettings};
 use pilotlight_core::status::{
     check_host, on_home_lan, parse_lan, probe_relay, tailscale_path, CheckListener, Status,
@@ -105,10 +106,7 @@ fn vscode_check(host: &HostSettings) {
     let lan = parse_lan(&host.lan_address)
         .map(|ip| SocketAddr::new(ip, 22).to_string())
         .unwrap_or_else(|| die("the host needs a lan_address"));
-    let ssh_host = host
-        .ssh_name
-        .as_deref()
-        .unwrap_or_else(|| die("the host needs an ssh_name"));
+    let address = agent_address(host).unwrap_or_else(|| die("the host needs an agent_port"));
 
     let home = vscode::on_home_lan(&lan);
     let net = if home { "home" } else { "away" };
@@ -133,8 +131,16 @@ fn vscode_check(host: &HostSettings) {
         }
     };
 
-    let report = |label: &str, s: &[String]| {
-        let has = |c: &str| s.iter().any(|x| x == c);
+    // None = could not be checked.
+    let report = |label: &str, builds: Result<Builds, String>| {
+        let builds = match builds {
+            Ok(Builds::Known(builds)) => builds,
+            Ok(Builds::Unknown(reason)) | Err(reason) => {
+                println!("{label} unknown: {reason}");
+                return None;
+            }
+        };
+        let has = |c: &str| builds.iter().any(|x| x == c);
         let now = if has(&local.commit) {
             "ready"
         } else {
@@ -146,41 +152,35 @@ fn vscode_check(host: &HostSettings) {
             None => "",
         };
         println!(
-            "{label} {now} for {} on {ssh_host} ({} builds){next}",
+            "{label} {now} for {} on {} ({} builds){next}",
             local.version,
-            s.len()
+            host.name,
+            builds.len()
         );
+        Some(builds)
     };
-
-    let servers = match vscode::host_servers(ssh_host) {
-        Ok(s) => {
-            report("server:   ", &s);
-            Some(s)
-        }
-        Err(e) => {
-            println!("server:    unknown: {e}");
-            None
-        }
+    let (ssh, containers) = match server_builds(&address) {
+        Ok(editors) => match editors.into_iter().find(|e| e.editor == local.quality) {
+            Some(e) => (Ok(e.ssh), Ok(e.containers)),
+            None => {
+                let e = format!("the host agent does not report VS Code {}", local.quality);
+                (Err(e.clone()), Err(e))
+            }
+        },
+        Err(e) => (Err(e.clone()), Err(e)),
     };
-    // Outer None = skip (no Dev Containers volume); inner None = could not check.
-    let containers = match vscode::container_servers(ssh_host) {
-        Ok(Some(s)) => {
-            report("container:", &s);
-            Some(Some(s))
-        }
-        Ok(None) => {
-            println!("container: no vscode volume on {ssh_host} (Dev Containers not used)");
-            None
-        }
-        Err(e) => {
-            println!("container: unknown: {e}");
-            Some(None)
-        }
+    let ssh = report("server:   ", ssh);
+    // Most likely Dev Containers are not used on this host, so a warning would be noise.
+    let no_containers = matches!(&containers, Ok(Builds::Known(builds)) if builds.is_empty());
+    let containers = if no_containers {
+        println!("container: no server builds on {}", host.name);
+        None
+    } else {
+        Some(report("container:", containers))
     };
 
     let mut warned = false;
-    let checks = [("ssh", Some(servers)), ("container", containers)];
-    for (label, list) in checks {
+    for (label, list) in [("ssh", Some(ssh)), ("container", containers)] {
         let Some(list) = list else { continue };
         if let Some(w) = vscode::warning(home, &local.commit, update.as_deref(), list.as_deref()) {
             println!("WARNING ({label}): {w}");

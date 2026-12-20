@@ -91,7 +91,7 @@ impl HostWatch {
                     listener.on_connected();
                 }
                 Message::Sleep => state.notice = Some(SystemTime::now()),
-                Message::Heartbeat | Message::Unknown => {}
+                Message::Heartbeat | Message::ServerBuilds { .. } | Message::Unknown => {}
             }
         });
         let mut state = self.lock();
