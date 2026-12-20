@@ -341,6 +341,8 @@ pub(super) struct DevContainer {
 /// Reads the output of `dev_containers_script`.
 pub(super) fn dev_containers(output: &str) -> Vec<DevContainer> {
     let mut found: Vec<DevContainer> = Vec::new();
+    // Each block starts a line, and the first one may also start the output.
+    let output = format!("\n{output}");
     for part in output.split("\ntool\t").skip(1) {
         let Some((tool, text)) = part.split_once("\truns\n") else {
             continue;
@@ -662,6 +664,26 @@ mod tests {
         assert_eq!(detail("\ntool\tDocker\truns\n\nend\t0\n"), "no containers");
         let none = Containers.items("", "laptop").unwrap_err();
         assert!(none.contains("not found on this host"), "{none}");
+    }
+
+    /// Tasks read the list with the empty lines left out, so it can start with the first tool.
+    #[test]
+    fn reads_the_dev_containers_of_the_first_tool_too() {
+        let metadata = r#""[{\"remoteUser\":\"root\"},{\"remoteUser\":\"vscode\"}]""#;
+        let output = format!(
+            "tool\tDocker\truns\ndev container\t{ID}\ttrue\t/web\t/home/me/web/\n\
+             mount\t/home/me/web\t/workspaces/web\nmetadata\t{metadata}\nend\t0\n"
+        );
+        let found = dev_containers(&output);
+        assert_eq!(found.len(), 1, "{found:?}");
+        let tag = format!("Docker/{ID}/vscode");
+        assert_eq!(found[0].container.tag(), tag);
+        assert_eq!(
+            (found[0].name.as_str(), found[0].local_folder.as_str()),
+            ("web", "/home/me/web")
+        );
+        let mount = ("/home/me/web".to_string(), "/workspaces/web".to_string());
+        assert_eq!(found[0].mounts, [mount]);
     }
 
     #[test]
