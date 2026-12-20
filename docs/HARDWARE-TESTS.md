@@ -635,3 +635,16 @@ On the Mac, in the main window. The layout was written without a Mac.
 | Asleep | suspend the host | "Wake" is the one prominent button | tested, reported by Giuseppe (20 December 2026) for the list as a whole. Result of this case not recorded |
 | Small window | the smallest size of the window, in light and dark | no text is cut off or overlaps | tested, reported by Giuseppe (20 December 2026) for the list as a whole. Result of this case not recorded |
 | VoiceOver | move through the page | each vitals row is read with its value, each button with its container | tested, reported by Giuseppe (20 December 2026) for the list as a whole. Result of this case not recorded |
+
+## Quick actions: read again while open (issue #54)
+
+On the Mac, with the app built from this change and a Linux host with an SSH name in Settings and a container. To see each read, on the host: `journalctl -f -u ssh -u sshd | grep Accepted`.
+
+| Case | How | Expected | Result |
+|---|---|---|---|
+| Panel | open the panel, then on the host: `docker stop <container>` | the panel shows it stopped within about 15 s, without a spinner | not tested |
+| Window | select the host in the main window, keep it in front, `docker start <container>` on the host | it shows running within about 15 s | not tested |
+| Closed | close the panel, and put the main window behind another app or close it, for a minute | no new `Accepted` line on the host | not tested |
+| After an action | in the panel, stop a container from the app | one read after the action, then the next about 15 s later, not at once | not tested |
+| Question | press Stop on a container, leave the question open for 30 s | no new `Accepted` line, and the list does not change under the question | works, reported by Giuseppe (20 December 2026) |
+| Host lost | with the panel open, pull the host's network cable | the last list stays, and "Read at" stops changing. When the host shows as unreachable, the list goes away as before | not tested |

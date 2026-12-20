@@ -58,8 +58,14 @@ final class AppModel {
     private(set) var runningActions: [String: QuickAction] = [:]
     /// By host id: how the last action ended, until the user dismisses it.
     private(set) var actionResults: [String: ActionResult] = [:]
-    /// By host id: the current read of the quick actions. An older one no longer counts.
+    /// By host id: a read of the quick actions that the user sees, so not a timed one.
     private(set) var actionReads: [String: UUID] = [:]
+    /// By host id: the current read of the quick actions, seen or timed. An older one no longer counts.
+    @ObservationIgnored private var currentReads: [String: UUID] = [:]
+    /// By host id: when the last read of the quick actions ended, whatever its result. Timed reads count from it.
+    @ObservationIgnored private var lastReads: [String: Date] = [:]
+    /// Between two reads of the quick actions of a host, while the user looks.
+    private static let readInterval: Duration = .seconds(15)
 
     /// By host id, then by the action's `item`: the titles of the tasks started here, to tell how they end.
     /// Kept, because a build can outlast the app.
@@ -202,23 +208,60 @@ final class AppModel {
         }
     }
 
-    /// Over SSH, so only when the user looks and after an action.
-    func refreshActions(of host: HostSettings) async {
+    /// Over SSH, so only when the user looks and after an action. A timed read shows no progress, and
+    /// if it fails, the last list stays with the time it was read.
+    func refreshActions(of host: HostSettings, timed: Bool = false) async {
         guard host.sshName != nil, let route = actionRoute(of: host) else {
             quickActions[host.id] = nil
             actionsReadAt[host.id] = nil
             actionReads[host.id] = nil
+            currentReads[host.id] = nil
             return
         }
         let read = UUID()
-        actionReads[host.id] = read
+        currentReads[host.id] = read
+        if !timed { actionReads[host.id] = read }
         let result = await inBackground {
             readQuickActions(sshFolder: Self.sshFolder, host: host, route: route)
         }
-        guard actionReads[host.id] == read else { return }
+        guard currentReads[host.id] == read else { return }
+        currentReads[host.id] = nil
+        actionReads[host.id] = nil
+        lastReads[host.id] = .now
+        if timed, case .failure = result { return }
         quickActions[host.id] = try? result.get()
         actionsReadAt[host.id] = .now
-        actionReads[host.id] = nil
+    }
+
+    /// Reads the quick actions of `hosts` again, each `readInterval` after its last read, until cancelled.
+    /// Not while `isVisible` is false, nor while a read or an action runs on the host, nor while
+    /// `isAsking` about it: the list would change under the question.
+    func readActionsAgain(
+        of hosts: @escaping () -> [HostSettings],
+        isVisible: @escaping () -> Bool,
+        isAsking: @escaping (String) -> Bool
+    ) async {
+        // First the read that the view starts itself.
+        var wait = Self.readInterval
+        while true {
+            try? await Task.sleep(for: max(wait, .seconds(1)))
+            if Task.isCancelled { return }
+            wait = Self.readInterval
+            if isVisible() {
+                for host in hosts() where host.sshName != nil && actionRoute(of: host) != nil {
+                    guard currentReads[host.id] == nil, runningActions[host.id] == nil, !isAsking(host.id) else {
+                        continue
+                    }
+                    let since = (lastReads[host.id] ?? .distantPast).distance(to: .now)
+                    let due = Self.readInterval - .seconds(since)
+                    if due > .zero {
+                        wait = min(wait, due)
+                    } else {
+                        Task { await refreshActions(of: host, timed: true) }
+                    }
+                }
+            }
+        }
     }
 
     /// Runs it once, then reads the real state, whatever the result.
