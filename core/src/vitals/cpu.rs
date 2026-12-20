@@ -1,6 +1,6 @@
 //! CPU usage in total and for each core, load and model.
 
-use super::{percent, reading, Plugin, VitalsReading, VitalsValue};
+use super::{reading, rounded, Plugin, VitalsReading, VitalsValue};
 use sysinfo::System;
 
 struct Cpu(System);
@@ -16,11 +16,11 @@ impl Plugin for Cpu {
         self.0.refresh_cpu_usage();
         let cores = self.0.cpus();
         let first = cores.first().ok_or("the system does not list its cores")?;
-        let usage = cores.iter().map(|c| percent(c.usage())).collect();
+        let usage = cores.iter().map(|c| rounded(c.usage())).collect();
         let mut readings = vec![
             reading(
                 "Usage",
-                VitalsValue::Percent(percent(self.0.global_cpu_usage())),
+                VitalsValue::Percent(rounded(self.0.global_cpu_usage())),
             ),
             reading("Each core", VitalsValue::Percents(usage)),
         ];

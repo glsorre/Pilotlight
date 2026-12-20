@@ -1,9 +1,15 @@
 //! Host vitals: what the host agent reads about its host, as sections that the app shows without
 //! knowing where they come from. To add a source, write a plugin and add it to `PLUGINS`.
 
+mod coding_agents;
 mod cpu;
+mod disk;
+mod gpu;
 mod memory;
 mod network;
+#[cfg(feature = "temperature")]
+mod temperature;
+mod uptime;
 
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -44,6 +50,8 @@ pub enum VitalsValue {
     Percents(Vec<f64>),
     Bytes(u64),
     BytesPerSecond(u64),
+    Celsius(f64),
+    Seconds(u64),
     /// From a newer agent. Without it, one new kind of value would end the connection.
     #[serde(untagged)]
     Unknown {},
@@ -62,6 +70,8 @@ pub fn vitals_text(value: VitalsValue) -> Option<String> {
         }
         VitalsValue::Bytes(n) => bytes(n),
         VitalsValue::BytesPerSecond(n) => bytes(n) + "/s",
+        VitalsValue::Celsius(t) => format!("{t:.0} °C"),
+        VitalsValue::Seconds(n) => duration(n),
         VitalsValue::Unknown {} => return None,
     })
 }
@@ -81,9 +91,19 @@ fn bytes(n: u64) -> String {
     }
 }
 
+fn duration(seconds: u64) -> String {
+    let (minutes, hours, days) = (seconds / 60, seconds / 3600, seconds / 86400);
+    match (days, hours, minutes) {
+        (0, 0, 0) => format!("{seconds} s"),
+        (0, 0, _) => format!("{minutes} min"),
+        (0, _, _) => format!("{hours} h {} min", minutes % 60),
+        _ => format!("{days} d {} h", hours % 24),
+    }
+}
+
 /// One source of vitals. It only reads: it never changes the host, and never reads the command line
 /// of a process, because that can contain a prompt or a password.
-trait Plugin: Send {
+trait Plugin {
     /// The error is the reason why there are no values, written for the user.
     fn read(&mut self) -> Result<Vec<VitalsReading>, String>;
 }
@@ -97,7 +117,7 @@ struct Entry {
 }
 
 /// In the order in which the app shows them.
-const PLUGINS: [Entry; 3] = [
+const PLUGINS: &[Entry] = &[
     Entry {
         title: "CPU",
         start: cpu::start,
@@ -107,8 +127,29 @@ const PLUGINS: [Entry; 3] = [
         start: memory::start,
     },
     Entry {
+        title: "GPU",
+        start: gpu::start,
+    },
+    #[cfg(feature = "temperature")]
+    Entry {
+        title: "Temperature",
+        start: temperature::start,
+    },
+    Entry {
+        title: "Disk",
+        start: disk::start,
+    },
+    Entry {
         title: "Network",
         start: network::start,
+    },
+    Entry {
+        title: "Coding agents",
+        start: coding_agents::start,
+    },
+    Entry {
+        title: "Uptime",
+        start: uptime::start,
     },
 ];
 
@@ -117,7 +158,7 @@ pub(crate) struct Vitals(Vec<(&'static str, Started)>);
 
 impl Vitals {
     pub fn start() -> Vitals {
-        Vitals(PLUGINS.map(|p| (p.title, (p.start)())).into())
+        Vitals(PLUGINS.iter().map(|p| (p.title, (p.start)())).collect())
     }
 
     pub fn read(&mut self) -> Vec<VitalsSection> {
@@ -145,8 +186,8 @@ fn reading(label: impl Into<String>, value: VitalsValue) -> VitalsReading {
     }
 }
 
-/// One decimal is enough, and keeps the messages short.
-fn percent(p: f32) -> f64 {
+/// For percent and Celsius. One decimal is enough, and keeps the messages short.
+fn rounded(p: f32) -> f64 {
     (f64::from(p) * 10.0).round() / 10.0
 }
 
@@ -160,7 +201,8 @@ mod tests {
         std::thread::sleep(FIRST_READ);
         let sections = vitals.read();
         let titles: Vec<_> = sections.iter().map(|s| s.title.as_str()).collect();
-        assert_eq!(titles, PLUGINS.map(|p| p.title));
+        let expected: Vec<_> = PLUGINS.iter().map(|p| p.title).collect();
+        assert_eq!(titles, expected);
         // A computer without a network is possible, one without a CPU or memory is not.
         for section in &sections[..2] {
             let VitalsContent::Readings(readings) = &section.content else {
@@ -175,7 +217,7 @@ mod tests {
 
     #[test]
     fn a_new_kind_of_value_is_skipped() {
-        let text = r#"[{"label":"a","value":{"celsius":41.5}},{"label":"b","value":{"count":8}}]"#;
+        let text = r#"[{"label":"a","value":{"kelvin":314.5}},{"label":"b","value":{"count":8}}]"#;
         let readings: Vec<VitalsReading> = serde_json::from_str(text).unwrap();
         assert_eq!(readings[0].value, VitalsValue::Unknown {});
         assert_eq!(readings[1].value, VitalsValue::Count(8));
@@ -183,7 +225,7 @@ mod tests {
     }
 
     #[test]
-    fn writes_sizes_for_people() {
+    fn writes_sizes_and_times_for_people() {
         for (n, text) in [
             (0, "0 B"),
             (1023, "1023 B"),
@@ -193,6 +235,14 @@ mod tests {
             (5 << 50, "5120.0 TiB"),
         ] {
             assert_eq!(bytes(n), text);
+        }
+        for (n, text) in [
+            (59, "59 s"),
+            (3599, "59 min"),
+            (11_400, "3 h 10 min"),
+            (86_400, "1 d 0 h"),
+        ] {
+            assert_eq!(duration(n), text);
         }
         let text = vitals_text(VitalsValue::BytesPerSecond(1536));
         assert_eq!(text.unwrap(), "1.5 KiB/s");

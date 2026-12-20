@@ -24,7 +24,7 @@ You can also build on another Mac with the same kind of processor, and copy the 
 On the host, in the root of this repository:
 
 ```sh
-cargo build --release --no-default-features --bin pilotlight-host-agent
+cargo build --release --no-default-features --features temperature --bin pilotlight-host-agent
 ```
 
 ## 2. Install it
@@ -90,7 +90,12 @@ It finds OrbStack and Docker Desktop only in `/Applications`.
 
 ## Vitals
 
-As [on Linux](README.md#vitals), but "Used" memory is close to "Memory Used" in Activity Monitor.
+As [on Linux](README.md#vitals), with these differences:
+
+- "Used" memory is close to "Memory Used" in Activity Monitor.
+- A GPU has no memory of its own, so only its usage shows.
+- Temperature may show as "Chip", because newer Macs do not tell which part of the chip a sensor is in.
+- Coding agents count only under the account that the agent runs as, and not in containers.
 
 ## Change or update it
 

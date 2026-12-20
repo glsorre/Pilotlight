@@ -25,3 +25,7 @@ jobs:
       - run: >
           xcodebuild -project apple/Pilotlight.xcodeproj -scheme Pilotlight
           -configuration Release build CODE_SIGNING_ALLOWED=NO
+      # The host agent reads temperatures with private functions of macOS. The App Store refuses them.
+      - run: |
+          nm -u ~/Library/Developer/Xcode/DerivedData/Pilotlight-*/Build/Products/Release/Pilotlight.app/Contents/MacOS/Pilotlight > symbols
+          if grep IOHIDEvent symbols; then echo "the app uses private functions" >&2; exit 1; fi

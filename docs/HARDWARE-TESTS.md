@@ -199,11 +199,26 @@ For the cases with an update: set `update.mode` to `manual` and keep an older VS
 
 | Case | Expected | Result |
 |---|---|---|
-| Linux, CPU | usage and cores as in `top` (press 1), load as in `uptime` | not tested |
+| Linux, CPU with four busy cores of 24 | about four full bars, and usage near 17 %, as in `top` | works, reported by Giuseppe (20 December 2026). Numbers not recorded |
+| Linux, load | as in `uptime` | not recorded |
 | Linux, memory | as in `free -h`: "Used" is total minus available | works, reported by Giuseppe (20 December 2026) |
 | Linux, network, during a download limited to 5 MB/s | about that speed on the default interface | works, reported by Giuseppe (20 December 2026). Exact speed not recorded |
 | Linux, network totals | as in `ip -s link` | shown, but not compared |
 | Linux, through Tailscale | "Tailscale" counts the same traffic separately | its own values show (20 December 2026), but they were not compared during traffic |
+| Linux, GPU under load | usage as in `cat /sys/class/drm/card*/device/gpu_busy_percent` | works, reported by Giuseppe (20 December 2026), with an AMD GPU. Numbers not recorded |
+| Linux, temperature under load | CPU and GPU as in `sensors`, and the CPU gets hotter under load | works, reported by Giuseppe (20 December 2026). Numbers not recorded |
+| Linux, disk | as in `df -h / ~` | works, reported by Giuseppe (20 December 2026) |
+| Linux, uptime | as in `uptime` | works, reported by Giuseppe (20 December 2026) |
+| Linux, Claude Code | as many sessions as in `ps`, with the longest time. One more after a start in a terminal, one less after quitting it | works, reported by Giuseppe (20 December 2026) |
+| Linux, Claude Code in VS Code and in a container | each session counts once | not recorded separately |
+| Linux, Codex | the same | not tested |
+| NVIDIA or Intel GPU | "Not available", and the rest works | not tested |
+| Mac, GPU | as in Activity Monitor, Window > GPU History | works, reported by Giuseppe (20 December 2026). Numbers not recorded |
+| Mac, temperature | "CPU" and "GPU", or "Chip", with a plausible value | works, reported by Giuseppe (20 December 2026). Which of them showed is not recorded |
+| Mac, disk and uptime | close to Disk Utility and `uptime` | works, reported by Giuseppe (20 December 2026) |
+| Mac, Claude Code in a terminal | it is found and counted | works, reported by Giuseppe (20 December 2026) |
+| Mac, Codex | the same | not tested |
+| App from #30, new host agent | the new sections show, without the values of a new kind (temperature, uptime) | works, reported by Giuseppe (20 December 2026) |
 | `vitals_every = 1` | new values every second | not tested |
 | The Mac runs the agent for itself, with its own address as `listen` and `allow` | it can connect to itself | works, reported by Giuseppe (20 December 2026) |
 | Mac, memory | "Used" is close to "Memory Used" in Activity Monitor | works, reported by Giuseppe (20 December 2026). Numbers not recorded |
@@ -212,7 +227,7 @@ For the cases with an update: set `update.mode` to `manual` and keep an older VS
 | Stop the host agent | vitals disappear | not tested |
 | Older host agent | "Update the host agent to see vitals", after about 5 s | not tested |
 | App from before this change, new host agent | "Host agent: connected", "Asleep" and the server lines work as before | not tested |
-| Main window, host with many cores | one bar for each core, all readable | 24 bars, readable (screenshot, 20 December 2026). The host was idle, so the bars were empty: bars under load not recorded |
+| Main window, host with many cores | one bar for each core, all readable | 24 bars, readable (screenshot, 20 December 2026). The host was idle there. Bars under load: see the first case |
 
 ## Sandbox (issue #2)
 
