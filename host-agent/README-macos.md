@@ -50,6 +50,7 @@ sudo nano /etc/pilotlight/host-agent.conf
 |---|---|
 | `listen` | The host's Tailscale address, from the Tailscale menu on the host, and a port: `100.64.0.3:7778` |
 | `allow` | Your own Mac's Tailscale address, from its Tailscale menu. One line for each device |
+| `vitals_every` | Optional: how often your own Mac gets the vitals, in seconds, from 1 to 60. The default is 5 |
 
 ## 4. Allow it in the firewall
 
@@ -86,6 +87,10 @@ Remote SSH works as on Linux. For Dev Containers, it depends on the container pr
 | Podman, Colima, Rancher Desktop and others | Nothing. Their builds are not looked for |
 
 It finds OrbStack and Docker Desktop only in `/Applications`.
+
+## Vitals
+
+As [on Linux](README.md#vitals), but "Used" memory is meant to match "Memory Used" in Activity Monitor. Not compared on a real Mac yet.
 
 ## Change or update it
 

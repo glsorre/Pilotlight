@@ -1,9 +1,10 @@
 //! Client: `pilotlight [--config <path>] wake <host>` | `status` | `agent <host>` | `vscode <host>`.
-use pilotlight_core::host_agent::{agent_address, follow, server_builds};
+use pilotlight_core::host_agent::{agent_address, follow, server_builds, Message};
 use pilotlight_core::settings::{load_settings, AppSettings, HostSettings};
 use pilotlight_core::status::{
     check_host, on_home_lan, probe_relay, tailscale_path, CheckListener, Status,
 };
+use pilotlight_core::vitals::{vitals_text, VitalsContent, VitalsSection};
 use pilotlight_core::vscode::{server_lines, update_warnings, EditorWatch, HostBuilds};
 use pilotlight_core::wake_host::{WakeListener, WakeOutcome, WakeRun};
 use std::sync::Arc;
@@ -106,10 +107,33 @@ fn agent(host: &HostSettings) {
         &address,
         |_| (),
         |message| {
-            println!("{:7.1}s  {message:?}", start.elapsed().as_secs_f32());
+            let time = start.elapsed().as_secs_f32();
+            match message {
+                Message::Vitals { sections } => {
+                    println!("{time:7.1}s  Vitals");
+                    print_vitals(sections);
+                }
+                message => println!("{time:7.1}s  {message:?}"),
+            }
         },
     );
     println!("{:7.1}s  {end}", start.elapsed().as_secs_f32());
+}
+
+fn print_vitals(sections: &[VitalsSection]) {
+    for section in sections {
+        println!("          {}", section.title);
+        match &section.content {
+            VitalsContent::Unavailable(reason) => println!("            not available: {reason}"),
+            VitalsContent::Readings(readings) => {
+                for r in readings {
+                    if let Some(text) = vitals_text(r.value.clone()) {
+                        println!("            {}: {text}", r.label);
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn vscode(settings: &AppSettings, host: &HostSettings) {

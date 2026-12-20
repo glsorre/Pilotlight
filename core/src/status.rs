@@ -81,8 +81,8 @@ fn parse_ping(out: &str) -> Option<(Via, &str)> {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct Route {
-    interface: String,
+pub(crate) struct Route {
+    pub interface: String,
     /// No gateway in between: the address is on the Mac's own network segment.
     on_link: bool,
 }
@@ -100,7 +100,7 @@ fn parse_route(out: &str) -> Option<Route> {
     })
 }
 
-fn route_to(ip: IpAddr) -> Option<Route> {
+pub(crate) fn route_to(ip: IpAddr) -> Option<Route> {
     let ip_text = ip.to_string();
     let mut cmd;
     if cfg!(target_os = "macos") {

@@ -31,6 +31,14 @@ Whether the Mac is on the home LAN or not.
 The message a host agent sends right before its host suspends or hibernates. Power off and reboot send none.
 _Avoid_: Sleep event, sleep signal
 
+**Vitals**:
+What a host agent reports about the state of its host, such as CPU, memory and network. Always the current values, never a history.
+_Avoid_: Metrics, stats, telemetry
+
+**Plugin**:
+One source of vitals, or one variant of something Pilotlight supports, built into the program behind a common interface. Never loaded from outside.
+_Avoid_: Extension, add-on, module
+
 **Server build**:
 One installed version of the VS Code Server on a host, named by its commit. Remote SSH and Dev Containers keep separate ones.
 _Avoid_: Server version, remote server

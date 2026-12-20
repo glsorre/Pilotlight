@@ -193,6 +193,25 @@ For the cases with an update: set `update.mode` to `manual` and keep an older VS
 | Set it, press Cancel, then come home | no notification | not tested |
 | Notifications not allowed | a message to allow them, and no reminder | not tested |
 
+## Vitals (issue #10)
+
+`pilotlight --config pilotlight.json agent <host>` prints the vitals, and the app's main window shows them. Compare while the host is busy with something, such as a build. Small differences are normal.
+
+| Case | Expected | Result |
+|---|---|---|
+| Linux, CPU | usage and cores as in `top` (press 1), load as in `uptime` | not tested |
+| Linux, memory | as in `free -b`: "Used" is total minus available | not tested |
+| Linux, network, during a download | speed and totals of the right interface, as in `ip -s link` | not tested |
+| Linux, through Tailscale | "Tailscale" counts the same traffic separately | not tested |
+| `vitals_every = 1` | new values every second | not tested |
+| The Mac runs the agent for itself, with its own address as `listen` and `allow` | it can connect to itself | not tested |
+| Mac, CPU, memory and network | as in Activity Monitor | not tested |
+| Suspend the host | vitals disappear, and come back after the wake | not tested |
+| Stop the host agent | vitals disappear | not tested |
+| Older host agent | "Update the host agent to see vitals", after about 5 s | not tested |
+| App from before this change, new host agent | "Host agent: connected", "Asleep" and the server lines work as before | not tested |
+| Main window, host with many cores | one bar for each core, all readable | not tested |
+
 ## Sandbox (issue #2)
 
 Command: `spike/sandbox-check/run.sh`.

@@ -14,6 +14,7 @@ pub mod sleep;
 pub mod sleep;
 pub mod ssh;
 pub mod status;
+pub mod vitals;
 pub mod vscode;
 pub mod wake;
 pub mod wake_host;
