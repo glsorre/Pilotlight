@@ -16,7 +16,7 @@ if [ -x "$XERJ" ]; then
     sleep 0.1
   done
 
-  "$XERJ" autoindex $REPO_DIR >/tmp/xerj-autoindex.log 2>&1 || true
+  "$XERJ" autoindex "$REPO_DIR" --fresh >/tmp/xerj-autoindex.log 2>&1 || true
 fi
 
 exec "$@"
