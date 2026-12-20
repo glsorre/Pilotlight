@@ -461,7 +461,7 @@ fn read(output: &str) -> Listing<'_> {
             id: in_item(&key("dev container", project.real, ""), start.as_ref()),
             group: project_folders::short(project.folder, home),
             label: "Dev container".into(),
-            task: Err(reason.into()),
+            task: Err(reason),
             can_start: start.is_some(),
             place: start,
         });
