@@ -365,16 +365,16 @@ Prepare, with the app built from this change:
 
 | Case | How | Expected | Result |
 |---|---|---|---|
-| Login on both addresses | Settings, "Test" for "SSH login" first, because only this one accepts a new host key, then for "SSH login outside Tailscale" | both work | not tested |
-| Home | route on Automatic | the SSH name | not tested |
-| Phone hotspot | route on Automatic | the SSH name | not tested |
-| Tailscale off on the Mac | route on Automatic | the outside address and its port | not tested |
-| Host asleep | route on Automatic | "No address while the host does not answer." | not tested |
-| Override, network change | choose "Outside Tailscale", then switch to the hotspot and back | the outside address stays, the connection status is as without the override | not tested |
-| Override, restart | quit and open Pilotlight | the outside address stays, and the panel shows "Back to automatic" | not tested |
-| Settings open during a change | open Settings, change the route in the main window, then change and save something in Settings | the new route stays | not tested |
-| Back to automatic | press it in the panel | the line disappears, the main window shows Automatic | not tested |
-| A different machine | after a login that worked, enter the address of another machine with an SSH server as the outside address. Test "SSH login outside Tailscale" | "Host key verification failed", with the address used | not tested |
+| Login on both addresses | Settings, "Test" for "SSH login" first, because only this one accepts a new host key, then for "SSH login outside Tailscale" | both work | tested, reported by Giuseppe (20 December 2026) for the issue as a whole. Result of this case not recorded |
+| Home | route on Automatic | the SSH name | tested, reported by Giuseppe (20 December 2026) for the issue as a whole. Result of this case not recorded |
+| Phone hotspot | route on Automatic | the SSH name | tested, reported by Giuseppe (20 December 2026) for the issue as a whole. Result of this case not recorded |
+| Tailscale off on the Mac | route on Automatic | the outside address and its port | tested, reported by Giuseppe (20 December 2026) for the issue as a whole. Result of this case not recorded |
+| Host asleep | route on Automatic | "No address while the host does not answer." | tested, reported by Giuseppe (20 December 2026) for the issue as a whole. Result of this case not recorded |
+| Override, network change | choose "Outside Tailscale", then switch to the hotspot and back | the outside address stays, the connection status is as without the override | tested, reported by Giuseppe (20 December 2026) for the issue as a whole. Result of this case not recorded |
+| Override, restart | quit and open Pilotlight | the outside address stays, and the panel shows "Back to automatic" | tested, reported by Giuseppe (20 December 2026) for the issue as a whole. Result of this case not recorded |
+| Settings open during a change | open Settings, change the route in the main window, then change and save something in Settings | the new route stays | tested, reported by Giuseppe (20 December 2026) for the issue as a whole. Result of this case not recorded |
+| Back to automatic | press it in the panel | the line disappears, the main window shows Automatic | tested, reported by Giuseppe (20 December 2026) for the issue as a whole. Result of this case not recorded |
+| A different machine | after a login that worked, enter the address of another machine with an SSH server as the outside address. Test "SSH login outside Tailscale" | "Host key verification failed", with the address used | tested, reported by Giuseppe (20 December 2026) for the issue as a whole. Result of this case not recorded |
 
 ## Quick actions: containers (issue #39)
 
