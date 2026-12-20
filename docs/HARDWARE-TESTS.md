@@ -211,8 +211,8 @@ For the cases with an update: set `update.mode` to `manual` and keep an older VS
 | Linux, uptime | as in `uptime` | works, reported by Giuseppe (20 December 2026) |
 | Linux, Claude Code | as many sessions as in `ps`, with the longest time. One more after a start in a terminal, one less after quitting it | works, reported by Giuseppe (20 December 2026) |
 | Linux, Claude Code in VS Code and in a container | each session counts once | not recorded separately |
-| Linux, `podman ps` under the agent's service, which makes the home folder read-only | it lists the containers, or "not available" with a reason | not tested |
-| Linux, Podman containers | names, images and times as in `podman ps`, and the count of stopped ones as in `podman ps -a` | not tested |
+| Linux, `podman ps` under the agent's service, which makes the home folder read-only | it lists the containers, or "not available" with a reason | it lists the containers, reported by Giuseppe (20 December 2026) |
+| Linux, Podman containers | names, images and times as in `podman ps`, and the count of stopped ones as in `podman ps -a` | they show (20 December 2026). Whether names, images, times and the count of stopped ones match is not recorded |
 | Linux, Podman not used since the start of the host | "not used since the start of the host", and no `pause.pid` in `/run/user/<id>/libpod/tmp` | not tested |
 | Linux, Docker stopped, `docker.socket` active | "not running", and Docker stays stopped | not tested |
 | Linux, Docker running, account with access | as in `docker ps` | not tested |
