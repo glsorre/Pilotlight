@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -e
 
-REPO_DIR="/workspaces/pilotlight"
+REPO_DIR="/workspaces/Pilotlight"
 XERJ="/home/vscode/.local/bin/xerj"
 DATA_DIR="/home/vscode/.xerj"
 
