@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- For macOS. Setup steps: host-agent/README-macos.md. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>studio.flatlock.pilotlight.host-agent</string>
+	<!-- The account that the agent runs as. The setup steps fill it in. -->
+	<key>UserName</key>
+	<string>YOUR_ACCOUNT</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/local/bin/pilotlight-host-agent</string>
+		<string>--config</string>
+		<string>/etc/pilotlight/host-agent.conf</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<!-- Tries again until Tailscale has the address that the agent listens on. After a wrong
+	     config, the agent ends as "successful", because trying again does not help. -->
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>StandardOutPath</key>
+	<string>/Library/Logs/pilotlight-host-agent.log</string>
+	<key>StandardErrorPath</key>
+	<string>/Library/Logs/pilotlight-host-agent.log</string>
+</dict>
+</plist>

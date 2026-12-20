@@ -5,7 +5,7 @@ A native Mac app: Rust core, SwiftUI front end, joined by [UniFFI](https://mozil
 - `core/`: Rust logic. Mark a function with `#[uniffi::export]` and Swift can call it.
 - `apple/`: SwiftUI app. `project.yml` (XcodeGen) makes the Xcode project.
 - `relay/`: [how to set up the relay](relay/README.md), which wakes hosts while the Mac is away.
-- `host-agent/`: [how to set up the host agent](host-agent/README.md), which tells the Mac when a host goes to sleep and which VS Code Server builds it has.
+- `host-agent/`: how to set up the host agent [on Linux](host-agent/README.md) and [on a Mac](host-agent/README-macos.md), which tells the Mac when a host goes to sleep and which VS Code Server builds it has.
 - `scripts/build-apple.sh`: builds Rust + Swift bindings into `apple/Generated` (macOS only).
 
 ## Work on Linux
@@ -32,7 +32,7 @@ open apple/Pilotlight.xcodeproj
 
 ## CI
 
-- `ci.yml`: Rust checks on Linux, unsigned app build on macOS. No secrets.
+- `ci.yml`: Rust checks on Linux; on macOS, an unsigned app build and the host agent as a service. No secrets.
 - `release.yml`: on a `v*` tag (or run by hand), signs and uploads to App Store Connect. The build then shows up in TestFlight.
 
 ### Setup for releases (once)

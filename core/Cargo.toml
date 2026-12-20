@@ -12,7 +12,10 @@ name = "uniffi-bindgen"
 required-features = ["cli"]
 
 [features]
+default = ["update-check"]
 cli = ["uniffi/cli"]
+# Asks for VS Code updates over HTTPS, in Mac builds only. A Mac's host agent is built without it.
+update-check = ["dep:ureq"]
 
 [dependencies]
 if-addrs = "0.16"
@@ -22,8 +25,9 @@ socket2 = { version = "0.6", features = ["all"] }
 uniffi = "0.29"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
 # Apple's own TLS. Not rustls: project.yml declares that the app brings no encryption of its own.
-ureq = { version = "3.6", default-features = false, features = ["native-tls"] }
+ureq = { version = "3.6", default-features = false, features = ["native-tls"], optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 futures-util = { version = "0.3", default-features = false }

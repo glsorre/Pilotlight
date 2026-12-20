@@ -1,12 +1,14 @@
 # Set up the host agent
 
+These steps are for Linux. For a host that is a Mac: [README-macos.md](README-macos.md).
+
 The host agent is a small program on each host. It tells your Mac that the host is awake, when the host is about to suspend or hibernate, and which VS Code Server builds are installed. Without it, connection status and wake still work, but a sleeping host shows as "unreachable".
 
 It listens only on the host's Tailscale address, answers only the devices you list, and never acts on anything they send. It changes nothing on the host. It only holds back a suspend for a moment, 2 seconds at most, so that the message gets out.
 
 ## What you need
 
-- A Linux host with systemd. macOS hosts are not supported yet.
+- A Linux host with systemd.
 - Tailscale running on it, in the same tailnet as your Mac. Tailscale's userspace networking mode does not work.
 - A computer with this repository and its devcontainer, to build the program. It can be the host itself.
 

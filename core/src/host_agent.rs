@@ -23,6 +23,8 @@ const RECEIPT_LIMIT: Duration = Duration::from_secs(2);
 const CONNECT_LIMIT: Duration = Duration::from_secs(3);
 /// How often the agent looks for new VS Code Server builds, for each connected Mac.
 const READ_BUILDS: Duration = Duration::from_secs(30);
+/// How often the agent looks, during a sleep, whether a waiting Mac has given up.
+const LOOK_FOR_GONE: Duration = Duration::from_secs(1);
 const MAX_CONNECTIONS: usize = 8;
 const MAX_MESSAGE: u64 = 64 * 1024;
 
@@ -87,20 +89,20 @@ impl Agent {
                 continue;
             };
             if !allow.contains(&peer) {
-                println!("{peer} refused: not in the allow list");
+                log(format!("{peer} refused: not in the allow list"));
                 continue;
             }
             if self.lock().connections >= MAX_CONNECTIONS {
-                println!("{peer} refused: too many connections");
+                log(format!("{peer} refused: too many connections"));
                 continue;
             }
             self.lock().connections += 1;
             let agent = self.clone();
             std::thread::spawn(move || {
-                println!("{peer} connected");
+                log(format!("{peer} connected"));
                 let end = agent.talk(&stream);
                 agent.lock().connections -= 1;
-                println!("{peer} {end}");
+                log(format!("{peer} {end}"));
             });
         }
     }
@@ -115,13 +117,15 @@ impl Agent {
             .wait_timeout_while(state, RECEIPT_LIMIT, |s| s.greeted > 0);
         let (state, _) = wait.unwrap();
         match state.greeted {
-            0 => println!("going to sleep"),
-            n => println!("going to sleep, {n} connections did not confirm the notice"),
+            0 => log("going to sleep"),
+            n => log(format!(
+                "going to sleep, {n} connections did not confirm the notice"
+            )),
         }
     }
 
     pub fn awake(&self) {
-        println!("awake");
+        log("awake");
         self.lock().sleeping = false;
         self.changed.notify_all();
     }
@@ -133,8 +137,14 @@ impl Agent {
         drop_dead_connection(stream);
         // Until the host is awake again, a new connection gets no answer. An early hello would
         // cancel the notice, and closing it would look like a Mac that is not allowed.
-        let state = self.lock();
-        let mut state = self.changed.wait_while(state, |s| s.sleeping).unwrap();
+        // The agent runs on during a Mac's dark wake, so connections that gave up must not pile up.
+        let mut state = self.lock();
+        while state.sleeping {
+            state = self.changed.wait_timeout(state, LOOK_FOR_GONE).unwrap().0;
+            if state.sleeping && is_closed(stream) {
+                return "gave up: this host is asleep";
+            }
+        }
         state.greeted += 1;
         drop(state);
 
@@ -212,6 +222,18 @@ fn send(mut stream: &TcpStream, message: &Message) -> std::io::Result<()> {
     stream.write_all(line.as_bytes())
 }
 
+/// Whether the Mac has closed the connection. Does not wait.
+fn is_closed(stream: &TcpStream) -> bool {
+    if stream.set_nonblocking(true).is_err() {
+        return true;
+    }
+    let closed = match stream.peek(&mut [0]) {
+        Ok(n) => n == 0,
+        Err(e) => !matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted),
+    };
+    closed || stream.set_nonblocking(false).is_err()
+}
+
 /// The receipt: the Mac closes the connection once it has read the notice. Whatever it sends
 /// instead is thrown away.
 fn closes(mut stream: &TcpStream) -> bool {
@@ -237,8 +259,57 @@ fn closes(mut stream: &TcpStream) -> bool {
 fn drop_dead_connection(stream: &TcpStream) {
     #[cfg(target_os = "linux")]
     let _ = socket2::SockRef::from(stream).set_tcp_user_timeout(Some(SILENCE));
-    #[cfg(not(target_os = "linux"))]
-    let _ = stream;
+    #[cfg(target_os = "macos")]
+    let _ = set_drop_time(stream, SILENCE);
+}
+
+#[cfg(target_os = "macos")]
+fn set_drop_time(stream: &TcpStream, time: Duration) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+    /// From macOS's netinet/tcp.h: for how many seconds to send again without an answer.
+    const TCP_RXT_CONNDROPTIME: libc::c_int = 0x80;
+    let seconds = time.as_secs() as libc::c_int;
+    // SAFETY: the pointer and the size are those of `seconds`.
+    let result = unsafe {
+        libc::setsockopt(
+            stream.as_raw_fd(),
+            libc::IPPROTO_TCP,
+            TCP_RXT_CONNDROPTIME,
+            (&raw const seconds).cast(),
+            size_of_val(&seconds) as libc::socklen_t,
+        )
+    };
+    match result {
+        0 => Ok(()),
+        _ => Err(std::io::Error::last_os_error()),
+    }
+}
+
+/// One line in the agent's log. On Linux, the journal adds the time.
+pub fn log(text: impl std::fmt::Display) {
+    #[cfg(target_os = "macos")]
+    let text = format!("{} {text}", local_time());
+    println!("{text}");
+}
+
+#[cfg(target_os = "macos")]
+fn local_time() -> String {
+    // SAFETY: both calls only write to the two values. All zeros is a valid `tm`.
+    let t = unsafe {
+        let now = libc::time(std::ptr::null_mut());
+        let mut t: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&now, &mut t);
+        t
+    };
+    format!(
+        "{}-{:02}-{:02} {:02}:{:02}:{:02}",
+        t.tm_year + 1900,
+        t.tm_mon + 1,
+        t.tm_mday,
+        t.tm_hour,
+        t.tm_min,
+        t.tm_sec
+    )
 }
 
 /// Why the Mac no longer hears the agent.
@@ -508,6 +579,25 @@ mod tests {
     }
 
     #[test]
+    fn macs_that_give_up_during_sleep_do_not_use_up_the_connections() {
+        let (agent, address) = start(ME);
+        agent.going_to_sleep();
+        let macs: Vec<_> = (0..MAX_CONNECTIONS)
+            .map(|_| TcpStream::connect(&address).unwrap())
+            .collect();
+        let wait_for = |n: usize| {
+            let end = Instant::now() + LOOK_FOR_GONE * 5;
+            while agent.lock().connections != n {
+                assert!(Instant::now() < end, "{}", agent.lock().connections);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        wait_for(MAX_CONNECTIONS);
+        drop(macs);
+        wait_for(0);
+    }
+
+    #[test]
     fn a_mac_gets_the_server_builds_after_the_hello() {
         let dir = TestDir::new();
         let build = format!("home/.vscode-server/cli/servers/Stable-{A}");
@@ -549,6 +639,14 @@ mod tests {
         });
         assert_eq!(server_builds(&address), Ok(vec![]));
         drop(fake.join());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_takes_the_limit_for_dead_connections() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        set_drop_time(&stream, SILENCE).unwrap();
     }
 
     #[test]

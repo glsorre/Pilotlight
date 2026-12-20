@@ -127,6 +127,29 @@ Set the host agent port in Settings first. Keep the main window open.
 | Mac asleep, then suspend the host, then wake the Mac | "Unreachable" | works, reported by Giuseppe (19 December 2026) |
 | Stop the agent, host awake | connection state as before, and the agent line gives the reason | not tested |
 
+## Host agent on macOS (issue #8)
+
+Setup steps: `host-agent/README-macos.md`. The host is a second Mac, on AC power and on Wi-Fi. The client is the Mac with the app, on the home LAN. Waiting for that second Mac (20 December 2026). On the Mac, `/Library/Logs/pilotlight-host-agent.log` shows each message from macOS with its time.
+
+CI runs the agent as a LaunchDaemon on GitHub's macOS 15 runner, without Tailscale and without sleep. That is not a substitute for the cases below.
+
+| Case | Expected | Result |
+|---|---|---|
+| Set up from the written steps alone | `Hello`, then a `Heartbeat` every 5 s | not tested |
+| Firewall on, steps followed | the same | not tested |
+| Sleep from the Apple menu | `Sleep` on the client; "will sleep" and "going to sleep" without unconfirmed connections in the log | not tested |
+| Let the Mac fall asleep by itself | the same | not tested |
+| Dark wake: `wake` without an SSH name | the wake says "went back to sleep"; no `Hello`, and no "has powered on" in the log | not tested |
+| Full wake: `wake` with an SSH name, so with `caffeinate` | "has powered on" in the log, then `Hello`. No source confirms it | not tested |
+| Wake by hand | the same | not tested |
+| Wi-Fi off on the Mac | "no message in time" after about 12 s | not tested |
+| A tailnet device that is not in the allow list | refused, and the log says so | not tested |
+| Restart the Mac | the agent runs again without help | not tested |
+| Remote SSH, server installed on the Mac | the same builds as in `~/.vscode-server/cli/servers` | not tested |
+| OrbStack running, with a devcontainer | the same builds as in the `vscode` volume | not tested |
+| OrbStack stopped | "Is it running?", and heartbeats go on | not tested |
+| The app shows this host as "Asleep" | "Asleep", also during a dark wake once the app's new rule is in | not tested |
+
 ## Server builds (issue #9)
 
 On the Mac, `pilotlight --config pilotlight.json vscode <host>` shows the builds that the host agent reports. On the host, `spike/watch-vscode-server.sh` lists them independently.

@@ -63,6 +63,77 @@ pub enum Builds {
 pub struct Folders {
     home: PathBuf,
     var_lib: PathBuf,
+    /// Only Macs have it.
+    applications: PathBuf,
+}
+
+/// A container product. To support another one, add it to `PRODUCTS`.
+struct Product {
+    /// For the user.
+    name: &'static str,
+    /// Looks only at files and folders: never starts anything, and never asks the product itself.
+    volume: fn(&Folders) -> Volume,
+}
+
+/// Where a product keeps the volume called `vscode`, in which Dev Containers put the server.
+enum Volume {
+    /// The product is not on this host.
+    NoProduct,
+    /// The folder with the volume's files. It does not have to exist.
+    At(PathBuf),
+    /// The reason why it cannot be read, written for the user.
+    Closed(&'static str),
+}
+
+const PRODUCTS: [Product; 6] = [
+    Product {
+        name: "Docker",
+        volume: |f| Volume::At(f.home.join(".local/share/docker/volumes/vscode/_data")),
+    },
+    Product {
+        name: "Podman",
+        volume: |f| {
+            let storage = f.home.join(".local/share/containers/storage");
+            Volume::At(storage.join("volumes/vscode/_data"))
+        },
+    },
+    Product {
+        name: "Docker",
+        volume: |f| Volume::At(f.var_lib.join("docker/volumes/vscode/_data")),
+    },
+    Product {
+        name: "Podman",
+        volume: |f| {
+            let storage = f.var_lib.join("containers/storage");
+            Volume::At(storage.join("volumes/vscode/_data"))
+        },
+    },
+    Product {
+        name: "OrbStack",
+        volume: |f| {
+            let volumes = f.home.join("OrbStack/docker/volumes");
+            if !f.applications.join("OrbStack.app").exists() {
+                Volume::NoProduct
+            } else if is_missing(&volumes) {
+                Volume::Closed("OrbStack does not show its volumes. Is it running?")
+            } else {
+                Volume::At(volumes.join("vscode"))
+            }
+        },
+    },
+    Product {
+        name: "Docker Desktop",
+        // Not its data folder: macOS may ask the user before a program looks into it.
+        volume: |f| match f.applications.join("Docker.app").exists() {
+            true => Volume::Closed("Docker Desktop keeps its volumes in a virtual machine"),
+            false => Volume::NoProduct,
+        },
+    },
+];
+
+/// False for a folder that exists but is closed to this account.
+fn is_missing(path: &Path) -> bool {
+    std::fs::metadata(path).is_err_and(|e| e.kind() == ErrorKind::NotFound)
 }
 
 impl Folders {
@@ -71,6 +142,7 @@ impl Folders {
         Some(Folders {
             home: std::env::home_dir()?,
             var_lib: "/var/lib".into(),
+            applications: "/Applications".into(),
         })
     }
 
@@ -96,25 +168,25 @@ impl Folders {
         commits(&found, editor.prefix)
     }
 
-    /// Dev Containers keep the server in a volume called `vscode`.
     fn containers(&self, editor: &EditorKind) -> Builds {
-        let rootless = self.home.join(".local/share");
-        let engines = [
-            ("Docker", rootless.join("docker")),
-            ("Podman", rootless.join("containers/storage")),
-            ("Docker", self.var_lib.join("docker")),
-            ("Podman", self.var_lib.join("containers/storage")),
-        ];
         let mut found = None;
         let mut problem = None;
-        for (engine, folder) in engines {
-            let volume = folder.join("volumes/vscode/_data");
+        for product in &PRODUCTS {
+            let volume = match (product.volume)(self) {
+                Volume::NoProduct => continue,
+                Volume::Closed(reason) => {
+                    problem = Some(reason.to_string());
+                    continue;
+                }
+                Volume::At(folder) => folder,
+            };
             match volume_names(&volume, editor.folder.trim_start_matches('.')) {
                 Ok(Some(names)) => found.get_or_insert_with(Vec::new).extend(names),
                 Ok(None) => {}
                 Err(e) if e.kind() == ErrorKind::PermissionDenied => {
                     problem = Some(format!(
-                        "the agent's account cannot read {engine}'s volumes"
+                        "the agent's account cannot read {}'s volumes",
+                        product.name
                     ));
                 }
                 Err(e) => problem = Some(format!("{}: {e}", volume.display())),
@@ -191,6 +263,7 @@ pub(crate) mod tests {
         Folders {
             home: dir.path("home").into(),
             var_lib: dir.path("lib").into(),
+            applications: dir.path("apps").into(),
         }
     }
 
@@ -268,5 +341,28 @@ pub(crate) mod tests {
         assert!(reason.contains("cannot read Docker's volumes"), "{reason}");
         assert_eq!(closed[0].ssh, known(&[]));
         assert_eq!(with_podman[0].containers, known(&[A]));
+    }
+
+    #[test]
+    fn a_mac_reads_orbstack_but_not_docker_desktop() {
+        let containers = |folders: &[&str]| {
+            let dir = TestDir::new();
+            host(&dir, folders).read()[0].containers.clone()
+        };
+        let unknown = |builds: Builds, expected: &str| {
+            let Builds::Unknown(reason) = &builds else {
+                panic!("{builds:?}");
+            };
+            assert!(reason.contains(expected), "{reason}");
+        };
+        let volumes = "home/OrbStack/docker/volumes";
+        let build = format!("{volumes}/vscode/vscode-server/bin/linux-arm64/{A}");
+
+        unknown(containers(&["apps/Docker.app"]), "virtual machine");
+        unknown(containers(&["apps/OrbStack.app"]), "Is it running?");
+        let no_volume = containers(&["apps/OrbStack.app", volumes]);
+        assert_eq!(no_volume, known(&[]));
+        let both = containers(&["apps/OrbStack.app", "apps/Docker.app", &build]);
+        assert_eq!(both, known(&[A]));
     }
 }

@@ -9,6 +9,9 @@ pub mod server_builds;
 pub mod settings;
 #[cfg(target_os = "linux")]
 pub mod sleep;
+#[cfg(target_os = "macos")]
+#[path = "sleep_mac.rs"]
+pub mod sleep;
 pub mod ssh;
 pub mod status;
 pub mod vscode;
