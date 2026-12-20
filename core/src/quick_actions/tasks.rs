@@ -218,15 +218,6 @@ impl Plugin for Tasks {
     fn matters_now(&self, item: &QuickActionItem) -> bool {
         item.is_active
     }
-
-    /// Without its dev container, whose id changes with each rebuild. The key already names the
-    /// project, and its tasks never run both on the host and in a dev container.
-    fn pin_key(&self, item: &QuickActionItem) -> String {
-        match place_of(&item.id) {
-            Some((key, Some(_))) => key.into(),
-            _ => item.id.clone(),
-        }
-    }
 }
 
 /// A task that no longer runs.
@@ -704,6 +695,12 @@ fn item(found: &Found, last: Option<&LastRun>, now: u64, host: &str) -> QuickAct
     };
     QuickActionItem {
         id: found.id.clone(),
+        // Without its dev container, whose id changes with each rebuild. The key already names the
+        // project, and its tasks never run both on the host and in a dev container.
+        pin_key: match place_of(&found.id) {
+            Some((key, Some(_))) => Some(key.into()),
+            _ => None,
+        },
         label: found.label.clone(),
         state,
         tone,
@@ -1122,6 +1119,9 @@ mod tests {
             .collect();
         assert_eq!(rows, [("mise: build", Some("~/repo/Pilotlight"), 1)]);
         assert!(items[0].id.ends_with(&format!("@Podman/{running}/vscode")));
+        // A pin outlasts a rebuild: it is only the task's key, without the container.
+        let pin = super::super::pin_of("Tasks".into(), items[0].clone());
+        assert!(is_key(&pin.item), "{pin:?}");
         // The user sees where it runs, also when asked.
         let place = "dev container recursing_hugle";
         assert_eq!(items[0].place.as_deref(), Some(place));
@@ -1186,31 +1186,6 @@ mod tests {
         let expected = "93153a79ad05cd962ff9bdcd9676c0c3";
         assert_eq!(key("mise", "/a", "b"), expected);
         assert!(is_key(expected));
-    }
-
-    #[test]
-    fn a_pinned_task_stays_pinned_when_its_dev_container_is_made_again() {
-        let task = key("mise", "/home/me/web", "build");
-        let item = |id: String| QuickActionItem {
-            id,
-            label: "mise: build".into(),
-            state: String::new(),
-            tone: QuickActionTone::Quiet,
-            detail: String::new(),
-            command: None,
-            group: None,
-            place: None,
-            is_active: false,
-            actions: vec![],
-        };
-        let in_container =
-            |c: char| item(format!("{task}@Podman/{}/vscode", c.to_string().repeat(64)));
-        assert_eq!(Tasks.pin_key(&in_container('a')), task);
-        assert_eq!(Tasks.pin_key(&in_container('b')), task);
-        assert_eq!(Tasks.pin_key(&item(task.clone())), task);
-        // Not a dev container: an @ in a folder stays.
-        let unreadable = "mise//home/me/a@b".to_string();
-        assert_eq!(Tasks.pin_key(&item(unreadable.clone())), unreadable);
     }
 
     /// The scripts themselves, with real processes.

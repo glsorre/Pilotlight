@@ -38,6 +38,9 @@ pub enum QuickActionContent {
 pub struct QuickActionItem {
     /// Different for each item of a section.
     pub id: String,
+    /// What a pin remembers of it, if not `id`: the same when the item is made again, such as a
+    /// recreated container. Different for each item of a section. The actions still use `id`.
+    pub pin_key: Option<String>,
     /// For the user.
     pub label: String,
     /// For the user, such as "waiting for permission".
@@ -159,11 +162,6 @@ trait Plugin: Sync {
     fn matters_now(&self, _: &QuickActionItem) -> bool {
         false
     }
-    /// What a pin remembers of it. Different for each item of the section, and the same when the
-    /// item is made again, such as a recreated container. The actions still use `id`.
-    fn pin_key(&self, item: &QuickActionItem) -> String {
-        item.id.clone()
-    }
 }
 
 /// In the order in which the app shows them.
@@ -240,9 +238,8 @@ pub fn quick_action_route(host: HostSettings, path: Option<Path>) -> Option<SshR
 /// What pins `item` of the section with this title.
 #[uniffi::export]
 pub fn pin_of(section: String, item: QuickActionItem) -> PinnedItem {
-    let plugin = PLUGINS.iter().find(|p| p.title() == section);
     PinnedItem {
-        item: plugin.map_or_else(|| item.id.clone(), |p| p.pin_key(&item)),
+        item: item.pin_key.unwrap_or(item.id),
         label: item.label,
         section,
     }
@@ -419,6 +416,7 @@ mod tests {
     fn item(id: &str, tone: QuickActionTone, is_active: bool) -> QuickActionItem {
         QuickActionItem {
             id: id.into(),
+            pin_key: None,
             label: format!("{id} label"),
             state: String::new(),
             tone,
@@ -475,29 +473,20 @@ mod tests {
     }
 
     #[test]
-    fn a_pinned_container_stays_pinned_when_it_is_made_again() {
-        let container = |id: char| QuickActionItem {
-            label: "db".into(),
-            ..item(
-                &format!("Docker/{}", id.to_string().repeat(64)),
-                QuickActionTone::Quiet,
-                false,
-            )
+    fn the_panel_finds_a_pin_by_its_key_not_by_the_id() {
+        let made = |id: &str| QuickActionItem {
+            pin_key: Some("Docker/db".into()),
+            ..item(id, QuickActionTone::Quiet, false)
         };
-        let pin = pin_of("Containers".into(), container('a'));
-        assert!(!pin.item.contains("aaaa"), "{pin:?}");
-        let sections = [section("Containers", vec![container('b')])];
+        let pin = pin_of("Containers".into(), made("Docker/1"));
+        assert_eq!(pin.item, "Docker/db");
+        let sections = [section("Containers", vec![made("Docker/2")])];
         let rows = panel_quick_actions(sections.to_vec(), vec![pin]);
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].content, PanelContent::Item(container('b')));
-        // In another tool, the same name is another container.
-        let podman = QuickActionItem {
-            id: format!("Podman/{}", "a".repeat(64)),
-            ..container('a')
-        };
-        let pin = pin_of("Containers".into(), podman);
-        let rows = panel_quick_actions(sections.to_vec(), vec![pin]);
-        assert!(matches!(rows[0].content, PanelContent::Missing(_)));
+        assert_eq!(rows[0].content, PanelContent::Item(made("Docker/2")));
+        // Without a key, the id is what the pin remembers.
+        let plain = item("Docker/3", QuickActionTone::Quiet, false);
+        assert_eq!(pin_of("Containers".into(), plain).item, "Docker/3");
     }
 
     #[test]

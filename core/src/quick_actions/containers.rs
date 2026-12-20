@@ -167,6 +167,7 @@ impl Plugin for Containers {
             };
             let line = |state: String| QuickActionItem {
                 id: tool.into(),
+                pin_key: None,
                 label: tool.into(),
                 state,
                 tone: QuickActionTone::Quiet,
@@ -220,15 +221,6 @@ impl Plugin for Containers {
         match verb(action).is_some_and(|v| v.shows_output) {
             true => QuickActionResult::Text(plain_text(output)),
             false => QuickActionResult::Done,
-        }
-    }
-
-    /// The tool and the name: a recreated container keeps its name, not its id. Each tool has its
-    /// own names.
-    fn pin_key(&self, item: &QuickActionItem) -> String {
-        match item.id.split_once('/') {
-            Some((tool, _)) => format!("{tool}/{}", item.label),
-            None => item.id.clone(),
         }
     }
 }
@@ -324,6 +316,8 @@ fn container(tool: &str, line: &str, host: &str) -> Option<QuickActionItem> {
         place: None,
         is_active,
         actions,
+        // A recreated container keeps its name, not its id. Each tool has its own names.
+        pin_key: Some(format!("{tool}/{name}")),
         id: item,
     })
 }
@@ -344,6 +338,8 @@ fn mark_dev_containers(items: &mut [QuickActionItem], devs: &[DevContainer], hom
         let folder = project_folders::short(&dev.local_folder, home);
         item.detail = format!("for {folder}, {}", dev.container.tool);
         item.group = Some(DEV_CONTAINERS.into());
+        // Its name is random, and VS Code makes it again for the same folder.
+        item.pin_key = Some(format!("dev container {}", dev.local_folder));
     }
 }
 
@@ -757,6 +753,29 @@ mod tests {
         assert_eq!(rows, expected);
         // Its actions are those of any container.
         assert_eq!(items[0].actions.len(), 3);
+    }
+
+    #[test]
+    fn a_pin_finds_a_container_made_again() {
+        let pins = |db: &str, dev: &str, dev_name: &str| {
+            let output = format!(
+                "home\t/home/me\n\
+                 \ntool\tDocker\truns\n\
+                 {dev}\trunning\t{dev_name}\tvsc-web-1a2b-uid\tUp 2 hours\n\
+                 {db}\trunning\tdb\tpostgres:17\tUp 3 hours\n\
+                 dev container\t{dev}\ttrue\t/{dev_name}\t/home/me/code/web\n\
+                 \nend\t0\n"
+            );
+            let items = Containers.items(&output, "laptop").unwrap();
+            let pin =
+                |i: &QuickActionItem| super::super::pin_of("Containers".into(), i.clone()).item;
+            items.iter().map(pin).collect::<Vec<_>>()
+        };
+        let before = pins(ID, &ID.replace('0', "f"), "recursing_hugle");
+        // Also the random name of a dev container changes when it is made again.
+        let after = pins(&ID.replace('0', "e"), &ID.replace('0', "d"), "admiring_wu");
+        assert_eq!(before, after);
+        assert_eq!(before, ["dev container /home/me/code/web", "Docker/db"]);
     }
 
     /// Tasks read the list with the empty lines left out, so it can start with the first tool.
