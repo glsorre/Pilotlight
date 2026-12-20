@@ -95,7 +95,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-CI runs only for pull requests, and not if they change only Markdown files, because minutes on Macs are expensive. So run these checks before a push straight to `main`.
+CI runs only for pull requests, and not if they change only Markdown files, because minutes on Macs are expensive. The macOS job is off for now: Giuseppe builds the app by hand, so nothing else compiles the Swift code. So run these checks before a push straight to `main`.
 
 The app builds only on macOS: see `README.md`. Cross-compile tasks are in `mise.toml`.
 

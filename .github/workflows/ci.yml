@@ -20,7 +20,9 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
 
+  # Off for now: Giuseppe builds the app by hand. To turn it on again, delete the "if" line.
   macos:
+    if: false
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
