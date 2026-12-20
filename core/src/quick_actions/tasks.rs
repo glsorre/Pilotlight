@@ -218,6 +218,15 @@ impl Plugin for Tasks {
     fn matters_now(&self, item: &QuickActionItem) -> bool {
         item.is_active
     }
+
+    /// Without its dev container, whose id changes with each rebuild. The key already names the
+    /// project, and its tasks never run both on the host and in a dev container.
+    fn pin_key(&self, item: &QuickActionItem) -> String {
+        match place_of(&item.id) {
+            Some((key, Some(_))) => key.into(),
+            _ => item.id.clone(),
+        }
+    }
 }
 
 /// A task that no longer runs.
@@ -1177,6 +1186,31 @@ mod tests {
         let expected = "93153a79ad05cd962ff9bdcd9676c0c3";
         assert_eq!(key("mise", "/a", "b"), expected);
         assert!(is_key(expected));
+    }
+
+    #[test]
+    fn a_pinned_task_stays_pinned_when_its_dev_container_is_made_again() {
+        let task = key("mise", "/home/me/web", "build");
+        let item = |id: String| QuickActionItem {
+            id,
+            label: "mise: build".into(),
+            state: String::new(),
+            tone: QuickActionTone::Quiet,
+            detail: String::new(),
+            command: None,
+            group: None,
+            place: None,
+            is_active: false,
+            actions: vec![],
+        };
+        let in_container =
+            |c: char| item(format!("{task}@Podman/{}/vscode", c.to_string().repeat(64)));
+        assert_eq!(Tasks.pin_key(&in_container('a')), task);
+        assert_eq!(Tasks.pin_key(&in_container('b')), task);
+        assert_eq!(Tasks.pin_key(&item(task.clone())), task);
+        // Not a dev container: an @ in a folder stays.
+        let unreadable = "mise//home/me/a@b".to_string();
+        assert_eq!(Tasks.pin_key(&item(unreadable.clone())), unreadable);
     }
 
     /// The scripts themselves, with real processes.
