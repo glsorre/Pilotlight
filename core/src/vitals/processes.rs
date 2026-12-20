@@ -40,6 +40,11 @@ mod system {
         let (start, rest) = text.rsplit_once(')')?;
         let (id, name) = start.split_once(" (")?;
         let fields: Vec<&str> = rest.split_whitespace().collect();
+        // It has ended, but its parent has not asked for its result yet. In a container, that can stay
+        // so until the container stops.
+        if matches!(fields.first(), Some(&("Z" | "X"))) {
+            return None;
+        }
         let started: u64 = fields.get(19)?.parse().ok()?;
         Some(Process {
             id: id.parse().ok()?,
@@ -122,5 +127,8 @@ mod tests {
         assert_eq!((p.id, p.parent, p.seconds), (42, 7, 100));
         assert_eq!(p.program, "a) b (c");
         assert!(system::parse_stat("42 (a", 600).is_none());
+        // Ended, but still in the list.
+        let ended = text.replace(") S ", ") Z ");
+        assert!(system::parse_stat(&ended, 600).is_none());
     }
 }
