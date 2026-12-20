@@ -30,6 +30,8 @@ final class AppModel {
     /// By host id. No entry = its host agent is not connected, or has not sent any yet. Empty = the agent
     /// is too old.
     private(set) var vitals: [String: [VitalsSection]] = [:]
+    /// By host id: the last minutes of `vitals`, since its host agent connected.
+    private(set) var graphs: [String: [VitalsGraph]] = [:]
     /// VS Code on this Mac. Nil = not looked yet.
     private(set) var editors: [EditorState]?
     /// `quality` of each editor with a reminder to update at home.
@@ -331,6 +333,7 @@ final class AppModel {
         agents = [:]
         builds = [:]
         vitals = [:]
+        graphs = [:]
         watches.values.forEach { $0.stop() }
         settings.hosts.forEach { restartCheck(of: $0, after: delay) }
         restartRelayCheck(after: delay)
@@ -413,6 +416,7 @@ final class AppModel {
         let link = UUID()
         links[host.id] = link
         Task {
+            let history = VitalsHistory()
             for await state in agentStates(of: host, watch: watch) {
                 guard links[host.id] == link else { return }
                 switch state {
@@ -422,10 +426,12 @@ final class AppModel {
                     builds[host.id] = found
                 case .vitals(let sections):
                     vitals[host.id] = sections
+                    graphs[host.id] = history.add(sections: sections)
                 case .ended(let end):
                     links[host.id] = nil
                     builds[host.id] = nil
                     vitals[host.id] = nil
+                    graphs[host.id] = nil
                     agents[host.id] = end.message
                     // The host goes to sleep, or its network is gone. One second later it no longer answers.
                     if end.checkNow { restartCheck(of: host, after: .seconds(1), keepState: true) }

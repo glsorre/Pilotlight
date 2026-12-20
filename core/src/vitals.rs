@@ -6,6 +6,7 @@ mod containers;
 mod cpu;
 mod disk;
 mod gpu;
+pub mod history;
 mod memory;
 mod network;
 mod processes;

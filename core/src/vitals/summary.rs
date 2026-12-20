@@ -34,7 +34,7 @@ pub fn summarize_vitals(sections: Vec<VitalsSection>) -> Vec<VitalsSummary> {
     sections.into_iter().map(summarize).collect()
 }
 
-fn summarize(section: VitalsSection) -> VitalsSummary {
+pub(super) fn summarize(section: VitalsSection) -> VitalsSummary {
     let (readings, unavailable) = match section.content {
         VitalsContent::Readings(readings) => (readings, None),
         VitalsContent::Unavailable(reason) => (vec![], Some(reason)),

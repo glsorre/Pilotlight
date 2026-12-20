@@ -1,3 +1,4 @@
+import Charts
 import SwiftUI
 
 extension Path {
@@ -310,7 +311,7 @@ struct HostPage: View {
                 // While the host does not answer, its agent cannot either.
                 if model.statuses[host.id]?.path.answers == true, let vitals = model.vitals[host.id] {
                     let shown = vitals.filter { !model.offersActions(for: $0, on: host.id) }
-                    VitalsView(summaries: summarizeVitals(sections: shown))
+                    VitalsView(summaries: summarizeVitals(sections: shown), graphs: model.graphs[host.id] ?? [])
                 }
                 if host.sshName != nil { QuickActionsView(host: host, asked: $asked) }
                 if host.outsideAddress != nil { SshRouteSection(host: host) }
@@ -406,18 +407,21 @@ struct TileGrid: Layout {
     }
 }
 
-/// What the host agent reports: a tile for each section with a meter, and one panel for the others.
+/// What the host agent reports: a tile for each section with a graph or a meter, and one panel for the
+/// others.
 struct VitalsView: View {
     let summaries: [VitalsSummary]
+    let graphs: [VitalsGraph]
     /// For all sections and hosts, to compare them.
     @AppStorage("showsVitalsDetails") private var showsDetails = false
 
     var body: some View {
-        let tiles = summaries.filter(\.hasMeter)
-        let others = summaries.filter { !$0.hasMeter }
+        let tiles = summaries.filter(hasTile)
+        let others = summaries.filter { !hasTile($0) }
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("Vitals").font(.headline).accessibilityAddTraits(.isHeader)
+                if !graphs.isEmpty { Text("Last 10 minutes").font(.callout).foregroundStyle(.secondary) }
                 Spacer()
                 if summaries.contains(where: { !$0.details.isEmpty }) {
                     Toggle("Details", isOn: $showsDetails).toggleStyle(.button).controlSize(.small)
@@ -427,8 +431,12 @@ struct VitalsView: View {
                 Text("Update the host agent to see vitals").foregroundStyle(.secondary).panel()
             }
             if !tiles.isEmpty {
-                TileGrid {
-                    ForEach(tiles, id: \.title) { VitalsTile(summary: $0, showsDetails: showsDetails) }
+                TileGrid(minWidth: 220) {
+                    ForEach(tiles, id: \.title) { summary in
+                        VitalsTile(
+                            summary: summary, graphs: graphs.filter { $0.section == summary.title },
+                            showsDetails: showsDetails)
+                    }
                 }
             }
             if !others.isEmpty {
@@ -442,6 +450,10 @@ struct VitalsView: View {
                 .panel()
             }
         }
+    }
+
+    private func hasTile(_ summary: VitalsSummary) -> Bool {
+        summary.lines.contains { $0.share != nil } || graphs.contains { $0.section == summary.title }
     }
 
     @ViewBuilder
@@ -473,10 +485,6 @@ struct VitalsView: View {
     }
 }
 
-extension VitalsSummary {
-    fileprivate var hasMeter: Bool { lines.contains { $0.share != nil } }
-}
-
 extension VitalsReading {
     fileprivate var percents: [Double]? {
         if case .percents(let all) = value { all } else { nil }
@@ -486,6 +494,7 @@ extension VitalsReading {
 /// One section at a glance. Small bars, such as the cores of the CPU, always show.
 struct VitalsTile: View {
     let summary: VitalsSummary
+    let graphs: [VitalsGraph]
     let showsDetails: Bool
 
     var body: some View {
@@ -495,7 +504,9 @@ struct VitalsTile: View {
             SectionTitle(title: summary.title)
             ForEach(summary.lines, id: \.label) { line in
                 // Lines with a label, such as two disks, are equally important.
-                VitalsLineView(line: line, leads: line.label.isEmpty || summary.lines.count == 1)
+                VitalsLineView(
+                    line: line, graph: graphs.first { $0.line == line.label },
+                    leads: line.label.isEmpty || summary.lines.count == 1)
             }
             ForEach(bars, id: \.label) { VitalsRow(reading: $0) }
             if showsDetails, !others.isEmpty {
@@ -524,9 +535,10 @@ struct FoldMark: View {
     }
 }
 
-/// The value, with its meter below.
+/// The value, with its graph or its meter below.
 struct VitalsLineView: View {
     let line: VitalsLine
+    let graph: VitalsGraph?
     /// It is the main value of its tile.
     let leads: Bool
 
@@ -540,7 +552,11 @@ struct VitalsLineView: View {
             } else {
                 LabelAndValue(label: line.label) { value }.font(.callout)
             }
-            if let share = line.share { Meter(share: share, isAlmostFull: line.isAlmostFull) }
+            if let graph {
+                GraphView(graph: graph, isAlmostFull: line.isAlmostFull)
+            } else if let share = line.share {
+                Meter(share: share, isAlmostFull: line.isAlmostFull)
+            }
         }
         .accessibilityElement(children: .combine)
     }
@@ -576,6 +592,63 @@ struct LabelAndValue<Value: View>: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+}
+
+/// The last 10 minutes, with now at the right edge. The text above it says the current value.
+struct GraphView: View {
+    let graph: VitalsGraph
+    let isAlmostFull: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Chart {
+                ForEach(graph.series, id: \.label) { series in
+                    let lineColor = color(of: series)
+                    ForEach(series.points, id: \.seconds) { point in
+                        // Two areas would be stacked on each other.
+                        if graph.series.count == 1 {
+                            AreaMark(x: .value("Seconds", point.seconds), y: .value(series.label, point.value))
+                                .foregroundStyle(lineColor.opacity(0.2))
+                        }
+                        LineMark(
+                            x: .value("Seconds", point.seconds), y: .value("Value", point.value),
+                            series: .value("Series", series.label)
+                        )
+                        .foregroundStyle(lineColor)
+                        .lineStyle(StrokeStyle(lineWidth: 1.5, lineJoin: .round))
+                    }
+                }
+            }
+            .chartXScale(domain: -600.0...0.0)
+            .chartYScale(domain: 0.0...graph.top)
+            .chartXAxis(.hidden)
+            .chartYAxis {
+                AxisMarks(values: [0, graph.top / 2, graph.top]) { _ in AxisGridLine() }
+            }
+            .chartLegend(.hidden)
+            .frame(height: 52)
+            HStack(spacing: 10) {
+                if graph.series.count > 1 {
+                    ForEach(graph.series, id: \.label) { series in
+                        HStack(spacing: 4) {
+                            Capsule().fill(color(of: series)).frame(width: 10, height: 3)
+                            Text(series.label)
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+                Text("0 to \(graph.topText)").monospacedDigit()
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func color(of series: GraphSeries) -> Color {
+        if isAlmostFull { return .orange }
+        return series.label == graph.series.first?.label ? .accentColor : .purple
     }
 }
 
