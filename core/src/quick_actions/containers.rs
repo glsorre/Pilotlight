@@ -2,7 +2,9 @@
 //! already run: asking a stopped one can start it. So each script looks at files and processes first,
 //! like the vitals do.
 
-use super::{Plugin, QuickAction, QuickActionItem, QuickActionResult};
+use super::{
+    find_program, Plugin, QuickAction, QuickActionItem, QuickActionResult, ACCOUNT, NOT_FOUND,
+};
 use crate::vitals::problem;
 
 /// A container tool. To support another one, add it to `TOOLS`. The vitals have the same list, for the
@@ -67,22 +69,11 @@ const TOOLS: &[Tool] = &[
     },
 ];
 
-/// The user's login shell knows the PATH. It can be any shell, so it gets only simple commands, and
-/// only the paths count in what it prints.
+const PROGRAMS: &[&str] = &["docker", "dockerd", "podman"];
+
+/// After `find_program`.
 const PRELUDE: &str = r#"
 user_run=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
-from_shell=$("${SHELL:-/bin/sh}" -l -c 'command -v docker; command -v dockerd; command -v podman' 2>/dev/null)
-
-find_program() {
-  path=$(printf '%s\n' "$from_shell" | grep "^/.*/$1\$" | head -n 1)
-  if [ -x "$path" ]; then printf '%s\n' "$path"; return 0; fi
-  for folder in /usr/local/bin /usr/bin /bin /usr/local/sbin /usr/sbin /sbin /opt/homebrew/bin \
-    "$HOME/.local/bin" "$HOME/bin" /Applications/OrbStack.app/Contents/MacOS/xbin \
-    /Applications/Docker.app/Contents/Resources/bin; do
-    if [ -x "$folder/$1" ]; then printf '%s\n' "$folder/$1"; return 0; fi
-  done
-  return 1
-}
 
 # The file can be left over, and its number can belong to another process by now.
 is_alive() {
@@ -108,8 +99,6 @@ const ONLY_READS: &str = "bus=unix:path=/dev/null";
 const CHANGES: &str = "bus=${DBUS_SESSION_BUS_ADDRESS:-}";
 
 const SYSTEM_RUN: &str = "/run";
-const NOT_FOUND: &str = "not found on this host";
-const ACCOUNT: &str = "this SSH account";
 
 struct Verb {
     /// For the user.
@@ -219,7 +208,8 @@ impl Plugin for Containers {
 /// One block for each tool: a line with its state, and if it runs also its containers and the exit
 /// status. Nothing for a tool that is not there.
 fn list_script(system_run: &str) -> String {
-    let mut script = format!("system_run='{system_run}'\n{PRELUDE}\n{ONLY_READS}\n");
+    let find = find_program(PROGRAMS);
+    let mut script = format!("system_run='{system_run}'\n{find}\n{PRELUDE}\n{ONLY_READS}\n");
     for tool in TOOLS {
         let Tool {
             name,
@@ -312,6 +302,7 @@ fn action_script(system_run: &str, action: &QuickAction) -> Result<String, Strin
     // 100 lines can still be long. The end of them matters most.
     Ok(format!(
         r#"system_run='{system_run}'
+{find}
 {PRELUDE}
 {bus}
 if ! {runs}; then echo '{name}: {idle}'; return 1; fi
@@ -320,6 +311,7 @@ output=$(call "$program" {options} {command} '{id}')
 status=$?
 printf '%s\n' "$output" | tail -c 200000
 return "$status""#,
+        find = find_program(PROGRAMS),
         command = verb.command
     ))
 }

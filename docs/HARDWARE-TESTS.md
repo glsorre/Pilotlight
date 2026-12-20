@@ -413,6 +413,47 @@ Prepare, with the app built from this change:
 
 A Mac as the host is not tested, see issue #19.
 
+## Quick actions: coding agents (issue #40)
+
+### On Linux, without a Mac
+
+The script that the app sends, run in the devcontainer by `dash` and `bash`, without SSH (20 December 2026). Claude Code 2.1.325 with real sessions. Codex 0.179.0 from npm, with its real shared server, a home folder of its own and a fake model, so without an account.
+
+| Case | Result |
+|---|---|
+| Claude Code, list | the same states as, and for sessions in a terminal the same names as, `claude agents --json`, for five idle sessions and a busy one |
+| Claude Code, no session | `claude agents --json` prints an empty list and starts no background process |
+| Claude Code, background session | not tested: a new one needs a person to trust its folder. The stop was tested only with a fake `claude` |
+| Codex, three sessions | "waiting for permission", "busy" and "idle", each for the right one |
+| Codex, prompts | each reply contains the first prompt. It does not appear in the result |
+| Codex, shared server stopped | "its shared server does not run", and no server was started |
+| Codex, server killed, its socket left over | "its shared server did not answer", and no server was started |
+
+What Codex 0.179.0 needs: `codex app-server proxy` passes on bytes, and the server speaks WebSocket. Frames that arrive together with the handshake are lost. A pause of 50 ms was enough, the script waits 300 ms, and 2 s in a second try.
+
+### On the Mac
+
+Prepare, with the app built from this change:
+
+1. The host needs an SSH name in Settings, and Pilotlight's public key. Claude Code and Codex must be installed for the SSH account.
+2. On the host, in a folder that Claude Code already trusts: `claude --bg --name pilotlight-test "Run the command: touch /tmp/pilotlight-test"`. It should wait for permission.
+3. For Codex: `codex app-server daemon start`, then a session that uses this server.
+4. Open Pilotlight's main window and select the host.
+
+| Case | How | Expected | Result |
+|---|---|---|---|
+| Claude Code, states | compare with `claude agents --json` on the host | the same sessions and states | not tested |
+| Waiting for permission | look at the session with the id that `claude --bg` printed | "waiting for permission, background" | not tested |
+| Stop, then Cancel | on `pilotlight-test` | it asks first, with the session and the host. After Cancel the session still runs | not tested |
+| Stop | on `pilotlight-test` | it disappears from the list. `claude attach <id>` on the host shows the conversation | not tested |
+| Sessions in a terminal | start `claude` in a terminal on the host, then Refresh | it has no Stop | not tested |
+| Codex, states | compare with the sessions in Codex, one of them waiting for an approval | the same states, without Stop | not tested |
+| Codex, shared server stopped | `codex app-server daemon stop`, then Refresh | "its shared server does not run", and it stays stopped. The vitals still count the sessions | not tested |
+| No prompts | look at every row | no prompt and no output. A background session of Claude Code shows its folder and id, because its name can be the whole prompt. A session in a terminal shows its name, which can be a short label that Claude Code made from the conversation | not tested |
+| Phone hotspot | Refresh | as at home | not tested |
+
+A Mac as the host is not tested, see issue #19. Sessions in dev containers come with issue #42.
+
 ## Host page: the new layout
 
 On the Mac, in the main window. The layout was written without a Mac.

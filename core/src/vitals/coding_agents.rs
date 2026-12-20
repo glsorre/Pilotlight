@@ -55,8 +55,14 @@ impl CodingAgent {
 /// "Running", never "working": an idle session looks the same.
 fn describe(agent: &CodingAgent, processes: &[Process]) -> String {
     let all: Vec<&Process> = processes.iter().filter(|p| agent.is_run_by(p)).collect();
-    // A session that starts its own program again is still one session.
-    let is_first = |p: &&&Process| !all.iter().any(|other| other.id == p.parent);
+    // A session that starts its own program again is still one session, also with a shell in between,
+    // as for its tools.
+    let parent = |p: &&Process| processes.iter().find(|other| other.id == p.parent);
+    let is_first = |p: &&&Process| {
+        // With an end: the list is not from one moment, so the parents could form a circle.
+        let parents = std::iter::successors(parent(p), parent).take(100);
+        !parents.into_iter().any(|p| agent.is_run_by(p))
+    };
     let sessions: Vec<u64> = all.iter().filter(is_first).map(|p| p.seconds).collect();
     match (sessions.len(), sessions.iter().max()) {
         (1, Some(longest)) => format!("1 running, for {}", duration(*longest)),
@@ -105,5 +111,20 @@ mod tests {
         );
         assert_eq!(describe(codex, &processes), "1 running, for 5 s");
         assert_eq!(describe(codex, &processes[..5]), "not running");
+    }
+
+    #[test]
+    fn the_tools_of_a_session_are_no_sessions() {
+        // Claude Code runs some tools with its own program, through a shell.
+        let processes = [
+            process(10, 1, "claude", 60),
+            process(20, 10, "zsh", 2),
+            process(21, 20, "zsh", 2),
+            process(22, 21, "claude", 1),
+            process(30, 1, "zsh", 99),
+            process(31, 30, "claude", 40),
+        ];
+        let text = describe(&CODING_AGENTS[0], &processes);
+        assert_eq!(text, "2 running, longest 1 min");
     }
 }
