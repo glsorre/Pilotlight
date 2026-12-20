@@ -3,8 +3,8 @@
 //! like the vitals do.
 
 use super::{
-    find_program, plain_text, quote, Plugin, QuickAction, QuickActionItem, QuickActionResult,
-    QuickActionTone, ACCOUNT, NOT_FOUND,
+    find_program, plain_text, project_folders, quote, Plugin, QuickAction, QuickActionItem,
+    QuickActionResult, QuickActionTone, ACCOUNT, NOT_FOUND,
 };
 use crate::settings::HostSettings;
 use crate::vitals::problem;
@@ -197,10 +197,16 @@ impl Plugin for Containers {
                 None => items.push(line("not available: no answer".into())),
             }
         }
-        match items.is_empty() {
-            true => Err(format!("Docker and Podman: {NOT_FOUND}")),
-            false => Ok(items),
+        if items.is_empty() {
+            return Err(format!("Docker and Podman: {NOT_FOUND}"));
         }
+        let home = output.lines().find_map(|l| l.strip_prefix("home\t"));
+        mark_dev_containers(
+            &mut items,
+            &dev_containers(output),
+            home.unwrap_or_default(),
+        );
+        Ok(items)
     }
 
     fn script(&self, action: &QuickAction) -> Result<String, String> {
@@ -218,13 +224,17 @@ impl Plugin for Containers {
     }
 }
 
-/// One block for each tool: a line with its state, and if it runs also its containers and the exit
-/// status. Nothing for a tool that is not there.
+/// The home folder, then one block for each tool: a line with its state, and if it runs also its
+/// containers, the lines of its dev containers and the exit status. Nothing for a tool that is not
+/// there.
 fn list_script(system_run: &str) -> String {
-    ask_each(
-        system_run,
-        &format!("tool ps --all --no-trunc --format '{FORMAT}'"),
-    )
+    // The dev containers only name their project: the list is there also if they fail.
+    let command = format!(
+        "if tool ps --all --no-trunc --format '{FORMAT}'; then\n  {{\n{}\n  }} || true\nelse\n  false\nfi",
+        dev_containers_command()
+    );
+    let script = ask_each(system_run, &command);
+    format!("printf 'home\\t%s\\n' \"$HOME\"\n{script}")
 }
 
 /// `command`: fixed `sh`. `tool` calls the tool with its options.
@@ -309,6 +319,25 @@ fn container(tool: &str, line: &str, host: &str) -> Option<QuickActionItem> {
     })
 }
 
+/// For the user: the group of the dev containers.
+const DEV_CONTAINERS: &str = "Dev containers";
+
+/// A dev container says which project it is for, with the folder that names the project's tasks, and
+/// its random name. Its image is left out: VS Code makes it and names it after a hash.
+fn mark_dev_containers(items: &mut [QuickActionItem], devs: &[DevContainer], home: &str) {
+    for item in items {
+        let Some(dev) = devs
+            .iter()
+            .find(|d| item.id == format!("{}/{}", d.container.tool, d.container.id))
+        else {
+            continue;
+        };
+        let folder = project_folders::short(&dev.local_folder, home);
+        item.detail = format!("for {folder}, {}", dev.container.tool);
+        item.group = Some(DEV_CONTAINERS.into());
+    }
+}
+
 /// VS Code gives each dev container the folder on the host that it was made for.
 const LOCAL_FOLDER: &str = "devcontainer.local_folder";
 
@@ -320,15 +349,19 @@ const DEV_CONTAINER_FORMAT: &str = "dev container\t{{.Id}}\t{{.State.Running}}\t
 
 /// The dev containers of the tools that run, also the stopped ones. Only reads.
 pub(super) fn dev_containers_script() -> String {
-    let command = format!(
+    ask_each(SYSTEM_RUN, &dev_containers_command())
+}
+
+/// `sh` for `ask_each`: the lines that `dev_containers` reads.
+fn dev_containers_command() -> String {
+    format!(
         r#"if out=$(tool ps --all --quiet --no-trunc --filter label={LOCAL_FOLDER}); then
       ids=$(printf '%s\n' "$out" | grep -xE '[0-9a-f]{{12,64}}')
       [ -z "$ids" ] || tool container inspect --format '{DEV_CONTAINER_FORMAT}' $ids
     else
       printf '%s\n' "$out"; false
     fi"#
-    );
-    ask_each(SYSTEM_RUN, &command)
+    )
 }
 
 /// A container that VS Code made for a project. Pilotlight never creates or builds one.
@@ -685,6 +718,36 @@ mod tests {
         assert_eq!(detail("\ntool\tDocker\truns\n\nend\t0\n"), "no containers");
         let none = Containers.items("", "laptop").unwrap_err();
         assert!(none.contains("not found on this host"), "{none}");
+    }
+
+    #[test]
+    fn says_which_project_a_dev_container_is_for() {
+        let other = ID.replace('0', "f");
+        let output = format!(
+            "home\t/home/me\n\
+             \ntool\tPodman\truns\n\
+             {ID}\trunning\trecursing_hugle\tlocalhost/vsc-web-1a2b-uid\tUp 2 hours\n\
+             {other}\trunning\tdb\tpostgres:17\tUp 3 hours\n\
+             dev container\t{ID}\ttrue\t/recursing_hugle\t/home/me/code/web\n\
+             mount\t/home/me/code/web\t/workspaces/web\n\
+             \nend\t0\n"
+        );
+        let items = Containers.items(&output, "laptop").unwrap();
+        let rows: Vec<_> = items
+            .iter()
+            .map(|i| (i.label.as_str(), i.detail.as_str(), i.group.as_deref()))
+            .collect();
+        let expected = [
+            (
+                "recursing_hugle",
+                "for ~/code/web, Podman",
+                Some("Dev containers"),
+            ),
+            ("db", "Podman, postgres:17", None),
+        ];
+        assert_eq!(rows, expected);
+        // Its actions are those of any container.
+        assert_eq!(items[0].actions.len(), 3);
     }
 
     /// Tasks read the list with the empty lines left out, so it can start with the first tool.

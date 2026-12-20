@@ -1062,9 +1062,11 @@ struct QuickActionsView: View {
                     FoldMark(isOpen: isOpen).frame(width: 20)
                     Text(all.first?.group ?? "").fontWeight(.medium)
                     Text("\(all.count)").foregroundStyle(.secondary).monospacedDigit()
-                    // Its tasks run there, not on the host.
+                    // Its tasks run there, not on the host. Folded, its line is all that shows whether
+                    // that runs.
                     if let place = all.first?.place {
-                        PlaceMark(place: place).padding(.leading, 4)
+                        PlaceMark(place: place, isRunning: !all.contains(where: \.startsPlace))
+                            .padding(.leading, 4)
                     }
                 }
                 .contentShape(Rectangle())
@@ -1140,18 +1142,41 @@ struct QuickActionsView: View {
     }
 }
 
-/// Where quick actions run when that is not the host itself, such as a dev container.
+/// Where quick actions run when that is not the host itself, such as a dev container. The same badge in
+/// each section, so that the eye links them; Containers lists the container itself.
 struct PlaceMark: View {
     let place: String
+    /// Whether the place runs. Nil = the rows below already say it.
+    var isRunning: Bool? = nil
 
     var body: some View {
-        Label(place, systemImage: "shippingbox")
-            .font(.callout)
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-            .truncationMode(.middle)
-            .help("Runs in the \(place), not on the host itself")
+        HStack(spacing: 4) {
+            if let isRunning { ToneMark(tone: isRunning ? .working : .quiet) }
+            Image(systemName: "shippingbox").imageScale(.small).accessibilityHidden(true)
+            Text(place).lineLimit(1).truncationMode(.middle)
+            if isRunning == false { Text("stopped") }
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 1)
+        .background(.quaternary, in: Capsule())
+        .help(help)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(help)
     }
+
+    private var help: String {
+        switch isRunning {
+        case false?: "Runs in the \(place), which is stopped"
+        default: "Runs in the \(place), not on the host itself"
+        }
+    }
+}
+
+extension QuickActionItem {
+    /// It offers to start its dev container, which is stopped then.
+    fileprivate var startsPlace: Bool { actions.contains { $0.label == "Start dev container" } }
 }
 
 extension QuickAction {

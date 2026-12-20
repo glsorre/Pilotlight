@@ -80,6 +80,7 @@ struct Run {
 }
 
 const RUN: &str = "Run";
+/// The app reads it: the dev container is stopped.
 const START: &str = "Start dev container";
 const STOP: &str = "Stop";
 const LOG: &str = "Log";
