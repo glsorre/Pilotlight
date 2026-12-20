@@ -90,7 +90,14 @@ It finds OrbStack and Docker Desktop only in `/Applications`.
 
 ## Vitals
 
-As [on Linux](README.md#vitals), but "Used" memory is close to "Memory Used" in Activity Monitor.
+As [on Linux](README.md#vitals), with these differences:
+
+- "Used" memory is close to "Memory Used" in Activity Monitor.
+- A GPU has no memory of its own, so only its usage shows.
+- Temperature may show as "Chip", because newer Macs do not tell which part of the chip a sensor is in.
+- Coding agents count only under the account that the agent runs as, and not in containers.
+
+GPU, temperature, disk and coding agents are not compared on a real Mac yet.
 
 ## Change or update it
 

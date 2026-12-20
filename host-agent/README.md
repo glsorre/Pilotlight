@@ -2,7 +2,7 @@
 
 These steps are for Linux. For a host that is a Mac: [README-macos.md](README-macos.md).
 
-The host agent is a small program on each host. It tells your Mac that the host is awake, when the host is about to suspend or hibernate, which VS Code Server builds are installed, and the host's vitals: CPU, memory and network. Without it, connection status and wake still work, but a sleeping host shows as "unreachable".
+The host agent is a small program on each host. It tells your Mac that the host is awake, when the host is about to suspend or hibernate, which VS Code Server builds are installed, and the host's vitals, such as CPU and memory. Without it, connection status and wake still work, but a sleeping host shows as "unreachable".
 
 It listens only on the host's Tailscale address, answers only the devices you list, and never acts on anything they send. It changes nothing on the host. It only holds back a suspend for a moment, 2 seconds at most, so that the message gets out.
 
@@ -123,10 +123,14 @@ cargo run --bin pilotlight -- vscode laptop
 
 ## Vitals
 
-The main window shows the host's CPU, memory and network while the agent is connected. `pilotlight agent laptop`, as in step 6, prints the same.
+The main window shows the host's CPU, memory, GPU, temperature, disk, network, coding agents and uptime while the agent is connected. `pilotlight agent laptop`, as in step 6, prints the same.
 
 - The agent reads them only while a Mac is connected.
 - "Used" memory is everything that is not "available" in `free`.
+- GPU values come from AMD GPUs only. The agent built with these steps cannot load NVIDIA's library, and Intel does not report them.
+- Temperature is the hottest sensor of the CPU and of the GPU.
+- Disk shows the disks with the system and with the home folder, or one line if they are the same.
+- Coding agents are Claude Code and Codex. The agent looks only at the names of running programs, never at their command lines. "Running" does not mean busy. Sessions in containers count too.
 - Network shows the interface of the default route, and Tailscale's interface. Do not add them up: Tailscale's traffic passes through both. If all traffic goes through an exit node, only Tailscale's may show.
 - Totals count from the start of the interface, usually the start of the host.
 

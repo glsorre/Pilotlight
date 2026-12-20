@@ -204,6 +204,18 @@ For the cases with an update: set `update.mode` to `manual` and keep an older VS
 | Linux, network, during a download limited to 5 MB/s | about that speed on the default interface | works, reported by Giuseppe (20 December 2026). Exact speed not recorded |
 | Linux, network totals | as in `ip -s link` | shown, but not compared |
 | Linux, through Tailscale | "Tailscale" counts the same traffic separately | its own values show (20 December 2026), but they were not compared during traffic |
+| Linux, GPU under load | usage as in `cat /sys/class/drm/card*/device/gpu_busy_percent` | not tested |
+| Linux, temperature under load | CPU and GPU as in `sensors` | not tested |
+| Linux, disk | as in `df -h / ~` | not tested |
+| Linux, uptime | as in `uptime` | not tested |
+| Linux, Claude Code in a terminal, in VS Code and in a container | each session counts once, with the time since its start | not tested |
+| Linux, Codex | the same | not tested |
+| NVIDIA or Intel GPU | "Not available", and the rest works | not tested |
+| Mac, GPU | as in Activity Monitor, Window > GPU History | not tested |
+| Mac, temperature | "CPU" and "GPU", or "Chip", with a plausible value that rises under load | not tested |
+| Mac, disk and uptime | total and used as in Disk Utility, time as in `uptime` | not tested |
+| Mac, Claude Code and Codex | each session counts once. The name of Claude Code's program is a guess | not tested |
+| App from #30, new host agent | the new sections show, without the values of a new kind (temperature, uptime) | not tested |
 | `vitals_every = 1` | new values every second | not tested |
 | The Mac runs the agent for itself, with its own address as `listen` and `allow` | it can connect to itself | works, reported by Giuseppe (20 December 2026) |
 | Mac, memory | "Used" is close to "Memory Used" in Activity Monitor | works, reported by Giuseppe (20 December 2026). Numbers not recorded |
