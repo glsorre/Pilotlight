@@ -133,7 +133,7 @@ On the Mac, `pilotlight --config pilotlight.json vscode <host>` shows the builds
 
 | Case | Expected | Result |
 |---|---|---|
-| Remote SSH, the Mac's version installed | "ready", and the same number of builds as in the host's folders | not tested |
+| Remote SSH, the Mac's version installed | "ready", and the same number of builds as in the host's folders | `pilotlight vscode` works with the new host agent, reported by Giuseppe (20 December 2026). Exact output, and whether the number of builds matched the folders, not recorded |
 | `pilotlight agent <host>` open during the first connection after a VS Code update | a new `ServerBuilds` message within about 35 s of the install | not tested |
 | Dev Containers, normal Docker | "unknown: the agent's account cannot read Docker's volumes" | not tested |
 | Dev Containers, rootless Docker or Podman | the same builds as in the `vscode` volume | not tested |
