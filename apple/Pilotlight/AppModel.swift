@@ -151,6 +151,14 @@ final class AppModel {
         quickActionRoute(host: host, path: statuses[host.id]?.path)
     }
 
+    /// Then the vitals need not show the same things again.
+    func offersActions(for section: VitalsSection, on id: String) -> Bool {
+        (quickActions[id] ?? []).contains {
+            guard $0.title == section.title, case .items = $0.content else { return false }
+            return true
+        }
+    }
+
     /// Over SSH, so only when the user looks and after an action.
     func refreshActions(of host: HostSettings) async {
         guard host.sshName != nil, let route = actionRoute(of: host) else {

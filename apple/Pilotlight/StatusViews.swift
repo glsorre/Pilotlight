@@ -269,6 +269,25 @@ struct HostHeader: View {
     }
 }
 
+// SwiftUI can mix up rows with the same id in one form, also if they are in different sections.
+extension VitalsSection {
+    fileprivate var pageId: String { "vitals/\(title)" }
+}
+
+extension QuickActionSection {
+    fileprivate var pageId: String { "actions/\(title)" }
+}
+
+extension QuickActionItem {
+    fileprivate var pageId: String { "action/\(id)" }
+}
+
+private struct IdentifiedReading: Identifiable {
+    let section: String
+    let reading: VitalsReading
+    var id: String { "vitals/\(section)/\(reading.label)" }
+}
+
 /// What the host agent reports. It does not know what the sections are about.
 struct VitalsView: View {
     let sections: [VitalsSection]
@@ -279,13 +298,15 @@ struct VitalsView: View {
                 Text("Update the host agent to see vitals").foregroundStyle(.secondary)
             }
         }
-        ForEach(sections, id: \.title) { section in
+        ForEach(sections, id: \.pageId) { section in
             Section(section.title) {
                 switch section.content {
                 case .unavailable(let reason):
                     Text("Not available: \(reason)").foregroundStyle(.secondary).textSelection(.enabled)
                 case .readings(let readings):
-                    ForEach(readings, id: \.label) { VitalsRow(reading: $0) }
+                    ForEach(readings.map { IdentifiedReading(section: section.title, reading: $0) }) {
+                        VitalsRow(reading: $0.reading)
+                    }
                 }
             }
         }
@@ -357,14 +378,13 @@ struct QuickActionsView: View {
                     Button("OK") { model.dismissActionResult(host.id) }
                 }
             }
-        }
-        ForEach(model.quickActions[host.id] ?? [], id: \.title) { section in
-            Section("Quick actions: \(section.title)") {
+            // Rows, not sections: the vitals below must keep their places when these come and go.
+            ForEach(model.quickActions[host.id] ?? [], id: \.pageId) { section in
                 switch section.content {
                 case .unavailable(let reason):
-                    Text("Not available: \(reason)").foregroundStyle(.secondary).textSelection(.enabled)
+                    Text("\(section.title) not available: \(reason)").foregroundStyle(.secondary).textSelection(.enabled)
                 case .items(let items):
-                    ForEach(items, id: \.id) { row($0) }
+                    ForEach(items, id: \.pageId) { row($0) }
                 }
             }
         }
@@ -502,7 +522,7 @@ struct MainView: View {
                     if host.sshName != nil { QuickActionsView(host: host, asked: $asked) }
                     // While the host does not answer, its agent cannot either.
                     if model.statuses[host.id]?.path.answers == true, let vitals = model.vitals[host.id] {
-                        VitalsView(sections: vitals)
+                        VitalsView(sections: vitals.filter { !model.offersActions(for: $0, on: host.id) })
                     }
                 }
                 .formStyle(.grouped)

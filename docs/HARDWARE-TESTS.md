@@ -400,6 +400,7 @@ Prepare, with the app built from this change:
 | Case | How | Expected | Result |
 |---|---|---|---|
 | List | compare with `docker ps --all` on the host | the same containers and states | not tested |
+| Each section once | keep the host selected for a minute, press Refresh twice, select another host and come back | CPU, memory and the other vitals show once each. The containers show only under "Quick actions", and in the vitals if they could not be read over SSH | in the first build of this change, every section showed twice, reported by Giuseppe (20 December 2026). The fix is not tested |
 | Home, all four actions | Log, Stop, Start and Restart on `pilotlight-test` | Stop and Restart name the container and the host and ask first. Log shows the last 100 lines. The state changes after each action | not tested |
 | Phone hotspot, all four actions | as above | as above | not tested |
 | Cancel | Stop, then Cancel | the container still runs | not tested |
