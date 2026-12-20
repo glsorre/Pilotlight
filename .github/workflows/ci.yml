@@ -18,6 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cargo test
+      - run: scripts/check-mac-agent.sh
       - run: brew install xcodegen
       - run: scripts/build-apple.sh
       - run: xcodegen --spec apple/project.yml
