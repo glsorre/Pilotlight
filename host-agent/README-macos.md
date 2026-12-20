@@ -2,6 +2,8 @@
 
 For a host that is a Mac. What the agent does, and the steps for Linux, are in [README.md](README.md).
 
+**Not tested on a real Mac yet:** sleep, wake and OrbStack. After a wake, the app may go on showing "Asleep" while the Mac is in use.
+
 The agent changes nothing on the Mac. It only holds back its sleep for a moment, 2 seconds at most, so that the message gets out.
 
 ## What you need
