@@ -63,8 +63,7 @@ enum Sent {
 struct Env<'a> {
     /// Where this Mac sends its own wake packet.
     broadcasts: &'a dyn Fn() -> Result<Vec<SocketAddr>, String>,
-    /// Takes the SSH name.
-    keep_awake: &'a dyn Fn(&str) -> Result<(), String>,
+    keep_awake: &'a dyn Fn(&HostSettings) -> Result<(), String>,
     answer_limit: Duration,
     /// From the first answer of a Mac to the check that it stayed awake.
     stay: Duration,
@@ -93,7 +92,7 @@ impl WakeRun {
     ) -> WakeResult {
         let env = Env {
             broadcasts: &broadcasts,
-            keep_awake: &|name| keep_awake(ssh_folder.as_deref(), name),
+            keep_awake: &|host| keep_awake(ssh_folder.as_deref(), host),
             answer_limit: Duration::from_secs(180),
             stay: Duration::from_secs(15),
         };
@@ -282,12 +281,12 @@ impl WakeRun {
 
     /// Ok(Err) = could not.
     fn keep_awake(&self, host: &HostSettings, env: &Env) -> Result<Result<(), String>, WakeResult> {
-        let Some(ssh_name) = &host.ssh_name else {
+        if host.ssh_name.is_none() {
             return Ok(Err("it has no SSH name in Settings.".into()));
-        };
+        }
         let mut result = Ok(());
         for _ in 0..KEEP_AWAKE_TRIES {
-            result = (env.keep_awake)(ssh_name);
+            result = (env.keep_awake)(host);
             self.check_cancelled()?;
             if result.is_ok() {
                 break;
@@ -509,8 +508,9 @@ mod tests {
                 &progress,
                 &Env {
                     broadcasts: &|| Ok(vec![lan.local_addr().unwrap()]),
-                    keep_awake: &|name| {
-                        kept_awake.lock().unwrap().push(name.to_string());
+                    keep_awake: &|host| {
+                        let name = host.ssh_name.clone().unwrap();
+                        kept_awake.lock().unwrap().push(name);
                         self.ssh.map_err(String::from)
                     },
                     answer_limit: Duration::from_millis(1500),

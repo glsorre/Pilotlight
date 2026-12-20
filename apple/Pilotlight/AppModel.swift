@@ -32,6 +32,8 @@ final class AppModel {
     /// Why a reminder could not be set.
     private(set) var reminderError: String?
     private(set) var publicKey: Result<String, any Error>?
+    /// By host id: why its SSH route could not be saved.
+    private(set) var routeErrors: [String: String] = [:]
 
     nonisolated static let folder = URL.applicationSupportDirectory.appending(path: "Pilotlight").path
     nonisolated static let sshFolder = folder + "/ssh"
@@ -115,6 +117,20 @@ final class AppModel {
         settings = new
         for id in wakes.keys where !new.hosts.contains(where: { $0.id == id }) { endWake(id) }
         restartChecks(after: .zero)
+    }
+
+    /// Nil = automatic. Only quick actions use the route, so the checks and connections go on.
+    func setSshRoute(_ route: SshRoute?, of id: String) {
+        var new = settings
+        guard let i = new.hosts.firstIndex(where: { $0.id == id }) else { return }
+        new.hosts[i].sshRoute = route
+        do {
+            try saveSettings(path: Self.settingsFile, settings: new)
+            settings = new
+            routeErrors[id] = nil
+        } catch {
+            routeErrors[id] = message(of: error)
+        }
     }
 
     func wake(_ host: HostSettings) {

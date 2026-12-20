@@ -41,6 +41,15 @@ extension Path {
     }
 }
 
+extension SshRoute {
+    var label: String {
+        switch self {
+        case .mesh: "Tailscale"
+        case .outside: "Outside Tailscale"
+        }
+    }
+}
+
 extension Status {
     /// The evidence behind the state.
     var explanation: String {
@@ -147,6 +156,58 @@ struct UpdateWarnings: View {
     }
 }
 
+/// Only while the user overrides the route: a reminder, and the way back.
+struct SshRouteOverride: View {
+    let host: HostSettings
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let route = sshRouteOverride(host: host) {
+            HStack {
+                Text("SSH route: \(route.label)").foregroundStyle(.secondary)
+                Spacer()
+                Button("Back to automatic") { model.setSshRoute(nil, of: host.id) }
+                    .accessibilityLabel("SSH route of \(host.name) back to automatic")
+            }
+            .font(.callout)
+            if let error = model.routeErrors[host.id] { Text(error).font(.callout).foregroundStyle(.red) }
+        }
+    }
+}
+
+/// Which address quick actions use. It does not change how the Mac reaches the host.
+struct SshRouteSection: View {
+    let host: HostSettings
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Section {
+            Picker("SSH route", selection: Binding { host.sshRoute } set: { model.setSshRoute($0, of: host.id) }) {
+                Text("Automatic").tag(SshRoute?.none)
+                ForEach([SshRoute.mesh, .outside], id: \.self) { Text($0.label).tag(Optional($0)) }
+            }
+        } footer: {
+            VStack(alignment: .leading) {
+                Text(address)
+                if let error = model.routeErrors[host.id] { Text(error).foregroundStyle(.red) }
+            }
+            .textSelection(.enabled)
+        }
+    }
+
+    private var address: String {
+        let status = model.statuses[host.id]
+        guard let route = activeSshRoute(host: host, path: status?.path) else {
+            return status == nil ? "Checking the host…" : "No address while the host does not answer."
+        }
+        do {
+            return "Quick actions use \(try sshAddress(host: host, route: route))"
+        } catch {
+            return message(of: error)
+        }
+    }
+}
+
 /// What the menu-bar icon opens.
 struct PanelView: View {
     @Environment(AppModel.self) private var model
@@ -161,6 +222,7 @@ struct PanelView: View {
             }
             ForEach(model.settings.hosts, id: \.id) { host in
                 HostRow(host: host, status: model.statuses[host.id])
+                SshRouteOverride(host: host)
                 WakeView(host: host)
             }
             UpdateWarnings()
@@ -285,6 +347,7 @@ struct MainView: View {
             if let host = selected {
                 Form {
                     HostHeader(host: host)
+                    if host.outsideAddress != nil { SshRouteSection(host: host) }
                     // While the host does not answer, its agent cannot either.
                     if model.statuses[host.id]?.path.answers == true, let vitals = model.vitals[host.id] {
                         VitalsView(sections: vitals)

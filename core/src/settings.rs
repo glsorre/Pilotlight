@@ -1,5 +1,6 @@
 //! The client's settings: several hosts and one relay on one home LAN, saved to one JSON file.
 
+use crate::ssh_route::SshRoute;
 use crate::wake::parse_mac;
 use crate::CoreError;
 use serde::{Deserialize, Serialize};
@@ -37,6 +38,10 @@ pub struct HostSettings {
     /// A Mac sleeps again right after a wake packet, unless Pilotlight keeps it awake over SSH.
     #[serde(default)]
     pub is_mac: bool,
+    /// The user's override for quick actions. None = automatic.
+    #[serde(default)]
+    #[uniffi(default = None)]
+    pub ssh_route: Option<SshRoute>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
@@ -137,8 +142,14 @@ fn is_ip(s: &Option<String>) -> bool {
 }
 
 fn has_port(s: &str) -> bool {
-    s.rsplit_once(':')
-        .is_some_and(|(name, port)| is_argument(name) && port.parse::<u16>().is_ok_and(|p| p > 0))
+    name_and_port(s).is_some()
+}
+
+/// Splits `name:port`. None = it is not that.
+pub(crate) fn name_and_port(s: &str) -> Option<(&str, u16)> {
+    let (name, port) = s.rsplit_once(':')?;
+    let port = port.parse().ok().filter(|p| *p > 0)?;
+    is_argument(name).then_some((name, port))
 }
 
 #[cfg(test)]
@@ -159,6 +170,7 @@ mod tests {
                     outside_address: Some("home.example.com:22".into()),
                     agent_port: Some(7778),
                     is_mac: true,
+                    ssh_route: Some(SshRoute::Outside),
                 },
                 HostSettings {
                     id: "2".into(),
@@ -203,6 +215,7 @@ mod tests {
         .unwrap();
         let s = load_settings(path).unwrap();
         assert_eq!(s.hosts[0].name, "laptop");
+        assert_eq!(s.hosts[0].ssh_route, None);
         assert_eq!(s.relay, None);
     }
 
