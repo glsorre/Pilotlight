@@ -6,6 +6,7 @@ use crate::host_agent::{agent_address, follow, greet, sleep_is_over, End, Messag
 use crate::server_builds::EditorBuilds;
 use crate::settings::HostSettings;
 use crate::status::{check_host, CheckListener, Path, Status};
+use crate::vitals::VitalsSection;
 use crate::CoreError;
 use std::net::{Shutdown, TcpStream};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -22,6 +23,8 @@ pub trait AgentListener: Send + Sync {
     /// Right after `on_connected`, and again after each change. Empty = the agent is too old to
     /// report them.
     fn on_builds(&self, builds: Vec<EditorBuilds>);
+    /// Every few seconds. Empty = the agent is too old to report them.
+    fn on_vitals(&self, sections: Vec<VitalsSection>);
 }
 
 /// Why `follow` returned.
@@ -91,7 +94,7 @@ impl HostWatch {
                 let _ = stream.shutdown(Shutdown::Both);
             }
         };
-        let mut has_builds = false;
+        let (mut has_builds, mut has_vitals) = (false, false);
         let end = follow(&address, on_connect, |message| {
             let mut state = self.lock();
             if state.run != run {
@@ -109,13 +112,23 @@ impl HostWatch {
                     drop(state);
                     listener.on_builds(editors.clone());
                 }
-                // The builds come before the first heartbeat.
-                Message::Heartbeat if !has_builds => {
-                    has_builds = true;
+                Message::Vitals { sections } => {
+                    has_vitals = true;
                     drop(state);
-                    listener.on_builds(Vec::new());
+                    listener.on_vitals(sections.clone());
                 }
-                Message::Heartbeat | Message::Unknown => {}
+                // The builds come before the first heartbeat, and so do the vitals, unless reading
+                // them is slow. Then the next message corrects it.
+                Message::Heartbeat => {
+                    drop(state);
+                    if !std::mem::replace(&mut has_builds, true) {
+                        listener.on_builds(Vec::new());
+                    }
+                    if !std::mem::replace(&mut has_vitals, true) {
+                        listener.on_vitals(Vec::new());
+                    }
+                }
+                Message::Unknown => {}
             }
         });
         let mut state = self.lock();
@@ -203,6 +216,7 @@ mod tests {
             let _ = self.0.lock().unwrap().send(());
         }
         fn on_builds(&self, _: Vec<EditorBuilds>) {}
+        fn on_vitals(&self, _: Vec<VitalsSection>) {}
     }
 
     fn start_agent() -> (Arc<Agent>, HostSettings) {

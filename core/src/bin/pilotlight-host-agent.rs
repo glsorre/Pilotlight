@@ -16,16 +16,17 @@ fn main() {
         [flag, path] if flag == "--config" => path,
         _ => die("usage: pilotlight-host-agent --config <path>", WRONG_SETUP),
     };
-    let access = load_config(path).unwrap_or_else(|e| die(&e, WRONG_SETUP));
+    let config = load_config(path).unwrap_or_else(|e| die(&e, WRONG_SETUP));
     let folders = Folders::of_this_account()
         .unwrap_or_else(|| die("this account has no home folder", WRONG_SETUP));
     // Fails until Tailscale has its address, so the service file tries again.
-    let listener = TcpListener::bind(access.listen)
-        .unwrap_or_else(|e| die(&format!("cannot listen on {}: {e}", access.listen), 1));
-    log(format!("listening on {}", access.listen));
-    let agent = Arc::new(Agent::new(folders));
+    let listen = config.access.listen;
+    let listener = TcpListener::bind(listen)
+        .unwrap_or_else(|e| die(&format!("cannot listen on {listen}: {e}"), 1));
+    log(format!("listening on {listen}"));
+    let agent = Arc::new(Agent::new(folders, config.vitals_every));
     let serving = agent.clone();
-    std::thread::spawn(move || serving.serve(&listener, &access.allow));
+    std::thread::spawn(move || serving.serve(&listener, &config.access.allow));
     let e = sleep::watch(|| agent.going_to_sleep(), || agent.awake());
     die(&e, 1)
 }

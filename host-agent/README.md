@@ -2,7 +2,7 @@
 
 These steps are for Linux. For a host that is a Mac: [README-macos.md](README-macos.md).
 
-The host agent is a small program on each host. It tells your Mac that the host is awake, when the host is about to suspend or hibernate, and which VS Code Server builds are installed. Without it, connection status and wake still work, but a sleeping host shows as "unreachable".
+The host agent is a small program on each host. It tells your Mac that the host is awake, when the host is about to suspend or hibernate, which VS Code Server builds are installed, and the host's vitals: CPU, memory and network. Without it, connection status and wake still work, but a sleeping host shows as "unreachable".
 
 It listens only on the host's Tailscale address, answers only the devices you list, and never acts on anything they send. It changes nothing on the host. It only holds back a suspend for a moment, 2 seconds at most, so that the message gets out.
 
@@ -59,6 +59,7 @@ sudo nano /etc/pilotlight/host-agent.conf
 |---|---|
 | `listen` | The host's Tailscale address, from `tailscale ip -4` on the host, and a port: `100.64.0.3:7778` |
 | `allow` | Your Mac's Tailscale address, from the Tailscale menu on the Mac. One line for each device |
+| `vitals_every` | Optional: how often your Mac gets the vitals, in seconds, from 1 to 60. The default is 5 |
 
 ## 4. Open the port in the firewall
 
@@ -119,6 +120,15 @@ cargo run --bin pilotlight -- vscode laptop
 - **Dev Containers are "unknown" on most Docker hosts.** Docker keeps its volumes where only root can read them. This is normal, and everything else works. With rootless Docker or Podman, the agent can read them.
 - It looks only in the default folders. Builds in a folder from `remote.SSH.serverInstallPath`, or in a moved Docker or Podman storage folder, do not show up.
 - It sees only the builds of the account that it runs as. Use the account that you connect with.
+
+## Vitals
+
+The main window shows the host's CPU, memory and network while the agent is connected. `pilotlight agent laptop`, as in step 6, prints the same.
+
+- The agent reads them only while a Mac is connected.
+- "Used" memory is everything that is not "available" in `free`.
+- Network shows the interface of the default route, and Tailscale's interface. Do not add them up: Tailscale's traffic passes through both. If all traffic goes through an exit node, only Tailscale's may show.
+- Totals count from the start of the interface, usually the start of the host.
 
 ## Change or update it
 

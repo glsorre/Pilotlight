@@ -1,11 +1,12 @@
-//! The host agent: tells the listed Macs that its host is awake, when it goes to sleep, and which
-//! VS Code Server builds it has.
+//! The host agent: tells the listed Macs that its host is awake, when it goes to sleep, which
+//! VS Code Server builds it has, and its vitals.
 //! One JSON message per line, from the agent to the Mac only.
 
-use crate::config::{read, unknown_key, Access};
+use crate::config::{read, set_once, unknown_key, Access};
 use crate::server_builds::{EditorBuilds, Folders};
 use crate::settings::HostSettings;
 use crate::status::{limited, resolve};
+use crate::vitals::{Vitals, VitalsSection, FIRST_READ};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv6Addr, Shutdown, TcpListener, TcpStream};
@@ -27,10 +28,11 @@ const HELLO_LIMIT: Duration = Duration::from_secs(3);
 const READ_BUILDS: Duration = Duration::from_secs(30);
 /// How often the agent looks, during a sleep, whether a waiting Mac has given up.
 const LOOK_FOR_GONE: Duration = Duration::from_secs(1);
+const DEFAULT_VITALS_EVERY: Duration = Duration::from_secs(5);
 const MAX_CONNECTIONS: usize = 8;
 const MAX_MESSAGE: u64 = 64 * 1024;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Message {
     /// Always first.
@@ -42,6 +44,10 @@ pub enum Message {
     ServerBuilds {
         editors: Vec<EditorBuilds>,
     },
+    /// Soon after the hello, and then as often as the agent's config says.
+    Vitals {
+        sections: Vec<VitalsSection>,
+    },
     /// The host is about to suspend or hibernate. Always last.
     Sleep,
     /// From a newer agent.
@@ -49,13 +55,37 @@ pub enum Message {
     Unknown,
 }
 
-/// The agent's hand-edited file has only the `listen` and `allow` lines.
-pub fn load_config(path: &str) -> Result<Access, String> {
+/// The agent's hand-edited file.
+#[derive(Debug)]
+pub struct AgentConfig {
+    pub access: Access,
+    /// How often connected Macs get the vitals.
+    pub vitals_every: Duration,
+}
+
+pub fn load_config(path: &str) -> Result<AgentConfig, String> {
     parse_config(&read(path)?).map_err(|e| format!("{path}: {e}"))
 }
 
-fn parse_config(text: &str) -> Result<Access, String> {
-    Access::parse(text, |key, _| Err(unknown_key(key)))
+fn parse_config(text: &str) -> Result<AgentConfig, String> {
+    let mut vitals_every = None;
+    let access = Access::parse(text, |key, value| match key {
+        ["vitals_every"] => set_once(&mut vitals_every, parse_seconds(value)?),
+        key => Err(unknown_key(key)),
+    })?;
+    Ok(AgentConfig {
+        access,
+        vitals_every: vitals_every.unwrap_or(DEFAULT_VITALS_EVERY),
+    })
+}
+
+fn parse_seconds(value: &str) -> Result<Duration, String> {
+    match value.parse() {
+        Ok(n @ 1..=60) => Ok(Duration::from_secs(n)),
+        _ => Err(format!(
+            "{value:?} must be a number of seconds from 1 to 60"
+        )),
+    }
 }
 
 #[derive(Default)]
@@ -64,6 +94,8 @@ pub struct Agent {
     changed: Condvar,
     /// None = does not report server builds.
     folders: Option<Folders>,
+    /// None = does not report vitals.
+    vitals_every: Option<Duration>,
 }
 
 #[derive(Default)]
@@ -73,18 +105,31 @@ struct State {
     connections: usize,
     /// Connections that got the hello, so they must get the notice too.
     greeted: usize,
+    /// The latest ones, and how many there were before. None while nobody needs them.
+    vitals: Option<(u64, Vec<VitalsSection>)>,
+}
+
+impl State {
+    fn needs_vitals(&self) -> bool {
+        self.greeted > 0 && !self.sleeping
+    }
 }
 
 impl Agent {
-    pub fn new(folders: Folders) -> Agent {
+    pub fn new(folders: Folders, vitals_every: Duration) -> Agent {
         Agent {
             folders: Some(folders),
+            vitals_every: Some(vitals_every),
             ..Default::default()
         }
     }
 
     /// Answers for as long as the program runs. `listener` is bound to the config's address.
     pub fn serve(self: &Arc<Agent>, listener: &TcpListener, allow: &[IpAddr]) {
+        if let Some(every) = self.vitals_every {
+            let agent = self.clone();
+            std::thread::spawn(move || agent.read_vitals(every));
+        }
         for stream in listener.incoming() {
             let Ok(stream) = stream else { continue };
             let Ok(peer) = stream.peer_addr().map(|a| a.ip()) else {
@@ -132,6 +177,38 @@ impl Agent {
         self.changed.notify_all();
     }
 
+    /// Reads the vitals for all connected Macs, and only while there are any. On its own thread, so
+    /// that a slow read delays neither the heartbeat nor the sleep notice.
+    fn read_vitals(&self, every: Duration) {
+        let mut number = 0;
+        loop {
+            let idle = self
+                .changed
+                .wait_while(self.lock(), |s| !s.needs_vitals())
+                .unwrap();
+            drop(idle);
+            // Started again after each pause: usage and speed must not cover the pause.
+            let mut vitals = Vitals::start();
+            let mut pause = FIRST_READ;
+            loop {
+                let wait = self
+                    .changed
+                    .wait_timeout_while(self.lock(), pause, |s| s.needs_vitals());
+                let (mut state, _) = wait.unwrap();
+                if !state.needs_vitals() {
+                    state.vitals = None;
+                    break;
+                }
+                drop(state);
+                let sections = vitals.read();
+                number += 1;
+                self.lock().vitals = Some((number, sections));
+                self.changed.notify_all();
+                pause = every;
+            }
+        }
+    }
+
     /// One connection, from the hello to its end. Returns the reason for the log.
     fn talk(&self, stream: &TcpStream) -> &'static str {
         let _ = stream.set_write_timeout(Some(RECEIPT_LIMIT));
@@ -149,6 +226,8 @@ impl Agent {
         }
         state.greeted += 1;
         drop(state);
+        // The first Mac starts the reading of the vitals.
+        self.changed.notify_all();
 
         let end = self.talk_to_greeted(stream);
 
@@ -158,23 +237,37 @@ impl Agent {
     }
 
     fn talk_to_greeted(&self, stream: &TcpStream) -> &'static str {
-        let mut next = Message::Hello { protocol: PROTOCOL };
+        let mut messages = vec![Message::Hello { protocol: PROTOCOL }];
         let mut builds = self.folders.as_ref().map(BuildsReader::new);
+        messages.extend(builds.as_mut().and_then(|b| b.news(Instant::now())));
+        let mut heartbeat = Instant::now() + HEARTBEAT;
+        let mut told = 0;
         loop {
-            let news = builds.as_mut().and_then(|b| b.news(Instant::now()));
-            for message in std::iter::once(next).chain(news) {
+            for message in messages.drain(..) {
                 if send(stream, &message).is_err() {
                     return "disconnected";
                 }
             }
-            let state = self.lock();
+            let left = heartbeat.saturating_duration_since(Instant::now());
+            let is_new = |s: &State| s.vitals.as_ref().is_some_and(|(number, _)| *number > told);
             let wait = self
                 .changed
-                .wait_timeout_while(state, HEARTBEAT, |s| !s.sleeping);
-            if wait.unwrap().0.sleeping {
+                .wait_timeout_while(self.lock(), left, |s| !s.sleeping && !is_new(s));
+            let (state, _) = wait.unwrap();
+            if state.sleeping {
                 break;
             }
-            next = Message::Heartbeat;
+            if let Some((number, sections)) = state.vitals.clone().filter(|(n, _)| *n > told) {
+                told = number;
+                messages.push(Message::Vitals { sections });
+            }
+            drop(state);
+            let now = Instant::now();
+            if now >= heartbeat {
+                heartbeat = now + HEARTBEAT;
+                messages.push(Message::Heartbeat);
+                messages.extend(builds.as_mut().and_then(|b| b.news(now)));
+            }
         }
         if send(stream, &Message::Sleep).is_ok() && closes(stream) {
             "has the sleep notice"
@@ -508,6 +601,11 @@ mod tests {
             ("allow = 100.64.0.2", "", "allow"),
             ("allow = 100.64.0.2", "allow = 192.168.1.3", "line 2"),
             (
+                "allow = 100.64.0.2",
+                "allow = 100.64.0.2\nvitals_every = 0",
+                "line 3: \"0\" must be",
+            ),
+            (
                 "allow",
                 "host laptop",
                 "line 2: unknown key \"host laptop\"",
@@ -515,6 +613,20 @@ mod tests {
         ] {
             let e = parse_config(&good.replace(from, to)).unwrap_err();
             assert!(e.contains(expected), "{expected}: {e}");
+        }
+    }
+
+    #[test]
+    fn the_config_can_say_how_often_the_vitals_come() {
+        let every = |line: &str| {
+            let text = format!("listen = 100.64.0.1:7778\nallow = 100.64.0.2\n{line}");
+            parse_config(&text).map(|c| c.vitals_every.as_secs())
+        };
+        assert_eq!(every(""), Ok(5));
+        assert_eq!(every("vitals_every = 1"), Ok(1));
+        assert_eq!(every("vitals_every = 60"), Ok(60));
+        for bad in ["61", "-1", "2.5", "5s", ""] {
+            assert!(every(&format!("vitals_every = {bad}")).is_err(), "{bad}");
         }
     }
 
@@ -623,13 +735,48 @@ mod tests {
     fn a_mac_gets_the_server_builds_after_the_hello() {
         let dir = TestDir::new();
         let build = format!("home/.vscode-server/cli/servers/Stable-{A}");
-        let (_, address) = start_agent(Agent::new(host(&dir, &[&build])), ME);
+        let agent = Agent::new(host(&dir, &[&build]), DEFAULT_VITALS_EVERY);
+        let (_, address) = start_agent(agent, ME);
         let editors = server_builds(&address).unwrap();
         assert_eq!(editors[0].editor, "stable");
         assert_eq!(editors[0].ssh, Builds::Known(vec![A.into()]));
         let (messages, _) = mac(&address);
         assert_eq!(messages.recv().unwrap(), HELLO);
         assert_eq!(messages.recv().unwrap(), Message::ServerBuilds { editors });
+    }
+
+    #[test]
+    fn vitals_come_only_while_a_mac_is_connected_and_the_host_is_awake() {
+        let agent = Agent {
+            vitals_every: Some(Duration::from_millis(50)),
+            ..Default::default()
+        };
+        let (agent, address) = start_agent(agent, ME);
+        let is_vitals =
+            |m: &Message| matches!(m, Message::Vitals { sections } if !sections.is_empty());
+        let wait_for_none = || {
+            let end = Instant::now() + SILENCE;
+            while agent.lock().vitals.is_some() {
+                assert!(Instant::now() < end, "still reads the vitals");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        let stream = TcpStream::connect(&address).unwrap();
+        let mut first = BufReader::new(stream);
+        assert_eq!(next_message(&mut first).unwrap(), Some(HELLO));
+        for _ in 0..2 {
+            assert!(is_vitals(&next_message(&mut first).unwrap().unwrap()));
+        }
+        drop(first);
+        wait_for_none();
+
+        let (messages, end) = mac(&address);
+        assert_eq!(messages.recv().unwrap(), HELLO);
+        assert!(is_vitals(&messages.recv_timeout(SILENCE).unwrap()));
+        agent.going_to_sleep();
+        assert_eq!(end.join().unwrap(), End::Sleep);
+        wait_for_none();
+        assert_eq!(messages.iter().last(), Some(Message::Sleep));
     }
 
     #[test]
@@ -697,7 +844,7 @@ mod tests {
     #[test]
     fn skips_what_a_newer_agent_adds() {
         let text = r#"{"type":"hello","protocol":1,"name":"x"}
-{"type":"vitals","cpu":{"load":[1,2]}}
+{"type":"weather","rain":{"today":[1,2]}}
 {"type":"heartbeat","n":1}
 {"type":"sleep","kind":"hibernate"}
 "#;

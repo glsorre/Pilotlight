@@ -182,6 +182,88 @@ struct PanelView: View {
     }
 }
 
+/// How the Mac reaches the host, and what can be done about it.
+struct HostHeader: View {
+    let host: HostSettings
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let status = model.statuses[host.id]
+        Section {
+            VStack(alignment: .leading, spacing: 6) {
+                Label(status.label, systemImage: status.symbol).font(.title2)
+                Group {
+                    if let status { Text(status.explanation) }
+                    // While the host does not answer, its agent cannot either.
+                    if status?.path.answers == true, let agent = model.agents[host.id] { Text(agent) }
+                    ForEach(model.vsCodeLines(for: host), id: \.self) { Text($0) }
+                }
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            if model.wakes[host.id] != nil || status?.path.answers == false { WakeView(host: host) }
+        }
+    }
+}
+
+/// What the host agent reports. It does not know what the sections are about.
+struct VitalsView: View {
+    let sections: [VitalsSection]
+
+    var body: some View {
+        if sections.isEmpty {
+            Section("Vitals") {
+                Text("Update the host agent to see vitals").foregroundStyle(.secondary)
+            }
+        }
+        ForEach(sections, id: \.title) { section in
+            Section(section.title) {
+                switch section.content {
+                case .unavailable(let reason):
+                    Text("Not available: \(reason)").foregroundStyle(.secondary).textSelection(.enabled)
+                case .readings(let readings):
+                    ForEach(readings, id: \.label) { VitalsRow(reading: $0) }
+                }
+            }
+        }
+    }
+}
+
+struct VitalsRow: View {
+    let reading: VitalsReading
+
+    var body: some View {
+        if case .percents(let all) = reading.value {
+            LabeledContent(reading.label) { Bars(percents: all) }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(reading.label)
+                .accessibilityValue(vitalsText(value: reading.value) ?? "")
+        } else if let text = vitalsText(value: reading.value) {
+            LabeledContent(reading.label) { Text(text).monospacedDigit().textSelection(.enabled) }
+        }
+    }
+}
+
+/// One small bar for each value, from 0 to 100 percent.
+struct Bars: View {
+    let percents: [Double]
+    private let height = 24.0
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(percents.indices, id: \.self) { i in
+                ZStack(alignment: .bottom) {
+                    Rectangle().fill(.quaternary)
+                    Rectangle().fill(.tint).frame(height: height * min(max(percents[i] / 100, 0), 1))
+                }
+                .frame(minWidth: 1, maxWidth: 10)
+            }
+        }
+        .frame(height: height)
+    }
+}
+
 struct MainView: View {
     static let windowID = "main"
     @Environment(AppModel.self) private var model
@@ -201,21 +283,14 @@ struct MainView: View {
             .navigationSplitViewColumnWidth(min: 160, ideal: 200)
         } detail: {
             if let host = selected {
-                let status = model.statuses[host.id]
-                ContentUnavailableView {
-                    Label(status.label, systemImage: status.symbol)
-                } description: {
-                    Text(status?.explanation ?? "").textSelection(.enabled)
+                Form {
+                    HostHeader(host: host)
                     // While the host does not answer, its agent cannot either.
-                    if status?.path.answers == true, let agent = model.agents[host.id] {
-                        Text(agent).textSelection(.enabled)
+                    if model.statuses[host.id]?.path.answers == true, let vitals = model.vitals[host.id] {
+                        VitalsView(sections: vitals)
                     }
-                    ForEach(model.vsCodeLines(for: host), id: \.self) { line in
-                        Text(line).textSelection(.enabled)
-                    }
-                } actions: {
-                    WakeView(host: host).frame(maxWidth: 400)
                 }
+                .formStyle(.grouped)
                 .navigationTitle(host.name)
                 .safeAreaInset(edge: .bottom) {
                     VStack(alignment: .leading, spacing: 8) {
@@ -239,7 +314,7 @@ struct MainView: View {
                 }
             }
         }
-        .frame(minWidth: 520, minHeight: 300)
+        .frame(minWidth: 560, minHeight: 420)
         // The Dock icon shows only while this window is open.
         .onAppear {
             selection = selection ?? model.primaryHost?.id

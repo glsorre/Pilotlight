@@ -193,6 +193,27 @@ For the cases with an update: set `update.mode` to `manual` and keep an older VS
 | Set it, press Cancel, then come home | no notification | not tested |
 | Notifications not allowed | a message to allow them, and no reminder | not tested |
 
+## Vitals (issue #10)
+
+`pilotlight --config pilotlight.json agent <host>` prints the vitals, and the app's main window shows them. Compare while the host is busy with something, such as a build. Small differences are normal.
+
+| Case | Expected | Result |
+|---|---|---|
+| Linux, CPU | usage and cores as in `top` (press 1), load as in `uptime` | not tested |
+| Linux, memory | as in `free -h`: "Used" is total minus available | works, reported by Giuseppe (20 December 2026) |
+| Linux, network, during a download limited to 5 MB/s | about that speed on the default interface | works, reported by Giuseppe (20 December 2026). Exact speed not recorded |
+| Linux, network totals | as in `ip -s link` | shown, but not compared |
+| Linux, through Tailscale | "Tailscale" counts the same traffic separately | its own values show (20 December 2026), but they were not compared during traffic |
+| `vitals_every = 1` | new values every second | not tested |
+| The Mac runs the agent for itself, with its own address as `listen` and `allow` | it can connect to itself | works, reported by Giuseppe (20 December 2026) |
+| Mac, memory | "Used" is close to "Memory Used" in Activity Monitor | works, reported by Giuseppe (20 December 2026). Numbers not recorded |
+| Mac, CPU and network | as in Activity Monitor | not tested |
+| Suspend the host | vitals disappear, and come back after the wake | works, reported by Giuseppe (20 December 2026), with the app's Wake button |
+| Stop the host agent | vitals disappear | not tested |
+| Older host agent | "Update the host agent to see vitals", after about 5 s | not tested |
+| App from before this change, new host agent | "Host agent: connected", "Asleep" and the server lines work as before | not tested |
+| Main window, host with many cores | one bar for each core, all readable | 24 bars, readable (screenshot, 20 December 2026). The host was idle, so the bars were empty: bars under load not recorded |
+
 ## Sandbox (issue #2)
 
 Command: `spike/sandbox-check/run.sh`.
