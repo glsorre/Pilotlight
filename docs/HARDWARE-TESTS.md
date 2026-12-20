@@ -539,7 +539,7 @@ On the Linux host, with rootless Podman and the dev container of this repository
 | The same through SSH, with Podman cut off from D-Bus | "Permission denied" on the `cgroup.procs` of the container, from `crun`. An SSH login is outside the user's systemd, which manages the cgroup of a rootless container |
 | The same through SSH, with the user's D-Bus | the five mise tasks |
 
-Not tested yet: a run, a log and a stop of a task in the dev container, and a Claude Code session there, through the app.
+Not tested on Linux by hand: a run, a log and a stop of a task in the dev container, and a Claude Code session there. Through the app on the Mac, see below.
 
 ### On the Mac
 
@@ -567,19 +567,19 @@ Prepare, with the app built from this change:
 
 | Case | How | Expected | Result |
 |---|---|---|---|
-| List | select the host, open `~/pilotlight-test/web` under "Tasks" | `npm: build`, with its command | not tested |
-| Where it runs | look at the line of `~/pilotlight-test/web`, then press Run on `build` | the line shows a box and "dev container" with the name of the container, also while folded. The question says "in its dev container" with that name. A session in the container shows the same under its state | not tested |
-| Run in the container | Run `build`, then Log after it ended | the log ends with `node` and the id of the container, not the host's name. `ls ~/.local/state/pilotlight/tasks` on the host does not list it | not tested |
-| Notification | Run `build`, close the main window | "succeeded after 1 min" | not tested |
-| Stop | Run `build`, then Stop | it asks first, then stops. `docker exec <container> pgrep -f pilotlight` finds nothing | not tested |
-| Tools of features | a task that needs a program which a dev container feature puts on the PATH, such as `nvm` or `mise` | it runs. Pilotlight uses `sh -l` in the container, not VS Code's `remoteEnv` or its probe of the user's shell | not tested |
-| Claude Code session | look under "Coding agent sessions" | `pilotlight-test` shows with "dev container" and the container's name, and Stop works as on the host | not tested |
-| Container stopped | `docker stop <container>`, then Refresh | under "Tasks", "its dev container is stopped" with "Start dev container". No task runs on the host | not tested |
-| Start | press "Start dev container", then Refresh | the container runs, and `build` shows again with Run | not tested |
-| No container | `docker rm -f <container>`, then Refresh | "Pilotlight never creates one", no Run, and `docker ps -a` shows no new container | not tested |
-| Docker stopped | `sudo systemctl stop docker.service`, then Refresh | the same reason, and Docker stays stopped | not tested |
-| Podman | the same with Podman's Dev Containers setting | as with Docker | not tested |
-| Phone hotspot | Run and Log | as at home | not tested |
+| List | select the host, open `~/pilotlight-test/web` under "Tasks" | `npm: build`, with its command | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+| Where it runs | look at the line of `~/pilotlight-test/web`, then press Run on `build` | the line shows a box and "dev container" with the name of the container, also while folded. The question says "in its dev container" with that name. A session in the container shows the same under its state | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+| Run in the container | Run `build`, then Log after it ended | the log ends with `node` and the id of the container, not the host's name. `ls ~/.local/state/pilotlight/tasks` on the host does not list it | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+| Notification | Run `build`, close the main window | "succeeded after 1 min" | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+| Stop | Run `build`, then Stop | it asks first, then stops. `docker exec <container> pgrep -f pilotlight` finds nothing | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+| Tools of features | a task that needs a program which a dev container feature puts on the PATH, such as `nvm` or `mise` | it runs. Pilotlight uses `sh -l` in the container, not VS Code's `remoteEnv` or its probe of the user's shell | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+| Claude Code session | look under "Coding agent sessions" | `pilotlight-test` shows with "dev container" and the container's name, and Stop works as on the host | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+| Container stopped | `docker stop <container>`, then Refresh | under "Tasks", "its dev container is stopped" with "Start dev container". No task runs on the host | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+| Start | press "Start dev container", then Refresh | the container runs, and `build` shows again with Run | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+| No container | `docker rm -f <container>`, then Refresh | "Pilotlight never creates one", no Run, and `docker ps -a` shows no new container | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+| Docker stopped | `sudo systemctl stop docker.service`, then Refresh | the same reason, and Docker stays stopped | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+| Podman | the same with Podman's Dev Containers setting | as with Docker | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
+| Phone hotspot | Run and Log | as at home | works, reported by Giuseppe (20 December 2026) for the issue as a whole. Details of this case not recorded |
 
 Not done: a task that runs in a dev container whose project folder was later removed from Settings does not show, so it cannot be stopped from Pilotlight. A Mac as the host is not tested, see issue #19.
 
