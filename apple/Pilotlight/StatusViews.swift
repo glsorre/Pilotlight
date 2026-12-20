@@ -1062,6 +1062,10 @@ struct QuickActionsView: View {
                     FoldMark(isOpen: isOpen).frame(width: 20)
                     Text(all.first?.group ?? "").fontWeight(.medium)
                     Text("\(all.count)").foregroundStyle(.secondary).monospacedDigit()
+                    // Its tasks run there, not on the host.
+                    if let place = all.first?.place {
+                        PlaceMark(place: place).padding(.leading, 4)
+                    }
                 }
                 .contentShape(Rectangle())
             }
@@ -1094,6 +1098,8 @@ struct QuickActionsView: View {
                             .foregroundStyle(item.tone == .quiet ? .secondary : .primary)
                     }
                     if !item.detail.isEmpty { Text(item.detail).foregroundStyle(.secondary) }
+                    // In a group, its line already says so.
+                    if item.group == nil, let place = item.place { PlaceMark(place: place) }
                 }
                 .font(.callout)
                 // The question shows all of it, and so does the pointer.
@@ -1131,6 +1137,20 @@ struct QuickActionsView: View {
         }
         .help("\(action.label) \(action.title)")
         .accessibilityLabel("\(action.label) \(action.title)")
+    }
+}
+
+/// Where quick actions run when that is not the host itself, such as a dev container.
+struct PlaceMark: View {
+    let place: String
+
+    var body: some View {
+        Label(place, systemImage: "shippingbox")
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .help("Runs in the \(place), not on the host itself")
     }
 }
 

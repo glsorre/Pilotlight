@@ -47,6 +47,9 @@ pub struct QuickActionItem {
     pub command: Option<String>,
     /// For the user: items with the same one belong together. The app folds those that do not run.
     pub group: Option<String>,
+    /// For the user: where it runs, if that is not the host itself, such as "dev container web".
+    /// Items of one group have the same one.
+    pub place: Option<String>,
     /// It runs now. The app shows the others after it, and less prominently.
     pub is_active: bool,
     pub actions: Vec<QuickAction>,

@@ -99,6 +99,7 @@ impl Plugin for CodingAgents {
                     detail: String::new(),
                     command: None,
                     group: None,
+                    place: None,
                     is_active: false,
                     actions: vec![],
                 };
@@ -137,6 +138,7 @@ impl Plugin for CodingAgents {
                 detail: String::new(),
                 command: None,
                 group: None,
+                place: None,
                 is_active: false,
                 actions: vec![],
             });
@@ -266,17 +268,21 @@ fn item(
     let details = [
         Some(agent.into()),
         session.kind.map(Into::into),
-        place.map(|(_, name)| format!("dev container {}", plain(name))),
         Some(folder).filter(|f| !f.is_empty()),
         age,
     ];
+    let place = place.map(|(_, name)| format!("dev container {}", plain(name)));
+    let on = match &place {
+        Some(place) => format!("{host}, in its {place}"),
+        None => host.into(),
+    };
     let stop = || QuickAction {
         section: CodingAgents.title().into(),
         item: id.clone(),
         label: STOP.into(),
         title: name.clone(),
         question: Some(format!(
-            "Stop the {agent} session {name} on {host}? Its conversation is kept."
+            "Stop the {agent} session {name} on {on}? Its conversation is kept."
         )),
         command: None,
     };
@@ -288,6 +294,7 @@ fn item(
         detail: details.into_iter().flatten().collect::<Vec<_>>().join(", "),
         command: None,
         group: None,
+        place,
         is_active: session.is_active,
         actions: can_stop.then(stop).into_iter().collect(),
         id,
@@ -476,15 +483,18 @@ mod tests {
             ),
             row(
                 "web 7c5dcf5e",
-                &format!(
-                    "idle, Claude Code, background, dev container web_dev, /workspaces/web, {tail}"
-                ),
+                &format!("idle, Claude Code, background, /workspaces/web, {tail}"),
                 true,
             ),
         ];
         assert_eq!(rows(&output), expected);
         let items = CodingAgents.items(&output, "laptop").unwrap();
         assert_eq!(items[1].id, format!("Claude Code/7c5dcf5e@{tag}"));
+        let places: Vec<_> = items.iter().map(|i| i.place.as_deref()).collect();
+        assert_eq!(places, [None, Some("dev container web_dev")]);
+        let question = "Stop the Claude Code session web 7c5dcf5e on laptop, in its dev container \
+                        web_dev? Its conversation is kept.";
+        assert_eq!(items[1].actions[0].question.as_deref(), Some(question));
         let stop = CodingAgents.script(&items[1].actions[0]).unwrap();
         assert!(
             stop.contains(&format!("exec --user 'vscode' '{ID}' sh -c")),

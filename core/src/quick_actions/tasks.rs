@@ -119,6 +119,7 @@ impl Plugin for Tasks {
                     label: run.label.clone(),
                     task: Err("no longer in this project".into()),
                     place: place_of(key).and_then(|(_, place)| place),
+                    place_name: None,
                     can_start: false,
                 };
                 items.push(item(&found, Some(run), listing.now, host));
@@ -133,23 +134,27 @@ impl Plugin for Tasks {
     /// The tasks of the projects in running dev containers, read there.
     fn list_inside(&self, output: &str) -> Option<String> {
         let listing = read(output);
-        let mut projects: Vec<(&Container, Vec<(String, &str)>)> = Vec::new();
+        let mut projects: Vec<(&DevContainer, Vec<(String, &str)>)> = Vec::new();
         for &project in &listing.in_dev_containers {
-            let Inside::Runs(container, inner) = inside(project, &listing.dev_containers) else {
+            let Inside::Runs(dev, inner) = inside(project, &listing.dev_containers) else {
                 continue;
             };
             let shown = (inner, project.folder);
-            match projects.iter_mut().find(|(c, _)| *c == container) {
+            match projects
+                .iter_mut()
+                .find(|(d, _)| d.container == dev.container)
+            {
                 Some((_, list)) => list.push(shown),
-                None => projects.push((container, vec![shown])),
+                None => projects.push((dev, vec![shown])),
             }
         }
-        let scripts = projects.iter().map(|(container, list)| {
+        let scripts = projects.iter().map(|(dev, list)| {
             let calls = list
                 .iter()
                 .map(|(inner, shown)| format!("project {} {}", quote(inner), quote(shown)));
             let calls = calls.collect::<Vec<_>>().join("\n");
-            container.list_in("", &format!("{}\n{calls}", list_functions(false)))
+            let script = format!("{}\n{calls}", list_functions(false));
+            dev.container.list_in(&dev.name, &script)
         });
         let script: String = scripts.collect();
         (!script.is_empty()).then_some(script)
@@ -318,6 +323,8 @@ struct Found<'a> {
     task: Result<(&'a str, Task), String>,
     /// The dev container where the task runs. None = on the host.
     place: Option<Container>,
+    /// Of the container in `place`, for the user, if it is known.
+    place_name: Option<String>,
     /// The row offers to start `place`.
     can_start: bool,
 }
@@ -361,7 +368,7 @@ fn read(output: &str) -> Listing<'_> {
     let (mut folder, mut real_folder, mut shown) = ("", "", None);
     let (mut runs, mut found) = (HashMap::new(), Vec::new());
     let (mut in_dev_containers, mut dev_containers) = (Vec::new(), Vec::new());
-    let (mut place, mut answered) = (None, HashSet::new());
+    let (mut place, mut place_name, mut answered) = (None, "", HashSet::new());
     // By tag: why a dev container did not answer, for the user.
     let mut failures = HashMap::new();
     // The groups, in the order of the project folders.
@@ -374,8 +381,9 @@ fn read(output: &str) -> Listing<'_> {
             ["program", name] => programs.push(name),
             ["containers"] => dev_containers = containers::dev_containers(&text),
             // Only a container prints this, and what follows is from there.
-            [ANSWER, tag, _] => {
+            [ANSWER, tag, name] => {
                 place = Container::from_tag(tag);
+                place_name = name;
                 programs.clear();
             }
             [ANSWERED] => {
@@ -430,6 +438,7 @@ fn read(output: &str) -> Listing<'_> {
                             label: format!("{}: {}", task.tool, plain_text(&task.name)),
                             task: Ok((folder, task)),
                             place: place.clone(),
+                            place_name: place.as_ref().map(|_| place_name.to_string()),
                             can_start: false,
                         }
                     })),
@@ -439,6 +448,7 @@ fn read(output: &str) -> Listing<'_> {
                         label: runner.name().into(),
                         task: Err(e),
                         place: None,
+                        place_name: None,
                         can_start: false,
                     }),
                 }
@@ -448,22 +458,24 @@ fn read(output: &str) -> Listing<'_> {
     }
     // A row for each project whose tasks cannot be read in its dev container.
     for &project in &in_dev_containers {
-        let (start, reason) = match inside(project, &dev_containers) {
-            Inside::Runs(container, _) if answered.contains(&container.tag()) => continue,
-            Inside::Runs(container, _) => match failures.get(&container.tag()) {
-                Some(why) => (None, format!("{NO_ANSWER}: {why}")),
-                None => (None, NO_ANSWER.into()),
+        let (dev, can_start, reason) = match inside(project, &dev_containers) {
+            Inside::Runs(dev, _) if answered.contains(&dev.container.tag()) => continue,
+            Inside::Runs(dev, _) => match failures.get(&dev.container.tag()) {
+                Some(why) => (Some(dev), false, format!("{NO_ANSWER}: {why}")),
+                None => (Some(dev), false, NO_ANSWER.into()),
             },
-            Inside::Stopped(container) => (Some(container.clone()), DEV_CONTAINER_STOPPED.into()),
-            Inside::Unavailable(why) => (None, why.into()),
+            Inside::Stopped(dev) => (Some(dev), true, DEV_CONTAINER_STOPPED.into()),
+            Inside::Unavailable(why) => (None, false, why.into()),
         };
+        let place = dev.map(|d| d.container.clone());
         found.push(Found {
-            id: in_item(&key("dev container", project.real, ""), start.as_ref()),
+            id: in_item(&key("dev container", project.real, ""), place.as_ref()),
             group: project_folders::short(project.folder, home),
             label: "Dev container".into(),
             task: Err(reason),
-            can_start: start.is_some(),
-            place: start,
+            can_start,
+            place_name: dev.map(|d| d.name.clone()),
+            place,
         });
     }
     found.sort_by_key(|f| {
@@ -496,8 +508,8 @@ const UNKNOWN_USER: &str =
 /// Where the tasks of a project with a dev container are.
 enum Inside<'a> {
     /// With the folder of the project in it.
-    Runs(&'a Container, String),
-    Stopped(&'a Container),
+    Runs(&'a DevContainer, String),
+    Stopped(&'a DevContainer),
     /// The reason, for the user.
     Unavailable(&'static str),
 }
@@ -534,7 +546,7 @@ fn inside<'a>(project: DevProject, all: &'a [DevContainer]) -> Inside<'a> {
     let (running, stopped): (Vec<_>, Vec<_>) = own.partition(|c| c.is_running);
     let Some(dev) = running.first() else {
         return match stopped.first() {
-            Some(dev) => Inside::Stopped(&dev.container),
+            Some(dev) => Inside::Stopped(dev),
             None => Inside::Unavailable(NO_DEV_CONTAINER),
         };
     };
@@ -556,7 +568,7 @@ fn inside<'a>(project: DevProject, all: &'a [DevContainer]) -> Inside<'a> {
         .filter_map(inside_mount)
         .max_by_key(|m| m.0)
     {
-        Some((_, folder)) => Inside::Runs(&dev.container, folder),
+        Some((_, folder)) => Inside::Runs(dev, folder),
         None => Inside::Unavailable(NOT_MOUNTED),
     }
 }
@@ -608,6 +620,18 @@ fn item(found: &Found, last: Option<&LastRun>, now: u64, host: &str) -> QuickAct
     };
     let project = found.group.rsplit('/').next().unwrap_or_default();
     let title = format!("{} in {project}", found.label);
+    let place = found
+        .place
+        .as_ref()
+        .map(|_| match found.place_name.as_deref() {
+            Some(name) if !name.is_empty() => format!("dev container {name}"),
+            _ => "dev container".to_string(),
+        });
+    // Where it runs, also in each question.
+    let on = match &place {
+        Some(place) => format!("{host}, in its {place}"),
+        None => host.into(),
+    };
     let action = |label: &str, question: Option<String>, command| QuickAction {
         section: Tasks.title().into(),
         item: found.id.clone(),
@@ -634,15 +658,15 @@ fn item(found: &Found, last: Option<&LastRun>, now: u64, host: &str) -> QuickAct
     };
     let mut actions = Vec::new();
     if is_running {
-        let question = format!("Stop {title} on {host}?");
+        let question = format!("Stop {title} on {on}?");
         actions.push(action(STOP, Some(question), None));
     } else if reason.is_none() {
         let question = match last {
             Some(run) if Some(&run.command) == command.as_ref() => None,
             Some(_) => Some(format!(
-                "The command of {title} has changed. Run it on {host}?"
+                "The command of {title} has changed. Run it on {on}?"
             )),
-            None => Some(format!("Run {title} on {host}?")),
+            None => Some(format!("Run {title} on {on}?")),
         };
         actions.push(action(RUN, question, command.clone()));
     }
@@ -672,6 +696,7 @@ fn item(found: &Found, last: Option<&LastRun>, now: u64, host: &str) -> QuickAct
         detail,
         command,
         group: Some(found.group.clone()),
+        place,
         is_active: is_running,
         actions,
     }
@@ -1041,7 +1066,7 @@ mod tests {
         );
         let task = r#"[{"name": "build", "source": "/workspaces/Pilotlight/mise.toml", "run": ["cargo build"], "usage": ""}]"#;
         let second = format!(
-            "\nin dev container\tPodman/{running}/vscode\t\nanswered\nsystem\tLinux\nprogram\tmise\n\
+            "\nin dev container\tPodman/{running}/vscode\trecursing_hugle\nanswered\nsystem\tLinux\nprogram\tmise\n\
              project\t/workspaces/Pilotlight\t/workspaces/Pilotlight\n\
              shown\t/var/home/me/repo/Pilotlight\ntasks\tmise\ttrusted\n {task}\n"
         );
@@ -1055,6 +1080,14 @@ mod tests {
             .collect();
         assert_eq!(rows, [("mise: build", Some("~/repo/Pilotlight"), 1)]);
         assert!(items[0].id.ends_with(&format!("@Podman/{running}/vscode")));
+        // The user sees where it runs, also when asked.
+        let place = "dev container recursing_hugle";
+        assert_eq!(items[0].place.as_deref(), Some(place));
+        let question = format!("Run mise: build in Pilotlight on host, in its {place}?");
+        assert_eq!(
+            items[0].actions[0].question.as_deref(),
+            Some(question.as_str())
+        );
 
         // `podman exec` failed: the row says why.
         let failed = format!(

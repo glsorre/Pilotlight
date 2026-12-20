@@ -568,6 +568,7 @@ Prepare, with the app built from this change:
 | Case | How | Expected | Result |
 |---|---|---|---|
 | List | select the host, open `~/pilotlight-test/web` under "Tasks" | `npm: build`, with its command | not tested |
+| Where it runs | look at the line of `~/pilotlight-test/web`, then press Run on `build` | the line shows a box and "dev container" with the name of the container, also while folded. The question says "in its dev container" with that name. A session in the container shows the same under its state | not tested |
 | Run in the container | Run `build`, then Log after it ended | the log ends with `node` and the id of the container, not the host's name. `ls ~/.local/state/pilotlight/tasks` on the host does not list it | not tested |
 | Notification | Run `build`, close the main window | "succeeded after 1 min" | not tested |
 | Stop | Run `build`, then Stop | it asks first, then stops. `docker exec <container> pgrep -f pilotlight` finds nothing | not tested |

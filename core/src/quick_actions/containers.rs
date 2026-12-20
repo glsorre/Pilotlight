@@ -173,6 +173,7 @@ impl Plugin for Containers {
                 detail: String::new(),
                 command: None,
                 group: None,
+                place: None,
                 is_active: false,
                 actions: vec![],
             };
@@ -301,6 +302,7 @@ fn container(tool: &str, line: &str, host: &str) -> Option<QuickActionItem> {
         detail: details.collect::<Vec<_>>().join(", "),
         command: None,
         group: None,
+        place: None,
         is_active,
         actions,
         id: item,
