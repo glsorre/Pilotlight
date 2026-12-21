@@ -365,9 +365,7 @@ mod tests {
         std::fs::create_dir_all(folder.join("libpod/tmp")).unwrap();
         let process = |id, program: &str| Process {
             id,
-            parent: 1,
             program: program.into(),
-            seconds: 1,
         };
         let processes = [process(7, "dockerd"), process(8, "catatonit")];
         let docker = || linux::docker(folder, &processes);

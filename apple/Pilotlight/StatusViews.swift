@@ -562,7 +562,7 @@ struct SectionTitle: View {
         case "Temperature": "thermometer.medium"
         case "Disk": "internaldrive"
         case "Network": "network"
-        case "Coding agents", "Coding agent sessions": "terminal"
+        case "Coding agent sessions": "terminal"
         case "Containers": "shippingbox"
         case "Tasks": "hammer"
         case "Dev servers": "server.rack"

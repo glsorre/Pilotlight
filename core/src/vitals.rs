@@ -1,7 +1,6 @@
 //! Host vitals: what the host agent reads about its host, as sections that the app shows without
 //! knowing where they come from. To add a source, write a plugin and add it to `PLUGINS`.
 
-mod coding_agents;
 mod containers;
 mod cpu;
 mod disk;
@@ -96,9 +95,13 @@ fn bytes(n: u64) -> String {
     }
 }
 
-/// `program`: its path, or only its name.
-pub(crate) fn is_coding_agent(program: &str) -> bool {
-    coding_agents::is_coding_agent(program)
+/// Sections that the app no longer shows. Hosts update themselves, so older host agents still send
+/// them for a while.
+const RETIRED: &[&str] = &["Coding agents"];
+
+pub(crate) fn without_retired(sections: Vec<VitalsSection>) -> Vec<VitalsSection> {
+    let is_shown = |s: &VitalsSection| !RETIRED.contains(&s.title.as_str());
+    sections.into_iter().filter(is_shown).collect()
 }
 
 pub(crate) fn duration(seconds: u64) -> String {
@@ -152,10 +155,6 @@ const PLUGINS: &[Entry] = &[
     Entry {
         title: "Network",
         start: network::start,
-    },
-    Entry {
-        title: "Coding agents",
-        start: coding_agents::start,
     },
     Entry {
         title: "Containers",
@@ -227,6 +226,17 @@ mod tests {
         let text = serde_json::to_string(&sections).unwrap();
         let back: Vec<VitalsSection> = serde_json::from_str(&text).unwrap();
         assert_eq!(back, sections);
+    }
+
+    #[test]
+    fn a_section_of_an_older_agent_is_not_shown() {
+        let text = r#"[{"title":"CPU","content":{"unavailable":"no"}},
+            {"title":"Coding agents","content":{"unavailable":"no"}}]"#;
+        let sections: Vec<VitalsSection> = serde_json::from_str(text).unwrap();
+        let shown = without_retired(sections);
+        let titles: Vec<_> = shown.iter().map(|s| s.title.as_str()).collect();
+        assert_eq!(titles, ["CPU"]);
+        assert!(PLUGINS.iter().all(|p| !RETIRED.contains(&p.title)));
     }
 
     #[test]

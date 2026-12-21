@@ -37,6 +37,10 @@ impl CodingAgent for ClaudeCode {
         "claude"
     }
 
+    fn folder(&self) -> Option<&'static str> {
+        Some("/claude/versions/")
+    }
+
     fn list(&self) -> String {
         format!("{QUIET} \"$program\" agents --json 2>/dev/null\nprintf '\\nend\\t%s\\n' \"$?\"")
     }
