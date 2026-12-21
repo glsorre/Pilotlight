@@ -662,7 +662,17 @@ On the Mac, with `spike/sandbox-check/launch.sh`: a sandboxed, locally signed ap
 | Terminal.app, user script | `launch.sh terminal-script <id> <user>@<address> '<command>'` | maybe a question whether the app may control Terminal, then a Terminal window with a shell in the container | works: a Terminal window with a shell in the container, reported by Giuseppe (21 December 2026). The first try failed only because the host id was wrong. Whether macOS asked to control Terminal was not recorded |
 | iTerm2, user script | `launch.sh iterm-script <id> <user>@<address> '<command>'` | maybe a question whether the app may control iTerm2, then an iTerm2 window with a shell in the container | works: an iTerm2 window with a shell in the container, reported by Giuseppe (21 December 2026). Whether macOS asked to control iTerm2, and whether an extra window opened, was not recorded |
 | Ghostty | `launch.sh ghostty <id> <user>@<address> '<command>'`, plain and dev container | a Ghostty window with a shell in the container, as the right user and in the right folder | not tested |
-| VS Code, alias | `launch.sh url 'vscode://vscode-remote/ssh-remote+<alias>/<folder>'` | VS Code opens the folder on the host | "Remote SSH works", reported by Giuseppe (21 December 2026). Whether with the alias or the hex `hostName` was not recorded |
-| VS Code, hex `hostName` | the same with `ssh-remote+<hex of {"hostName":"<user>@<address>"}>` | the same, without an alias | not tested |
-| VS Code, dev container | the link from `storage.json`, as `vscode://vscode-remote/dev-container+<hex>@ssh-remote+<alias>/<path>` | VS Code opens the dev container | "works", reported by Giuseppe (21 December 2026). Whether with the alias or the hex `hostName`, and the decoded JSON, were not recorded |
-| VS Code, dev container, hex `hostName` | the same with the hex `hostName` in place of the alias | the same | not tested |
+| VS Code, alias | `launch.sh url 'vscode://vscode-remote/ssh-remote+<alias>/<folder>'` | VS Code opens the folder on the host | works with the alias, reported by Giuseppe (21 December 2026) |
+| VS Code, hex `hostName` | the same with `ssh-remote+<hex of {"hostName":"<user>@<address>"}>` | the same, without an alias | works, reported by Giuseppe (21 December 2026) |
+| VS Code, dev container | the link from `storage.json`, as `vscode://vscode-remote/dev-container+<hex>@ssh-remote+<alias>/<path>` | VS Code opens the dev container | works with the alias, reported by Giuseppe (21 December 2026). The decoded JSON was not recorded |
+| VS Code, dev container, hex `hostName` | the link VS Code saved in `storage.json`, with `ssh-remote+<hex of {"hostName":"<host>","user":"<user>"}>` | VS Code opens the dev container | first try failed: it had `"hostName":"<user>@<host>"` only after the `@`, and the error was not recorded. With `hostName` and `user` as separate keys: "seems to work", reported by Giuseppe (21 December 2026) |
+
+The JSON in a dev container link, as VS Code saved it for a dev container on a Linux host with rootless Podman. Decoded from hex, with placeholders:
+
+```json
+{"hostPath":"<folder on the host>","localDocker":false,
+ "settings":{"host":"unix:///run/user/<uid>/podman/podman.sock"},
+ "configFile":{"$mid":1,"path":"<folder on the host>/.devcontainer/devcontainer.json","scheme":"vscode-fileHost"}}
+```
+
+After the `@`: `ssh-remote+<hex of {"hostName":"<host>","user":"<user>"}>`, or `ssh-remote+<alias>`. Then the folder in the container, here `/workspaces/<name>`. `storage.json` is in `~/Library/Application Support/Code/User/globalStorage/`, and there `+` is written `%2B`.
