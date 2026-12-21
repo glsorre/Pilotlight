@@ -684,8 +684,8 @@ On the Mac, with the app built from this change, a Linux host with rootless Podm
 | Case | How | Expected | Result |
 |---|---|---|---|
 | Buttons | look at the rows | a running container has Terminal; a running dev container also has Open in VS Code; a stopped one has neither | not tested |
-| First time | click Terminal on a plain container | a Save panel in the Application Scripts folder of Pilotlight, with the name `open-in-terminal.sh`. After Save, the terminal opens | not tested |
-| Saved script runs | the same | the script that Pilotlight saved runs, although the sandbox wrote it. If it is quarantined and refused, the message says so | not tested |
+| First time | click Terminal on a plain container | a Save panel in the Application Scripts folder of Pilotlight, with the name `open-in-terminal.sh`. After Save, the terminal opens | works: after the script changed, the Save panel appeared once and then the terminal opened, reported by Giuseppe (21 December 2026) |
+| Saved script runs | the same | the script that Pilotlight saved runs, although the sandbox wrote it. If it is quarantined and refused, the message says so | works: the script that Pilotlight saved runs, reported by Giuseppe (21 December 2026) |
 | Cancel | delete the script, click Terminal, then Cancel | nothing opens, and no message | not tested |
 | Other folder | save the script somewhere else | a message: it must be saved in that folder | not tested |
 | Plain container | Terminal | a shell in the container, as its default user | not tested |
