@@ -1063,26 +1063,32 @@ struct QuickActionsView: View {
     private var title: String {
         guard tab == .overview else { return tab.fullTitle }
         guard let rows = model.panelItems(of: host) else { return "Quick actions" }
-        if rows.contains(where: \.mattersNow) { return "Now" }
-        return model.recentItems(of: host, besides: rows).isEmpty ? "Pinned" : "Last used"
+        return rows.contains(where: \.mattersNow) ? "Now" : "Last used"
     }
 
-    /// As in the menu-bar panel, what matters now and the pinned items. Between them, what the user used
-    /// last, only here.
+    /// As in the menu-bar panel, what matters now and the pinned items. Between them, always, what the
+    /// user used last, only here.
     @ViewBuilder
     private var overview: some View {
         let rows = model.panelItems(of: host) ?? []
         let now = rows.filter(\.mattersNow)
         let pinned = rows.filter { !$0.mattersNow }
         let recent = model.recentItems(of: host, besides: rows)
-        if !now.isEmpty { list(now) }
-        if !recent.isEmpty {
-            if !now.isEmpty { heading("Last used") }
+        if !now.isEmpty {
+            list(now)
+            heading("Last used")
+        }
+        if recent.isEmpty {
+            // Plain, so that the box of the pins below stays the one thing to do.
+            Text("Containers and tasks you use show here.")
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
             list(recent)
         }
         // With all pins under "Now", there is nothing to say.
         if !pinned.isEmpty || host.pinned.isEmpty {
-            if !now.isEmpty || !recent.isEmpty { heading("Pinned") }
+            heading("Pinned")
             if pinned.isEmpty {
                 HStack {
                     Text("Pin a container or a task to keep it here and in the menu bar.")
