@@ -43,13 +43,13 @@ export PATH=$T/bin:$PATH
 
 # A copy of the repository's files with its own key, and a folder instead of GitHub.
 KEYS=$(mktemp -d)
-ssh-keygen -q -t ed25519 -N '' -C test -f $KEYS/key
-ssh-keygen -q -t ed25519 -N '' -C other -f $KEYS/other
+ssh-keygen -q -t ed25519 -N '' -C test -f "$KEYS/key"
+ssh-keygen -q -t ed25519 -N '' -C other -f "$KEYS/other"
 mkdir $T/repo
 cp -r install relay host-agent scripts LICENSE $T/repo/
 sed -i -e "s|^RELEASES=.*|RELEASES=file://$T/releases|" -e "s|^PROTOCOLS=.*|PROTOCOLS='=file'|" \
   -e "s|sleep 10|sleep 3|" \
-  -e "s|^RELEASE_KEY=.*|RELEASE_KEY='$(cut -d' ' -f1,2 $KEYS/key.pub)'|" $T/repo/install/install.sh
+  -e "s|^RELEASE_KEY=.*|RELEASE_KEY='$(cut -d' ' -f1,2 "$KEYS/key.pub")'|" $T/repo/install/install.sh
 install -m 755 target/debug/pilotlight-relay target/debug/pilotlight-host-agent $T/
 
 # release <version> [broken]: both programs, with that version. A broken one stops at once.
@@ -62,7 +62,7 @@ release() {
       echo "exec $T/pilotlight-$component \"\$@\""; } > $T/program
     $T/repo/scripts/package-services.sh $component "$ARCH" $T/program "$out"
   done
-  $T/repo/scripts/sign-services.sh "$1" "$out" $KEYS/key > /dev/null
+  $T/repo/scripts/sign-services.sh "$1" "$out" "$KEYS/key" > /dev/null
   mkdir -p $T/releases/latest
   ln -sfn "$out" $T/releases/latest/download
 }
@@ -74,7 +74,7 @@ has "is not from a release" sh install/install.sh "${RELAY[@]}"
 
 step "a signature with another key"
 release 0.9.1
-ssh-keygen -q -Y sign -f $KEYS/other -n pilotlight-release < $T/releases/latest/download/manifest > $T/sig
+ssh-keygen -q -Y sign -f "$KEYS/other" -n pilotlight-release < $T/releases/latest/download/manifest > $T/sig
 cp $T/sig $T/releases/latest/download/manifest.sig
 has "signature of the release is wrong" installer "${RELAY[@]}"
 release 0.9.1
