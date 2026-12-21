@@ -46,7 +46,7 @@ KEYS=$(mktemp -d)
 ssh-keygen -q -t ed25519 -N '' -C test -f "$KEYS/key"
 ssh-keygen -q -t ed25519 -N '' -C other -f "$KEYS/other"
 mkdir $T/repo
-cp -r install relay host-agent scripts LICENSE $T/repo/
+cp -R install relay host-agent scripts LICENSE $T/repo/
 sed -i -e "s|^RELEASES=.*|RELEASES=file://$T/releases|" -e "s|^PROTOCOLS=.*|PROTOCOLS='=file'|" \
   -e "s|sleep 10|sleep 3|" \
   -e "s|^RELEASE_KEY=.*|RELEASE_KEY='$(cut -d' ' -f1,2 "$KEYS/key.pub")'|" $T/repo/install/install.sh
