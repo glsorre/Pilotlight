@@ -75,12 +75,17 @@ pub fn terminal_script() -> String {
 # Pilotlight runs this to open a terminal in a container. It asks a terminal app to run one command in
 # a new window, and does nothing else. Arguments: the bundle id of the terminal app, and the command.
 [ $# -eq 2 ] || { echo "arguments: <bundle id> <command>" >&2; exit 64; }
+# The terminal app types what it runs, and macOS takes at most 1024 characters on a typed line until
+# the shell has started. So the command goes into a file, which removes itself when it runs.
+file=$(mktemp "${TMPDIR:-/tmp}/pilotlight.XXXXXX") || exit 1
+printf 'rm -f -- "$0"\n%s\n' "$2" > "$file"
+line="/bin/sh '$file'"
 case $1 in
 "#,
     );
     for app in TERMINALS {
         script += &format!(
-            "  {})\n    exec /usr/bin/osascript - \"$2\" <<'EOF'\n{}\nEOF\n    ;;\n",
+            "  {})\n    exec /usr/bin/osascript - \"$line\" <<'EOF'\n{}\nEOF\n    ;;\n",
             app.bundle_id, app.script
         );
     }
@@ -229,6 +234,36 @@ mod tests {
         }
         assert_eq!(terminal_app_name("com.example.other".into()), None);
         assert!(script.ends_with("esac\n"));
+    }
+
+    /// Runs the script with a fake `osascript`: what the terminal would type, then that file.
+    #[test]
+    fn the_terminal_types_a_short_line_however_long_the_command() {
+        let dir = crate::test_dir::TestDir::new();
+        let script = terminal_script().replace("/usr/bin/osascript -", "echo");
+        let command = format!("echo {}", "x".repeat(5000));
+        let out = std::process::Command::new("sh")
+            .args(["-c", &script, "sh", "com.apple.Terminal", &command])
+            .env("TMPDIR", dir.path(""))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let typed = String::from_utf8(out.stdout).unwrap();
+        let typed = typed.trim_end();
+        assert!(
+            typed.starts_with("/bin/sh '") && typed.len() < 200,
+            "{typed}"
+        );
+        let out = std::process::Command::new("sh")
+            .args(["-c", typed])
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap().trim_end(),
+            &command[5..]
+        );
+        let file = typed.trim_start_matches("/bin/sh '").trim_end_matches('\'');
+        assert!(!std::path::Path::new(file).exists(), "{file}");
     }
 
     fn unhex(text: &str) -> String {

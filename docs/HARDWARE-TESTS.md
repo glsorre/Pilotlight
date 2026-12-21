@@ -694,7 +694,8 @@ On the Mac, with the app built from this change, a Linux host with rootless Podm
 | iTerm2 | as default terminal app | an iTerm2 window, and no second empty one | not tested |
 | Not supported | another app as default for `ssh://`, such as Ghostty | a message that names it, and the apps that work | not tested |
 | Stopped meanwhile | stop the container on the host, then at once click Terminal | "… no longer runs." | not tested |
+| Long command | Terminal, with the build of `3621570` | a shell in the container | the ssh command hangs, reported by Giuseppe (21 December 2026). Likely cause: the terminal types the command, several KB, and macOS takes at most 1024 characters on a typed line until the shell has started. Since then the script writes the command to a file and the terminal types only `/bin/sh <file>`: not tested |
 | Exit | `exit` in the shell | the connection ends; the window keeps the shell of the Mac | not tested |
-| VS Code, mesh | Open in VS Code | VS Code opens the dev container, with no alias in `~/.ssh/config` and without `settings.host` in the link | not tested |
+| VS Code, mesh | Open in VS Code | VS Code opens the dev container, with no alias in `~/.ssh/config` and without `settings.host` in the link | "works properly", reported by Giuseppe (21 December 2026) |
 | VS Code, outside | with the SSH route on Outside, Open in VS Code | VS Code connects to the outside address and port | not tested |
 | Panel | the same from the menu-bar panel, with the container pinned | the same | not tested |
