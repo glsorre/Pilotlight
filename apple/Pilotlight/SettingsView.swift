@@ -6,6 +6,9 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @State private var draft = AppSettings(tailscale: nil, hosts: [], primaryHost: nil, relay: nil)
     @State private var saveError: String?
+    @State private var tab = SettingsTab.hosts
+    /// The host that a host page asked for, until the Hosts tab has selected it.
+    @State private var askedHost: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -18,11 +21,19 @@ struct SettingsView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding()
             }
-            TabView {
-                HostsTab(draft: $draft).tabItem { Label("Hosts", systemImage: "desktopcomputer") }
-                RelayTab(draft: $draft).tabItem { Label("Relay", systemImage: "antenna.radiowaves.left.and.right") }
-                KeyTab(key: model.publicKey).tabItem { Label("SSH Key", systemImage: "key") }
-                GeneralTab(draft: $draft).tabItem { Label("General", systemImage: "gearshape") }
+            TabView(selection: $tab) {
+                HostsTab(draft: $draft, askedHost: $askedHost)
+                    .tabItem { Label("Hosts", systemImage: "desktopcomputer") }
+                    .tag(SettingsTab.hosts)
+                RelayTab(draft: $draft)
+                    .tabItem { Label("Relay", systemImage: "antenna.radiowaves.left.and.right") }
+                    .tag(SettingsTab.relay)
+                KeyTab(key: model.publicKey)
+                    .tabItem { Label("SSH Key", systemImage: "key") }
+                    .tag(SettingsTab.key)
+                GeneralTab(draft: $draft)
+                    .tabItem { Label("General", systemImage: "gearshape") }
+                    .tag(SettingsTab.general)
             }
             Divider()
             HStack(spacing: 8) {
@@ -49,6 +60,13 @@ struct SettingsView: View {
         .onAppear {
             revert()
             NSApp.activate(ignoringOtherApps: true)
+        }
+        // The Settings button of a host page: that host, also when this window is open already.
+        .onChange(of: model.settingsHost, initial: true) { _, id in
+            guard let id else { return }
+            tab = .hosts
+            askedHost = id
+            model.settingsHost = nil
         }
         // The main window and the panel change the SSH route and the pins: saving this draft must not
         // undo that.
@@ -78,8 +96,13 @@ struct SettingsView: View {
     }
 }
 
+private enum SettingsTab: Hashable {
+    case hosts, relay, key, general
+}
+
 private struct HostsTab: View {
     @Binding var draft: AppSettings
+    @Binding var askedHost: String?
     @Environment(AppModel.self) private var model
     @State private var selection: String?
 
@@ -122,7 +145,12 @@ private struct HostsTab: View {
                 ContentUnavailableView("Select or add a host", systemImage: "desktopcomputer")
             }
         }
-        .onAppear { selection = selection ?? draft.hosts.first?.id }
+        .onAppear { selection = askedHost ?? selection ?? draft.hosts.first?.id }
+        .onChange(of: askedHost, initial: true) { _, id in
+            guard let id else { return }
+            selection = id
+            askedHost = nil
+        }
     }
 
     private func barButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {

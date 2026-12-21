@@ -434,7 +434,10 @@ struct HostHeader: View {
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
-                Button { openWindow(id: SettingsView.windowID) } label: {
+                Button {
+                    model.settingsHost = host.id
+                    openWindow(id: SettingsView.windowID)
+                } label: {
                     Label("Settings", systemImage: "gearshape")
                 }
                 .controlSize(.large)

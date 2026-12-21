@@ -66,6 +66,8 @@ final class AppModel {
     private(set) var routeErrors: [String: String] = [:]
     /// By host id: why a pin could not be saved.
     private(set) var pinErrors: [String: String] = [:]
+    /// Id of the host whose settings to show, set by its page before it opens Settings. Settings clears it.
+    var settingsHost: String?
     /// By host id: what quick actions offer, as read. No entry = not read yet, or no SSH route.
     private var readActions: [String: [QuickActionSection]] = [:]
     /// `readActions` without the buttons that Settings turned off.
