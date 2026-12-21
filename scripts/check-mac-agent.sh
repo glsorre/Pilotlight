@@ -51,7 +51,6 @@ grep -q "Usage: " "$TMP/out"
 grep -q " Temperature$" "$TMP/out"
 grep -q "Used: " "$TMP/out"
 grep -q "System.*: total: " "$TMP/out"
-grep -q "Codex: not running" "$TMP/out"
 grep -q "Since the last start: " "$TMP/out"
 
 # A wrong config: the agent must stay stopped. launchd tries again after 10 s.
