@@ -267,7 +267,8 @@ private struct VitalsGlance: View {
     let summaries: [VitalsSummary]
     let graphs: [VitalsGraph]
 
-    private static let main = ["CPU", "Memory", "Disk", "Network"]
+    /// The GPU shows even at 0 %, if the host has one.
+    private static let main = ["CPU", "Memory", "GPU", "Disk", "Network"]
 
     var body: some View {
         let shown = summaries.filter { summary in
@@ -313,8 +314,12 @@ private struct VitalsGlance: View {
     }
 
     /// A host can have many disks and networks. One that is almost full always shows.
+    /// Each GPU shows its usage, and its memory only when it is almost full.
     private func lines(of summary: VitalsSummary) -> [VitalsLine] {
-        summary.lines.enumerated().filter { $0.offset < 2 || $0.element.isAlmostFull }.map(\.element)
+        if summary.title == "GPU" {
+            return summary.lines.filter { !$0.label.hasSuffix(": Memory") || $0.isAlmostFull }
+        }
+        return summary.lines.enumerated().filter { $0.offset < 2 || $0.element.isAlmostFull }.map(\.element)
     }
 
     private func graph(of line: VitalsLine, in summary: VitalsSummary) -> VitalsGraph? {
