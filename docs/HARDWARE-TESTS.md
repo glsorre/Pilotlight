@@ -838,3 +838,12 @@ This changes two rows of the VS Code update timing tests: with VS Code and Insid
 | Cursor, up to date | the newest Cursor, away | no warning, and no "update check failed" line | not tested |
 | Older host agent | a host agent from before this change, with Cursor chosen | "Cursor Server: unknown: update the host agent" | not tested |
 | Insiders | Editor: VS Code Insiders, Open in VS Code Insiders on a dev container | Insiders opens the dev container | not tested |
+
+## Host vitals without coding agents (issue #69)
+
+| Case | How | Expected | Result |
+|---|---|---|---|
+| New host agent | install this build on the Linux host, open the host page | the vitals have no "Coding agents" section. The Agents tab is as before | not tested |
+| Older host agent | keep the previous release on a host, open the host page with this app | no "Coding agents" section either, and no error | not tested |
+| Dev servers | let Claude Code start a dev server in a project | a row for the server, none for Claude Code, as before | not tested |
+| Containers | start and stop Docker on the Linux host | the "Containers" vitals follow, as before | not tested |

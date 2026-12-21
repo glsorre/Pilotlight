@@ -13,7 +13,7 @@ It runs entirely on your own devices and your [Tailscale](https://tailscale.com)
 - **Connection status:** how your Mac reaches each host right now: home LAN, Tailscale direct or relayed, another VPN, or the internet. It also shows if the host is asleep or unreachable.
 - **Wake-on-LAN, also when you are away:** at home, the Mac wakes the host itself. Away, a small relay on your home LAN does it. You get a notification when the host is up.
 - **VS Code update timing:** whether the host already has the server that your editor needs, for Remote SSH and Dev Containers. It works with VS Code, VS Code Insiders and Cursor: choose yours in Settings. Away from home, it warns you before an update and can remind you when you are back.
-- **Host vitals:** CPU, memory, GPU, temperature, disk, network, uptime, containers and coding agents.
+- **Host vitals:** CPU, memory, GPU, temperature, disk, network, uptime and containers.
 - **Quick actions, without opening VS Code:**
   - start, stop and restart containers, read their last log lines, and open a terminal or a dev container in them
   - see what your Claude Code and Codex sessions are doing, and which ones wait for you

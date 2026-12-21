@@ -5,6 +5,7 @@
 //! Hard rule: their arguments never leave the host, because they can contain secrets. The scripts
 //! report only a short name.
 
+use super::coding_agents::is_coding_agent;
 use super::containers::{self, in_item, in_place, Container, ANSWER, ANSWERED};
 use super::notebooks::SERVERS;
 use super::tasks::{
@@ -16,7 +17,7 @@ use super::{
     QuickActionTone, ACCOUNT,
 };
 use crate::settings::HostSettings;
-use crate::vitals::{duration, is_coding_agent, problem};
+use crate::vitals::{duration, problem};
 use std::collections::BTreeSet;
 
 const STOP: &str = "Stop";
