@@ -668,7 +668,29 @@ On the Mac, in the main window. The layout was written without a Mac.
 | Small window | the smallest size of the window, in light and dark | no text is cut off or overlaps | tested, reported by Giuseppe (20 December 2026) for the list as a whole. Result of this case not recorded |
 | VoiceOver | move through the page | each vitals row is read with its value, each button with its container | tested, reported by Giuseppe (20 December 2026) for the list as a whole. Result of this case not recorded |
 
+## Host page: tabs
+
+"works on the mac", reported by Giuseppe (21 December 2026) for the feature as a whole. The single cases were not recorded, so the rows below stay as they are.
+
+On the Mac, in the main window. The layout was written without a Mac.
+
+| Case | How | Expected | Result |
+|---|---|---|---|
+| Tabs | click each tab, then ⌘1 to ⌘5 | Overview, Containers, Agents, Projects and Vitals. The number is how many run. After a restart of the app, the last tab opens | not tested |
+| Overview | compare it with the menu-bar panel | the same items: "Now" with waiting coding agents and running tasks, then "Pinned" in the order of the pins | not tested |
+| Nothing pinned | unpin all | a line about pins, and a button that opens Containers | not tested |
+| Marks | an unhealthy container, and a coding agent that waits | red on Containers, orange on Agents | not tested |
+| Buttons | look at the rows of each tab | Start, Stop or Run with a label, Log and Terminal as icons in one column, the others and Pin behind "…". A pinned item has a small pin after its name | not tested |
+| Groups | unfold a stack, go to another tab and back | it is still unfolded | not tested |
+| Vitals | click the vitals on Overview | the Vitals tab opens, with all values of `pilotlight agent <host>` | not tested |
+| Almost full | a host with a disk at 90 % or more | orange on Overview too | not tested |
+| Small window | the smallest size of the window, in light and dark | the tabs lose their symbols, the vitals are below the quick actions, and no text is cut off or overlaps | not tested |
+| No SSH | a host without an SSH address in Settings | no tabs: the state and the vitals | not tested |
+| VoiceOver | move through the page | each tab says its name, what runs and whether it is selected; each button names its item | not tested |
+
 ## Host page: keeps its content while a host is checked again
+
+"works on the mac", reported by Giuseppe (21 December 2026) for the change as a whole. The single cases were not recorded, so the rows below stay as they are.
 
 On the Mac, with the main window open on a host with a host agent, SSH and containers.
 
@@ -763,7 +785,7 @@ On the Mac, with the app built from the change that added them. Each new app nee
 
 ## Quick actions: containers by Compose stack (issue #61)
 
-"works on the host", reported by Giuseppe (21 December 2026) for the feature as a whole. The container tool, its version and the single cases were not recorded, so the rows below stay as they are.
+"works on the host", reported by Giuseppe (21 December 2026) for the feature as a whole. The container tool, its version and the single cases were not recorded, so the rows below stay as they are. The same for folding a whole stack, on the Mac: "works on the mac" (21 December 2026).
 
 With the app built from this change, and a Linux host with Docker or rootless Podman. A test stack, in an empty folder on the host: `printf 'services:\n  a:\n    image: alpine\n    command: sleep 600\n  b:\n    image: alpine\n    command: sleep 600\n' > compose.yaml`, then `docker compose -p pilotlight-test up -d` or `podman-compose -p pilotlight-test up -d`. To remove it: the same with `down`.
 
