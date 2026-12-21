@@ -4,6 +4,7 @@
 
 mod claude_code;
 mod codex;
+mod grok_build;
 mod opencode;
 
 use super::containers::{self, in_item, in_place, place_of, Container, DevContainer, ANSWER};
@@ -41,8 +42,12 @@ trait CodingAgent: Sync {
     }
 }
 
-const CODING_AGENTS: &[&dyn CodingAgent] =
-    &[&claude_code::ClaudeCode, &codex::Codex, &opencode::Opencode];
+const CODING_AGENTS: &[&dyn CodingAgent] = &[
+    &claude_code::ClaudeCode,
+    &codex::Codex,
+    &opencode::Opencode,
+    &grok_build::GrokBuild,
+];
 
 /// Its own process, known by the name or the folder of its program, never by its command line.
 /// `program`: a path, or only a name.
@@ -528,6 +533,8 @@ mod tests {
             "/opt/homebrew/bin/codex",
             "/home/me/.opencode/bin/opencode",
             "/usr/lib/node_modules/@opencode/cli/bin/opencode.exe",
+            "grok",
+            "/home/me/.grok/downloads/grok-linux-x86_64",
         ] {
             assert!(is_coding_agent(program), "{program}");
         }
@@ -648,7 +655,7 @@ mod tests {
         let none = CodingAgents.items("now\t1\n", "laptop").unwrap_err();
         assert_eq!(
             none,
-            "Claude Code, Codex and opencode: not found on this host"
+            "Claude Code, Codex, opencode and Grok Build: not found on this host"
         );
     }
 
@@ -1041,6 +1048,37 @@ esac"#;
             let start = std::time::Instant::now();
             assert!(matches!(answer(), QuickActionResult::Unknown(_)));
             assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+        }
+
+        #[test]
+        fn grok_build_is_read_from_its_file_and_never_run() {
+            let dir = host();
+            std::fs::create_dir_all(dir.path(".grok/bin")).unwrap();
+            dir.script(".grok/bin/grok", r#"echo "grok $*" >> "$HOME/calls""#);
+            let mut open = Command::new("sleep").arg("60").spawn().unwrap();
+            let file = format!(
+                r#"[{{"session_id": "019b4a6e-7a1c-7b5e-9f00-1a2b3c4d5e6f", "pid": {}, "cwd": "/a",
+                   "opened_at": "2026-12-21T10:00:00Z"}},
+                  {{"session_id": "019b4a6e-0000-7000-8000-000000000000", "pid": 999999999, "cwd": "/b",
+                   "opened_at": "2026-12-20T10:00:00Z"}}]"#,
+                open.id()
+            );
+            std::fs::write(dir.path(".grok/active_sessions.json"), file).unwrap();
+            let (_, output) = run(&dir, &CodingAgents.list(&HostSettings::default()).unwrap());
+            open.kill().unwrap();
+            open.wait().unwrap();
+            let items = CodingAgents.items(&output, "laptop").unwrap();
+            let grok: Vec<_> = items
+                .iter()
+                .filter(|i| i.id.starts_with("Grok Build"))
+                .collect();
+            assert_eq!(grok.len(), 1, "{items:?}");
+            assert_eq!(
+                (grok[0].label.as_str(), grok[0].state.as_str()),
+                ("a 4d5e6f", "open, state unknown")
+            );
+            assert!(grok[0].actions.is_empty());
+            assert!(!calls(&dir).contains("grok"));
         }
 
         #[test]

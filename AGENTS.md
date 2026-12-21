@@ -49,7 +49,7 @@ Starts after the core prototype works.
 2. **Host vitals.** CPU, memory, network, disk, GPU, temperature, uptime and containers, reported by the host agent. Coding agents are no longer in the vitals: #69. The design is in #10.
 3. **Quick actions** on the host, for use with VS Code closed. They run over SSH, not through the host agent, which stays read-only. The list, the rules and the order of the steps are in #12:
    - **Containers:** start, stop, restart, last log lines; open a terminal, and open a dev container in an editor. The user picks the terminal app and the editor in Settings, or turns them off. The design is in #56. They are grouped by Compose stack, only for display: #61.
-   - **Coding agents:** the state of each Claude Code, Codex, opencode and Grok Build session, and what it waits for; stop background sessions of Claude Code; approve once or deny a permission request of opencode and Codex. pi is left out. The design is in #69.
+   - **Coding agents:** the state of each Claude Code, Codex, opencode and Grok Build session, and what it waits for; stop background sessions of Claude Code; approve once or deny a permission request of opencode. pi is left out, and Codex gets no Approve: reading its requests would change the thread. The design is in #69.
    - **Tasks:** run and stop the builds and dev servers that a project defines itself, in mise, `package.json` or `tasks.json`.
    - **Dev servers:** see what listens on a port from inside a project folder, whoever started it, and stop it. The design is in #58.
    - **Notebooks:** see, start and stop Jupyter servers.

@@ -866,3 +866,16 @@ Tested only against opencode's source (2.6.6) and a fake `opencode` in the unit 
 | Away | the same Approve over Tailscale | as at home | not tested |
 | Dev container | the same in a dev container with opencode | the row says "dev container" and its name | not tested |
 | Dev servers | with opencode's background server running | no row for it under dev servers | not tested |
+
+## Quick actions: Grok Build (issue #69)
+
+Tested only against Grok Build's source and a fake `grok` in the unit tests. On the Linux host, install it for the SSH account with `curl -fsSL https://x.ai/cli/install.sh | bash`. Pilotlight never runs `grok`: it only reads `~/.grok/active_sessions.json`.
+
+| Case | How | Expected | Result |
+|---|---|---|---|
+| Open | start `grok` in a project | a row "open, state unknown" with the folder and a short id, never the title, and no buttons | not tested |
+| Two | start a second one in another project | two rows | not tested |
+| Closed | quit one with `/exit` | its row goes at the next refresh | not tested |
+| Crashed | `kill -9` one | its row goes too, although the file still lists it | not tested |
+| Never run | on the host, `ls -l ~/.grok` before and after a refresh in Pilotlight | no new files from a run of `grok` | not tested |
+| Dev servers | with a session open | no row for Grok Build under dev servers | not tested |
