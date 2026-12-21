@@ -6,12 +6,14 @@
 #   launch.sh ghostty  <host id> <user@address> <command>   Ghostty, with -e
 #   launch.sh terminal-file   <host id> <user@address> <command>   Terminal.app, .terminal file
 #   launch.sh terminal-script <host id> <user@address> <command>   Terminal.app, user script
+#   launch.sh iterm-script    <host id> <user@address> <command>   iTerm2, user script
 #   launch.sh url <link>                                    any link, e.g. vscode://...
-# <host id> is the host's id in Pilotlight's settings. The terminal logs in with Pilotlight's own key
-# and known hosts, then runs <command> on the host with a terminal, e.g. 'docker exec -it NAME sh'.
+# <host id> is the host's id in Pilotlight's settings.json, not shown in Settings. The terminal logs in
+# with Pilotlight's own key and known hosts, then runs <command> on the host with a terminal, e.g.
+# 'docker exec -it NAME sh'.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-usage() { sed -n '3,11p' "$0"; exit 64; }
+usage() { sed -n '3,13p' "$0"; exit 64; }
 [ $# -ge 1 ] || usage
 
 # The folder of the real, sandboxed Pilotlight.
@@ -43,15 +45,16 @@ case $1 in
     line=$(ssh_line "$2" "$3" "$4")
     echo "command: $line"
     run_sandboxed launch terminal-file "$line" ;;
-  terminal-script)
+  terminal-script|iterm-script)
     [ $# -eq 4 ] || usage
+    [ "$1" = terminal-script ] && target=Terminal || target=iTerm
     line=$(ssh_line "$2" "$3" "$4")
     echo "command: $line"
-    # As the user would save it for Pilotlight. macOS may ask once whether it may control Terminal.
+    # As the user would save it for Pilotlight. macOS may ask once whether it may control the app.
     scripts="$HOME/Library/Application Scripts/studio.flatlock.pilotlight.sandboxcheck"
     mkdir -p "$scripts"
     install -m 755 "$here/open-in-terminal.sh" "$scripts/open-in-terminal.sh"
-    run_sandboxed launch user-script open-in-terminal.sh "$line" ;;
+    run_sandboxed launch user-script open-in-terminal.sh "$target" "$line" ;;
   url) [ $# -eq 2 ] || usage; run_sandboxed launch url "$2" ;;
   *) usage ;;
 esac

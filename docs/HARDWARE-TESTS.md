@@ -658,10 +658,11 @@ On the Mac, with `spike/sandbox-check/launch.sh`: a sandboxed, locally signed ap
 | Default terminal | `launch.sh default` | the path of the app for `ssh://` links | not tested |
 | Terminal.app, `.command` file | `launch.sh terminal <id> <user>@<address> '<tool> exec -it <container> sh'` | a Terminal window with a shell in the container | fails: "pilotlight-test.command is damaged and cannot be opened", reported by Giuseppe (21 December 2026). The quarantine flag was not recorded |
 | Quarantine | the `quarantine` line of the `terminal` and `terminal-file` steps | whether the sandboxed app can clear the flag | not tested |
-| Terminal.app, `.terminal` file | `launch.sh terminal-file <id> <user>@<address> '<command>'` | a Terminal window with a shell in the container | not tested |
-| Terminal.app, user script | `launch.sh terminal-script <id> <user>@<address> '<command>'` | maybe a question whether the app may control Terminal, then a Terminal window with a shell in the container | not tested |
+| Terminal.app, `.terminal` file | `launch.sh terminal-file <id> <user>@<address> '<command>'` | a Terminal window with a shell in the container | fails, reported by Giuseppe (21 December 2026). What it showed was not recorded |
+| Terminal.app, user script | `launch.sh terminal-script <id> <user>@<address> '<command>'` | maybe a question whether the app may control Terminal, then a Terminal window with a shell in the container | works: a Terminal window with a shell in the container, reported by Giuseppe (21 December 2026). The first try failed only because the host id was wrong. Whether macOS asked to control Terminal was not recorded |
+| iTerm2, user script | `launch.sh iterm-script <id> <user>@<address> '<command>'` | maybe a question whether the app may control iTerm2, then an iTerm2 window with a shell in the container | not tested |
 | Ghostty | `launch.sh ghostty <id> <user>@<address> '<command>'`, plain and dev container | a Ghostty window with a shell in the container, as the right user and in the right folder | not tested |
-| VS Code, alias | `launch.sh url 'vscode://vscode-remote/ssh-remote+<alias>/<folder>'` | VS Code opens the folder on the host | not tested |
+| VS Code, alias | `launch.sh url 'vscode://vscode-remote/ssh-remote+<alias>/<folder>'` | VS Code opens the folder on the host | "Remote SSH works", reported by Giuseppe (21 December 2026). Whether with the alias or the hex `hostName` was not recorded |
 | VS Code, hex `hostName` | the same with `ssh-remote+<hex of {"hostName":"<user>@<address>"}>` | the same, without an alias | not tested |
 | VS Code, dev container | the link from `storage.json`, as `vscode://vscode-remote/dev-container+<hex>@ssh-remote+<alias>/<path>` | VS Code opens the dev container | not tested |
 | VS Code, dev container, hex `hostName` | the same with the hex `hostName` in place of the alias | the same | not tested |

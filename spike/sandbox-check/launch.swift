@@ -44,7 +44,7 @@ func launch(_ a: [String]) {
         }
         report("write the .terminal file", true, file.path)
         openFile(file, with: "/System/Applications/Utilities/Terminal.app")
-    case "user-script" where a.count == 3:
+    case "user-script" where a.count >= 2:
         // A script the user put in the app's Application Scripts folder runs outside the sandbox.
         let folder = try? FileManager.default.url(for: .applicationScriptsDirectory, in: .userDomainMask,
                                                   appropriateFor: nil, create: false)
@@ -55,7 +55,7 @@ func launch(_ a: [String]) {
         do { task = try NSUserUnixTask(url: script) } catch {
             return report("find \(script.path)", false, "\(error)")
         }
-        waitFor("run \(a[1])") { done in task.execute(withArguments: [a[2]]) { e in done(e) } }
+        waitFor("run \(a[1])") { done in task.execute(withArguments: Array(a.dropFirst(2))) { e in done(e) } }
     case "url" where a.count == 2:
         guard let url = URL(string: a[1]) else { return report("open the link", false, "not a URL") }
         waitFor("open \(url.scheme ?? "") link") { done in
