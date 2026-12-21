@@ -13,13 +13,16 @@ use super::{
 use crate::settings::HostSettings;
 use crate::vitals::{duration, problem};
 
-/// A coding agent. To support another one, add it to `CODING_AGENTS`. The vitals have a list of
-/// the same name, for the host agent: change both. The scripts are for `sh`, and
+/// A coding agent. To support another one, add it to `CODING_AGENTS`. The scripts are for `sh`, and
 /// `$program` is its command-line program.
 trait CodingAgent: Sync {
     /// For the user. Each is different.
     fn name(&self) -> &'static str;
     fn program(&self) -> &'static str;
+    /// In the path of its program, if the file itself is named after the version.
+    fn folder(&self) -> Option<&'static str> {
+        None
+    }
     /// Prints the sessions. Starts no server of the coding agent.
     fn list(&self) -> String;
     /// Reads the output of `list`. The error is for the user, and never contains that output.
@@ -29,6 +32,15 @@ trait CodingAgent: Sync {
 }
 
 const CODING_AGENTS: &[&dyn CodingAgent] = &[&claude_code::ClaudeCode, &codex::Codex];
+
+/// Its own process, known by the name or the folder of its program, never by its command line.
+/// `program`: a path, or only a name.
+pub(crate) fn is_coding_agent(program: &str) -> bool {
+    let name = program.rsplit('/').next();
+    CODING_AGENTS.iter().any(|agent| {
+        name == Some(agent.program()) || agent.folder().is_some_and(|f| program.contains(f))
+    })
+}
 
 struct Session {
     id: String,
@@ -352,6 +364,24 @@ mod tests {
 
     fn row(label: &str, detail: &str, can_stop: bool) -> (String, String, bool) {
         (label.into(), detail.into(), can_stop)
+    }
+
+    #[test]
+    fn knows_the_programs_of_coding_agents() {
+        for program in [
+            "claude",
+            "/Users/me/.local/share/claude/versions/2.1.0",
+            "/opt/homebrew/bin/codex",
+        ] {
+            assert!(is_coding_agent(program), "{program}");
+        }
+        for program in [
+            "/Applications/Claude.app/Contents/MacOS/Claude",
+            "claude-helper",
+            "node",
+        ] {
+            assert!(!is_coding_agent(program), "{program}");
+        }
     }
 
     #[test]

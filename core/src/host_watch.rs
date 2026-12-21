@@ -6,7 +6,7 @@ use crate::host_agent::{agent_address, follow, greet, sleep_is_over, End, Messag
 use crate::server_builds::EditorBuilds;
 use crate::settings::HostSettings;
 use crate::status::{check_host, CheckListener, Path, Status};
-use crate::vitals::VitalsSection;
+use crate::vitals::{without_retired, VitalsSection};
 use crate::CoreError;
 use std::net::{Shutdown, TcpStream};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -115,7 +115,7 @@ impl HostWatch {
                 Message::Vitals { sections } => {
                     has_vitals = true;
                     drop(state);
-                    listener.on_vitals(sections.clone());
+                    listener.on_vitals(without_retired(sections.clone()));
                 }
                 // The builds come before the first heartbeat, and so do the vitals, unless reading
                 // them is slow. Then the next message corrects it.
