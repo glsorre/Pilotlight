@@ -1,0 +1,73 @@
+name: Release the relay and the host agent
+
+# "v*" tags are for TestFlight: see release.yml.
+on:
+  push:
+    tags: ["services-v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Compare the tag with the version in core/Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' core/Cargo.toml)
+          if [ "$GITHUB_REF_NAME" != "services-v$version" ]; then
+            echo "the tag is $GITHUB_REF_NAME, but the version is $version" >&2
+            exit 1
+          fi
+      - name: Install the cross compiler
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/pip" install cargo-zigbuild==0.25.1 ziglang==0.17.1
+          echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
+          rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl armv7-unknown-linux-musleabihf
+      - run: >
+          cargo zigbuild --locked --release --bin pilotlight-relay --bin pilotlight-host-agent
+          --target x86_64-unknown-linux-musl --target aarch64-unknown-linux-musl
+          --target armv7-unknown-linux-musleabihf
+      - name: Pack
+        run: |
+          pack() { scripts/package-services.sh "$1" "$2" "target/$3/release/pilotlight-$1" dist; }
+          pack relay x86_64 x86_64-unknown-linux-musl
+          pack relay aarch64 aarch64-unknown-linux-musl
+          pack relay armv7 armv7-unknown-linux-musleabihf
+          pack host-agent x86_64 x86_64-unknown-linux-musl
+          pack host-agent aarch64 aarch64-unknown-linux-musl
+      - uses: actions/upload-artifact@v7
+        with:
+          name: archives
+          path: dist
+          if-no-files-found: error
+
+  # Waits for Giuseppe's approval. Only this job can read the key.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: services-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: archives
+          path: dist
+      # The key file goes away with the runner.
+      - name: Sign
+        env:
+          SIGNING_KEY: ${{ secrets.SERVICES_SIGNING_KEY }}
+        run: |
+          (umask 077 && printf '%s\n' "$SIGNING_KEY" > "$RUNNER_TEMP/key")
+          scripts/sign-services.sh "${GITHUB_REF_NAME#services-v}" dist "$RUNNER_TEMP/key"
+      # Every device takes the latest release, so it becomes visible only with all its files.
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --latest --generate-notes
+          --title "Relay and host agent ${GITHUB_REF_NAME#services-v}"
