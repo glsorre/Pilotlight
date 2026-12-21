@@ -1,46 +1,48 @@
 # Pilotlight
 
-A native Mac app: Rust core, SwiftUI front end, joined by [UniFFI](https://mozilla.github.io/uniffi-rs/).
+**See, wake and manage your remote dev machine from the Mac menu bar.**
 
-- `core/`: Rust logic. Mark a function with `#[uniffi::export]` and Swift can call it.
-- `apple/`: SwiftUI app. `project.yml` (XcodeGen) makes the Xcode project.
-- `relay/`: [how to set up the relay](relay/README.md), which wakes hosts while the Mac is away.
-- `host-agent/`: how to set up the host agent [on Linux](host-agent/README.md) and [on a Mac](host-agent/README-macos.md), which tells the Mac when a host goes to sleep and which VS Code Server builds it has.
-- `install/`: the script that installs and updates the relay and the host agent on Linux, and its systemd timer.
-- `scripts/build-apple.sh`: builds Rust + Swift bindings into `apple/Generated` (macOS only).
+Pilotlight is for developers who work on a Mac but code on a more powerful Linux or macOS machine at home, over VS Code Remote. It shows whether that machine is reachable, wakes it when it sleeps, and warns you before a VS Code update costs you a long download on the road.
 
-## Install the relay and the host agent
+It runs entirely on your own devices and your [Tailscale](https://tailscale.com) network. No account, no cloud server, no tracking.
 
-On Linux with systemd and Tailscale. Both start with the device and update themselves once a day.
+> **Early version.** There is no ready-made app to download yet: you build it yourself. Some features are not tested on every kind of device. [HARDWARE-TESTS.md](docs/HARDWARE-TESTS.md) lists what was seen working.
 
-On an always-on device on the home LAN, to wake hosts while the Mac is away:
+## What it does
 
-```sh
-curl -fsSL https://github.com/glsorre/Pilotlight/releases/latest/download/install.sh | sh -s -- relay
-```
+- **Connection status:** how your Mac reaches each host right now: home LAN, Tailscale direct or relayed, another VPN, or the internet. It also shows if the host is asleep or unreachable.
+- **Wake-on-LAN, also when you are away:** at home, the Mac wakes the host itself. Away, a small relay on your home LAN does it. You get a notification when the host is up.
+- **VS Code update timing:** whether the host already has the VS Code Server that your Mac needs, for Remote SSH and Dev Containers. Away from home, it warns you before an update and can remind you when you are back.
+- **Host vitals:** CPU, memory, GPU, temperature, disk, network, uptime, containers and coding agents.
+- **Quick actions, without opening VS Code:**
+  - start, stop and restart containers, read their last log lines, and open a terminal or a dev container in them
+  - see what your Claude Code and Codex sessions are doing, and which ones wait for you
+  - run the tasks of your projects, from mise, `package.json` or `tasks.json`
+  - see and stop dev servers and Jupyter servers
 
-On each host:
+## How it works
 
-```sh
-curl -fsSL https://github.com/glsorre/Pilotlight/releases/latest/download/install.sh | sh -s -- host-agent
-```
+| Part | Runs on | What it does |
+|---|---|---|
+| **Mac app** | your Mac | The menu-bar app |
+| **Host agent** | each home machine | Reports its state. Read-only |
+| **Relay** | an always-on Linux device at home, such as a Raspberry Pi | Wakes your hosts while you are away |
 
-All steps, and how to remove them: [relay](relay/README.md), [host agent](host-agent/README.md). For a host that is a Mac: [host agent on a Mac](host-agent/README-macos.md).
+The host agent and the relay are optional. Without the host agent, there are no vitals and no VS Code server check, and a sleeping host shows as "unreachable". Without the relay, you can wake hosts only from home.
 
-## Work on Linux
+## What you need
 
-Open the folder in the devcontainer (VS Code: "Reopen in Container"; with podman, set `dev.containers.dockerPath` to `podman`).
+- A Mac with Apple silicon and macOS 14 or later.
+- One or more hosts with Linux or macOS, on one home LAN.
+- Tailscale on the Mac, the hosts and the relay.
+- For wake: Wake-on-LAN turned on in each host. A MacBook used as a host may wake only on AC power.
+- For quick actions: SSH access to the host.
 
-```sh
-cargo test
-cargo clippy --all-targets
-# Check that the Swift bindings generate (needs the .so from cargo build):
-cargo build
-cargo run -p pilotlight-core --features cli --bin uniffi-bindgen -- \
-  generate --library target/debug/libpilotlight_core.so --language swift --out-dir /tmp/bindings
-```
+## Get started
 
-## Build on a Mac
+### 1. Build the Mac app
+
+You need Xcode, [Rust](https://rustup.rs) and [Homebrew](https://brew.sh). In a copy of this repository:
 
 ```sh
 brew install xcodegen
@@ -49,60 +51,44 @@ xcodegen --spec apple/project.yml
 open apple/Pilotlight.xcodeproj
 ```
 
-## CI
+In Xcode, choose your team under **Signing & Capabilities**, then run the app. Add your hosts in its Settings.
 
-- `ci.yml`: Rust checks on Linux, and `install.sh` under systemd; on macOS, an unsigned app build and the host agent as a service. The macOS job is off for now. No secrets.
-- `release.yml`: on a `v*` tag (or run by hand), signs and uploads to App Store Connect. The build then shows up in TestFlight.
-- `release-services.yml`: on a `services-v*` tag, builds, signs and publishes the relay and the host agent on GitHub Releases. Every device with automatic updates installs it within about a day.
+### 2. Install the host agent
 
-### Setup for TestFlight releases (once)
+On each Linux host:
 
-1. App Store Connect: create the app with bundle ID `studio.flatlock.pilotlight`.
-2. App Store Connect → Users and Access → Integrations → Keys: create a key with the **Admin** role (cloud-managed signing needs it). Download the `.p8` (only possible once).
-3. GitHub → Settings → Secrets and variables → Actions:
+```sh
+curl -fsSL https://github.com/glsorre/Pilotlight/releases/latest/download/install.sh | sh -s -- host-agent
+```
 
-| Secret | Value |
-|---|---|
-| `ASC_KEY_ID` | Key ID |
-| `ASC_ISSUER_ID` | Issuer ID |
-| `ASC_KEY_P8` | Full `.p8` file content |
-| `TEAM_ID` | Team ID from developer.apple.com → Membership |
+[All steps for Linux](host-agent/README.md), including the firewall. For a host that is a Mac, [build it yourself](host-agent/README-macos.md).
 
-4. Add a real app icon to `apple/Pilotlight/Assets.xcassets/AppIcon.appiconset` before the first upload.
+### 3. Install the relay
 
-### Setup for releases of the relay and the host agent (once)
+On an always-on Linux device on your home LAN:
 
-The repository must be public: before that, devices cannot download a release, and GitHub does not offer the approval step.
+```sh
+curl -fsSL https://github.com/glsorre/Pilotlight/releases/latest/download/install.sh | sh -s -- relay
+```
 
-1. On your computer, outside this folder, make the signing key. It has no passphrase, because GitHub Actions uses it:
+[All steps for the relay](relay/README.md).
 
-   ```sh
-   ssh-keygen -t ed25519 -N '' -C pilotlight-release -f ~/pilotlight-release
-   ```
+On Linux, both need systemd, start with the device, and update themselves once a day from signed releases. To turn that off, add `--no-auto-update`. You can read [the install script](install/install.sh) first.
 
-2. Copy the first two words of `~/pilotlight-release.pub` into `RELEASE_KEY` in `install/install.sh`, like `RELEASE_KEY='ssh-ed25519 AAAA…'`, and merge that.
-3. Make the environment. Only `services-v*` tags can use it, and it waits for your approval:
+## Privacy and security
 
-   ```sh
-   gh api -X PUT repos/glsorre/Pilotlight/environments/services-release --input - <<END
-   {"reviewers": [{"type": "User", "id": $(gh api user -q .id)}],
-    "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
-   END
-   gh api -X POST repos/glsorre/Pilotlight/environments/services-release/deployment-branch-policies \
-     -f name='services-v*' -f type=tag
-   gh secret set SERVICES_SIGNING_KEY --repo glsorre/Pilotlight --env services-release < ~/pilotlight-release
-   ```
+- **Nothing goes to us.** There is no Pilotlight server and no telemetry. Only two requests go to anyone else: the app asks VS Code's update service whether an update exists, and the installer and the updater download releases from GitHub.
+- **Closed by default.** The relay and the host agent listen only on their Tailscale address and answer only the devices that you list.
+- **The relay does one thing.** It wakes only the machines in its own config.
+- **The host agent changes nothing.** It can only delay the host's sleep, by 2 seconds at most, to tell your Mac about it. Quick actions do not use it: they run over SSH, with a key that you add to the host yourself.
+- **No free commands.** Quick actions come from a fixed list, or from the tasks of project folders that you approved. They never use `sudo`, and ask before they stop something.
 
-4. Move `~/pilotlight-release` to a safe place, such as a password manager. Without it, installed devices accept no more updates, and each one needs the install command again.
+## Contributing
 
-### Release the relay and the host agent
+Bug reports and ideas are welcome in the [issues](https://github.com/glsorre/Pilotlight/issues). [DEVELOPMENT.md](docs/DEVELOPMENT.md) explains how to build and test, and [GLOSSARY.md](GLOSSARY.md) the terms. Pilotlight has a Rust core and a SwiftUI front end.
 
-1. Set `version` in `core/Cargo.toml`, run `cargo build`, and merge both changed files. If the host agent's protocol changed, release the app first.
-2. Tag it. The tag must have the same version:
+## Licence
 
-   ```sh
-   git tag services-v0.1.0
-   git push origin services-v0.1.0
-   ```
+[MIT](LICENSE). Made by Giuseppe Sorrentino, Flatlock studio.
 
-3. On GitHub, open the run under **Actions**, select **Review deployments** and approve it.
+Pilotlight is not affiliated with Microsoft or Tailscale.

@@ -102,7 +102,7 @@ cargo test
 
 CI runs only for pull requests, and not if they change only Markdown files, because minutes on Macs are expensive. The macOS job is off for now: Giuseppe builds the app by hand, so nothing else compiles the Swift code. So run these checks before a push straight to `main`.
 
-The app builds only on macOS: see `README.md`. Cross-compile tasks are in `mise.toml`.
+The app builds only on macOS: see `docs/DEVELOPMENT.md`. `README.md` is the public page, for users. Cross-compile tasks are in `mise.toml`.
 
 **Sandbox:** the app keeps the App Sandbox, and releases go through TestFlight. On the Mac, a sandboxed app can run `tailscale`, send the wake packet, connect over the tailnet and read VS Code's files, but `ssh` cannot read `~/.ssh`. So Pilotlight uses its own SSH key, kept in the app's folder, and the user adds the public key to each host. Do not assume a host reads `~/.ssh/authorized_keys`. A build signed for TestFlight is not tested yet. Results are in `docs/HARDWARE-TESTS.md`.
 
