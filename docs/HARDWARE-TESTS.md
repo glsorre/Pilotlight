@@ -668,6 +668,19 @@ On the Mac, in the main window. The layout was written without a Mac.
 | Small window | the smallest size of the window, in light and dark | no text is cut off or overlaps | tested, reported by Giuseppe (20 December 2026) for the list as a whole. Result of this case not recorded |
 | VoiceOver | move through the page | each vitals row is read with its value, each button with its container | tested, reported by Giuseppe (20 December 2026) for the list as a whole. Result of this case not recorded |
 
+## Host page: keeps its content while a host is checked again
+
+On the Mac, with the main window open on a host with a host agent, SSH and containers.
+
+| Case | How | Expected | Result |
+|---|---|---|---|
+| Small network change | `tailscale down`, then `tailscale up` within 2 s; or switch between two Wi-Fi networks at home | the page stays: only the line below the state says "Checking again…" and the buttons of the quick actions are off for a moment. The graphs go on | not tested |
+| Host gone | Wi-Fi off on the Mac, and no other network | at most 10 s later the vitals and quick actions are gone, and the state is not the old one | not tested |
+| Host asleep | put the host to sleep | "Asleep" as before, without old vitals | not tested |
+| Mac wakes | let the Mac sleep for 10 minutes, wake it at another place | the old state shows with "Checking again…" for at most 10 s, then the right one. The graphs start again | not tested |
+| Agent restarts | restart the host agent | the vitals stay, or are back within seconds | not tested |
+| Other machine | in Settings, change the Tailscale name of the host | nothing of the old machine stays on the page | not tested |
+
 ## Quick actions: read again while open (issue #54)
 
 On the Mac, with the app built from this change and a Linux host with an SSH name in Settings and a container. To see each read, on the host: `journalctl -f -u ssh -u sshd | grep Accepted`.
@@ -760,7 +773,10 @@ With the app built from this change, and a Linux host with Docker or rootless Po
 | podman-compose, Podman before 5 | the same with Podman 3 or 4 | the same, and the list does not fail | not tested |
 | podman-compose, Podman 5 or later | the same | the same | not tested |
 | Without a stack | also run a plain container | it is above the groups, in no group | not tested |
-| Partly stopped | Stop on one of the two | the group stays among the running ones, and folded it shows only the other | not tested |
+| Partly stopped | Stop on one of the two | the group stays among the running ones and says "1 of 2 running" | not tested |
+| Folded | look at the section, then click the line of the stack twice | at first one line for each stack and for "Dev containers", such as "2 of 2 running", with no containers below. The first click shows all its containers, the second hides them | not tested |
+| Unhealthy | add `healthcheck: {test: "false", interval: 2s, retries: 1}` to `a`, `up -d`, wait 10 s, refresh | folded, the line has a red mark. Unfolded, the mark is on the container | not tested |
+| Other sections | fold a project in Tasks with a running task | the running task still shows below it | not tested |
 | Order | make one container again: `up -d --force-recreate a` | the groups keep their places | not tested |
 | Dev container in a stack | open a dev container that uses `dockerComposeFile` | it is in the group of its stack, with Terminal and Open in VS Code, and not under "Dev containers" | not tested |
 | Pin | pin a container of the stack, then make it again | the panel still shows it, with its full name | not tested |

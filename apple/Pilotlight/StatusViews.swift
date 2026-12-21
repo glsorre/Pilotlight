@@ -137,7 +137,7 @@ struct WakeView: View {
                 Button("OK") { model.endWake(host.id) }
             }
         case nil:
-            if model.statuses[host.id]?.path.answers == false {
+            if model.shownStatus(of: host.id)?.path.answers == false {
                 Button { model.wake(host) } label: { Label("Wake", systemImage: "power") }
                     .help("Wake \(host.name)")
                     .accessibilityLabel("Wake \(host.name)")
@@ -225,7 +225,7 @@ struct SshRouteSection: View {
     }
 
     private var address: String {
-        let status = model.statuses[host.id]
+        let status = model.shownStatus(of: host.id)
         guard let route = activeSshRoute(host: host, path: status?.path) else {
             return status == nil ? "Checking the host…" : "No address while the host does not answer."
         }
@@ -413,22 +413,26 @@ struct HostHeader: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        let status = model.statuses[host.id]
+        let status = model.shownStatus(of: host.id)
+        let isChecking = model.statuses[host.id] == nil
         let answers = status?.path.answers == true
         // While the host does not answer, its agent cannot either.
-        let agent = answers ? model.agents[host.id] : nil
+        let agent = answers ? model.shownAgent(of: host.id) : nil
         let servers = model.vsCodeLines(for: host)
         VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: status.symbol)
                     .font(.title2)
-                    .foregroundStyle(answers ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(answers && !isChecking ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                     .frame(width: 44, height: 44)
                     .background(.quinary, in: Circle())
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(status.label).font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                    if let status { Text(status.explanation).foregroundStyle(.secondary) }
+                    if let status {
+                        // The page keeps the last state meanwhile, so this says that it may be old.
+                        Text(isChecking ? "Checking again…" : status.explanation).foregroundStyle(.secondary)
+                    }
                 }
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
@@ -527,9 +531,9 @@ struct HostPage: View {
             VStack(alignment: .leading, spacing: 24) {
                 HostHeader(host: host)
                 // While the host does not answer, its agent cannot either.
-                if model.statuses[host.id]?.path.answers == true, let vitals = model.vitals[host.id] {
+                if model.shownStatus(of: host.id)?.path.answers == true, let vitals = model.shownVitals(of: host.id) {
                     let shown = vitals.filter { !model.offersActions(for: $0, on: host.id) }
-                    VitalsView(summaries: summarizeVitals(sections: shown), graphs: model.graphs[host.id] ?? [])
+                    VitalsView(summaries: summarizeVitals(sections: shown), graphs: model.shownGraphs(of: host.id))
                 }
                 if host.sshName != nil { QuickActionsView(host: host, asked: $asked) }
                 if host.outsideAddress != nil { SshRouteSection(host: host) }
@@ -1056,7 +1060,7 @@ struct QuickActionsView: View {
                     if active > 0 { Text("\(active) active").font(.callout).foregroundStyle(.secondary) }
                 }
                 rows(items.filter { $0.group == nil }, in: section.title)
-                groups(items, in: section.title)
+                groups(items, in: section)
             }
         }
         .panel()
@@ -1096,17 +1100,25 @@ struct QuickActionsView: View {
         }
     }
 
-    /// One line for each group. While it is folded, only what runs shows below it.
-    private func groups(_ items: [QuickActionItem], in section: String) -> some View {
+    /// One line for each group. While it is folded, only what runs shows below it, or nothing if the
+    /// section folds that too.
+    private func groups(_ items: [QuickActionItem], in section: QuickActionSection) -> some View {
         let names = items.compactMap(\.group).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
         return ForEach(names.map { "group/\($0)" }, id: \.self) { id in
             let all = items.filter { $0.group.map { "group/\($0)" } == id }
             let isOpen = openGroups.contains(id)
+            let active = all.filter(\.isActive)
+            let folded = section.foldsWhatRuns ? [] : active
+            let hidesFailed = !isOpen && section.foldsWhatRuns && all.contains { $0.tone == .failed }
             Button { openGroups.formSymmetricDifference([id]) } label: {
                 HStack(spacing: 8) {
                     FoldMark(isOpen: isOpen).frame(width: 20)
                     Text(all.first?.group ?? "").fontWeight(.medium)
-                    Text("\(all.count)").foregroundStyle(.secondary).monospacedDigit()
+                    Text(section.foldsWhatRuns ? "\(active.count) of \(all.count) running" : "\(all.count)")
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                    // Folded, nothing else shows it.
+                    if hidesFailed { ToneMark(tone: .failed) }
                     // Its tasks run there, not on the host. Folded, its line is all that shows whether
                     // that runs.
                     if let place = all.first?.place {
@@ -1117,8 +1129,9 @@ struct QuickActionsView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityValue(isOpen ? "Shown" : "Hidden")
-            ForEach(all.filter { isOpen || $0.isActive }, id: \.id) { row($0, in: section).padding(.leading, 28) }
+            .help(hidesFailed ? "Something in it has a problem" : "")
+            .accessibilityValue((isOpen ? "Shown" : "Hidden") + (hidesFailed ? ", with a problem" : ""))
+            ForEach(isOpen ? all : folded, id: \.id) { row($0, in: section.title).padding(.leading, 28) }
         }
     }
 
@@ -1163,7 +1176,7 @@ struct QuickActionsView: View {
             .fixedSize(horizontal: false, vertical: true)
             Spacer()
             ForEach(item.actions, id: \.label) { button($0) }
-                .disabled(isBusy)
+                .disabled(isBusy || model.actionRoute(of: host) == nil)
             if !item.actions.isEmpty {
                 PinButton(host: host, pin: pinOf(section: section, item: item))
             }
@@ -1584,7 +1597,7 @@ struct MainView: View {
     var body: some View {
         NavigationSplitView {
             List(model.settings.hosts, id: \.id, selection: $selection) { host in
-                Label(host.name, systemImage: model.statuses[host.id].symbol)
+                Label(host.name, systemImage: model.shownStatus(of: host.id).symbol)
             }
             .navigationSplitViewColumnWidth(min: 160, ideal: 200)
         } detail: {

@@ -170,6 +170,10 @@ impl Plugin for Containers {
         "Containers"
     }
 
+    fn folds_what_runs(&self) -> bool {
+        true
+    }
+
     fn list(&self, _: &HostSettings) -> Result<String, String> {
         Ok(list_script(SYSTEM_RUN))
     }

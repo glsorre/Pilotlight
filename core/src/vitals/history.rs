@@ -1,5 +1,5 @@
-//! The graphs of the vitals: the last minutes of one connection to a host agent. Only in the memory of
-//! the Mac app: the agent sends current values, and nothing is written to a file.
+//! The graphs of the vitals: the last minutes of what a host agent sent. Only in the memory of the
+//! Mac app: the agent sends current values, and nothing is written to a file.
 
 use super::{bytes, summary::summarize, VitalsContent, VitalsSection, VitalsValue};
 use std::collections::VecDeque;
@@ -39,7 +39,8 @@ pub struct GraphPoint {
     pub value: f64,
 }
 
-/// Make a new one for each connection: a line across a time without values would be wrong.
+/// Make a new one after a gap of more than some seconds: a line across a time without values would be
+/// wrong.
 #[derive(Default, uniffi::Object)]
 pub struct VitalsHistory(Mutex<VecDeque<(Instant, Vec<Sample>)>>);
 
