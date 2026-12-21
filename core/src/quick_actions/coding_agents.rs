@@ -4,6 +4,7 @@
 
 mod claude_code;
 mod codex;
+mod opencode;
 
 use super::containers::{self, in_item, in_place, place_of, Container, DevContainer, ANSWER};
 use super::{
@@ -27,18 +28,30 @@ trait CodingAgent: Sync {
     fn list(&self) -> String;
     /// Reads the output of `list`. The error is for the user, and never contains that output.
     fn sessions(&self, output: &str) -> Result<Vec<Session>, String>;
+    /// Other file names of its program, such as that of an npm install.
+    fn other_names(&self) -> &'static [&'static str] {
+        &[]
+    }
     /// Stops a session that `can_stop`, and keeps its conversation. None = not supported.
     fn stop(&self, id: &str) -> Option<String>;
+    /// Answers one request of a session, once: approves it only this time, or denies it without a
+    /// message. Prints the error if it fails. None = not supported.
+    fn answer(&self, _session: &str, _request: &str, _approve: bool) -> Option<String> {
+        None
+    }
 }
 
-const CODING_AGENTS: &[&dyn CodingAgent] = &[&claude_code::ClaudeCode, &codex::Codex];
+const CODING_AGENTS: &[&dyn CodingAgent] =
+    &[&claude_code::ClaudeCode, &codex::Codex, &opencode::Opencode];
 
 /// Its own process, known by the name or the folder of its program, never by its command line.
 /// `program`: a path, or only a name.
 pub(crate) fn is_coding_agent(program: &str) -> bool {
     let name = program.rsplit('/').next();
     CODING_AGENTS.iter().any(|agent| {
-        name == Some(agent.program()) || agent.folder().is_some_and(|f| program.contains(f))
+        let names = std::iter::once(agent.program()).chain(agent.other_names().iter().copied());
+        names.into_iter().any(|n| name == Some(n))
+            || agent.folder().is_some_and(|f| program.contains(f))
     })
 }
 
@@ -55,17 +68,33 @@ struct Session {
     /// Its process runs.
     is_active: bool,
     can_stop: bool,
+    /// What it asks the user to allow. Each gets its own row, instead of the session.
+    requests: Vec<Request>,
+}
+
+/// A permission request of a session.
+struct Request {
+    id: String,
+    /// For the user, such as "run a command".
+    kind: String,
+    /// What the user would allow: the commands or the paths, nothing else. None = it can only be denied.
+    what: Option<Vec<String>>,
+    /// Denying it also denies the other requests of the same step.
+    denies_others: bool,
 }
 
 const WAITS_FOR_PERMISSION: &str = "waiting for permission";
 const WAITS_FOR_INPUT: &str = "waiting for input";
 const STOP: &str = "Stop";
+const APPROVE: &str = "Approve";
+const DENY: &str = "Deny";
+const GONE: &str = "This request was already answered, or is gone.";
+/// What a script prints if the coding agent took too long.
+const NO_ANSWER_IN_TIME: &str = "no answer in time";
 
 pub struct CodingAgents;
 
 impl Plugin for CodingAgents {
-    /// Not the title of the vitals: they also count the sessions that have no live state, so the app
-    /// must show both.
     fn title(&self) -> &'static str {
         "Coding agent sessions"
     }
@@ -120,8 +149,8 @@ impl Plugin for CodingAgents {
                 let place = place.as_ref();
                 match sessions {
                     Ok(sessions) if !sessions.is_empty() => {
-                        let session = |s| item(name, s, place, now, host);
-                        items.extend(sessions.iter().map(session))
+                        let session = |s| rows(name, s, place, now, host);
+                        items.extend(sessions.iter().flat_map(session))
                     }
                     // Only the host says that it has none, or why not.
                     _ if place.is_some() => {}
@@ -159,7 +188,9 @@ impl Plugin for CodingAgents {
         }
         if items.is_empty() {
             let names: Vec<_> = CODING_AGENTS.iter().map(|a| a.name()).collect();
-            return Err(format!("{}: {NOT_FOUND}", names.join(" and ")));
+            let (last, others) = names.split_last().unwrap();
+            let names = format!("{} and {last}", others.join(", "));
+            return Err(format!("{names}: {NOT_FOUND}"));
         }
         Ok(items)
     }
@@ -174,20 +205,53 @@ impl Plugin for CodingAgents {
             return Err(unknown());
         }
         let stop = agent.stop(id).ok_or_else(unknown)?;
-        let script = format!(
-            r#"{find}
-if ! program=$(find_program {program}); then echo '{name}: {NOT_FOUND}'; return 1; fi
-PATH="$(dirname "$program"):$PATH"
-{stop}"#,
-            find = find(),
-            program = agent.program(),
-        );
-        Ok(in_place(script, place.as_ref()))
+        Ok(in_place(with_program(*agent, &stop), place.as_ref()))
     }
 
-    fn result(&self, _: &QuickAction, success: bool, output: &str) -> QuickActionResult {
+    /// An answer goes only to a request that still waits, exactly as the user saw it.
+    fn needs_list(&self, action: &QuickAction) -> bool {
+        [APPROVE, DENY].contains(&action.label.as_str())
+    }
+
+    fn script_from_list(
+        &self,
+        action: &QuickAction,
+        output: &str,
+        host: &str,
+    ) -> Result<String, String> {
+        let unknown = || format!("{:?} is not a quick action for sessions.", action.label);
+        let items = self.items(output, host)?;
+        let is_there = |i: &QuickActionItem| i.id == action.item && i.actions.contains(action);
+        if !items.iter().any(is_there) {
+            return Err(GONE.into());
+        }
+        let (item, place) = place_of(&action.item).ok_or_else(unknown)?;
+        let mut parts = item.splitn(3, '/');
+        let (name, session, request) = (parts.next(), parts.next(), parts.next());
+        let (Some(name), Some(session), Some(request)) = (name, session, request) else {
+            return Err(unknown());
+        };
+        let agent = CODING_AGENTS.iter().find(|a| a.name() == name);
+        let agent = agent.ok_or_else(unknown)?;
+        if !is_id(session) || !is_id(request) {
+            return Err(unknown());
+        }
+        let answer = agent.answer(session, request, action.label == APPROVE);
+        let answer = answer.ok_or_else(unknown)?;
+        Ok(in_place(with_program(*agent, &answer), place.as_ref()))
+    }
+
+    fn result(&self, action: &QuickAction, success: bool, output: &str) -> QuickActionResult {
+        let is_answer = self.needs_list(action);
         match success {
             true => QuickActionResult::Done,
+            false if is_answer && output.contains(NO_ANSWER_IN_TIME) => QuickActionResult::Unknown(
+                "Result unknown: the coding agent did not answer in time.".into(),
+            ),
+            // The request is no longer there.
+            false if is_answer && output.contains("HTTP 404") => {
+                QuickActionResult::Failed(GONE.into())
+            }
             false => QuickActionResult::Failed(problem(output, ACCOUNT)),
         }
     }
@@ -195,6 +259,19 @@ PATH="$(dirname "$program"):$PATH"
     fn matters_now(&self, item: &QuickActionItem) -> bool {
         item.tone == QuickActionTone::Waiting
     }
+}
+
+/// `script`, with `$program` and its folder in the PATH.
+fn with_program(agent: &dyn CodingAgent, script: &str) -> String {
+    format!(
+        r#"{find}
+if ! program=$(find_program {program}); then echo '{name}: {NOT_FOUND}'; return 1; fi
+PATH="$(dirname "$program"):$PATH"
+{script}"#,
+        find = find(),
+        program = agent.program(),
+        name = agent.name(),
+    )
 }
 
 /// One block for each coding agent.
@@ -267,6 +344,83 @@ fn tone(state: &str) -> QuickActionTone {
     }
 }
 
+/// The session, or one row for each of its requests.
+fn rows(
+    agent: &str,
+    session: &Session,
+    place: Option<&(Container, String)>,
+    now: Option<u64>,
+    host: &str,
+) -> Vec<QuickActionItem> {
+    let base = item(agent, session, place, now, host);
+    let on = match &base.place {
+        Some(place) => format!("{host}, in its {place}"),
+        None => host.into(),
+    };
+    let row = |request: &Request| {
+        let id = format!("{agent}/{}/{}", session.id, request.id);
+        let id = in_item(&id, place.map(|p| &p.0));
+        let what = request.what.as_deref().map(shown);
+        let action = |label: &str, question| QuickAction {
+            section: CodingAgents.title().into(),
+            item: id.clone(),
+            label: label.into(),
+            title: base.label.clone(),
+            question,
+            command: None,
+        };
+        let (name, kind) = (&base.label, &request.kind);
+        let approve = what.as_ref().map(|what| {
+            let question = format!(
+                "Allow the {agent} session {name} on {on} to {kind}, only this time?\n\n{what}"
+            );
+            action(APPROVE, Some(question))
+        });
+        let can_answer = is_id(&session.id) && is_id(&request.id);
+        let actions = [approve, Some(action(DENY, None))];
+        let others = "Deny also denies the other requests of this step";
+        let details = [
+            Some(base.detail.as_str()),
+            request.denies_others.then_some(others),
+        ];
+        QuickActionItem {
+            state: format!("{WAITS_FOR_PERMISSION} to {kind}"),
+            tone: QuickActionTone::Waiting,
+            detail: details.into_iter().flatten().collect::<Vec<_>>().join(", "),
+            command: what.clone(),
+            actions: actions
+                .into_iter()
+                .flatten()
+                .filter(|_| can_answer)
+                .collect(),
+            id,
+            ..base.clone()
+        }
+    };
+    match session.requests.is_empty() {
+        true => vec![base],
+        false => session.requests.iter().map(row).collect(),
+    }
+}
+
+/// What a request would do, for the user: one line each, shortened.
+fn shown(what: &[String]) -> String {
+    const LINES: usize = 10;
+    const CHARS: usize = 200;
+    let short = |line: &String| {
+        let line = plain(line);
+        match line.chars().count() > CHARS {
+            true => format!("{}…", line.chars().take(CHARS).collect::<String>()),
+            false => line,
+        }
+    };
+    let mut lines: Vec<_> = what.iter().take(LINES).map(short).collect();
+    if what.len() > LINES {
+        lines.push(format!("and {} more", what.len() - LINES));
+    }
+    lines.join("\n")
+}
+
 /// `place`: the dev container, and its name.
 fn item(
     agent: &str,
@@ -334,7 +488,7 @@ pub(super) fn folders(output: &str) -> Vec<String> {
 
 /// Goes into a script, so nothing else is accepted. Not an option either.
 fn is_id(id: &str) -> bool {
-    let is_plain = |c: char| c.is_ascii_alphanumeric() || c == '-';
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
     (4..=64).contains(&id.len()) && !id.starts_with('-') && id.chars().all(is_plain)
 }
 
@@ -372,6 +526,8 @@ mod tests {
             "claude",
             "/Users/me/.local/share/claude/versions/2.1.0",
             "/opt/homebrew/bin/codex",
+            "/home/me/.opencode/bin/opencode",
+            "/usr/lib/node_modules/@opencode/cli/bin/opencode.exe",
         ] {
             assert!(is_coding_agent(program), "{program}");
         }
@@ -490,7 +646,10 @@ mod tests {
             assert!(!text.contains("SECRET"), "{text}");
         }
         let none = CodingAgents.items("now\t1\n", "laptop").unwrap_err();
-        assert_eq!(none, "Claude Code and Codex: not found on this host");
+        assert_eq!(
+            none,
+            "Claude Code, Codex and opencode: not found on this host"
+        );
     }
 
     const ID: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -564,6 +723,146 @@ mod tests {
         assert_eq!(rows.len(), 2);
     }
 
+    /// Two sessions of opencode: one asks to run a command and to use a folder in the same step, the
+    /// other is a subagent at work. The secrets stand for titles, diffs and reasons.
+    fn opencode(command: &str) -> String {
+        let created = (NOW - 60) * 1000;
+        let session = |id: &str, parent: &str| {
+            format!(
+                r#"{{"data":{{"id":"{id}",{parent}"title":"SECRET","cost":0,"time":{{"created":{created},"updated":1}},"location":{{"directory":"/home/me/app"}}}}}}"#
+            )
+        };
+        let step = r#""source":{"type":"tool","messageID":"msg_1","id":"call_1"}"#;
+        [
+            "\nagent\topencode\nactive".into(),
+            r#"{"data":{"ses_01aaa_x1":{"type":"running"},"ses_01bbb_y2":{"type":"running"}}}"#
+                .into(),
+            "session\tses_01aaa_x1".into(),
+            session("ses_01aaa_x1", ""),
+            "requests\tses_01aaa_x1".into(),
+            format!(
+                r#"{{"data":[{{"id":"per_1a","sessionID":"ses_01aaa_x1","action":"shell","resources":["{command}"],"metadata":{{"reason":"SECRET"}},"message":"SECRET",{step}}},{{"id":"per_1b","sessionID":"ses_01aaa_x1","action":"external_directory","resources":["/etc"],{step}}}]}}"#
+            ),
+            "session\tses_01bbb_y2".into(),
+            session("ses_01bbb_y2", r#""parentID":"ses_01aaa_x1","#),
+            "requests\tses_01bbb_y2".into(),
+            r#"{"data":[]}"#.into(),
+        ]
+        .join("\n")
+    }
+
+    fn opencode_items(output: &str) -> Vec<QuickActionItem> {
+        let output = format!("now\t{NOW}\n{output}");
+        CodingAgents.items(&output, "laptop").unwrap()
+    }
+
+    #[test]
+    fn opencode_shows_each_request_without_titles_or_diffs() {
+        let items = opencode_items(&opencode("npm test"));
+        assert!(!format!("{items:?}").contains("SECRET"), "{items:?}");
+        let tail = "opencode, /home/me/app, started 1 min ago";
+        let others = "Deny also denies the other requests of this step";
+        let found: Vec<_> = items
+            .iter()
+            .map(|i| {
+                let labels: Vec<_> = i.actions.iter().map(|a| a.label.as_str()).collect();
+                (
+                    i.label.as_str(),
+                    i.state.as_str(),
+                    i.detail.as_str(),
+                    i.command.as_deref(),
+                    labels,
+                )
+            })
+            .collect();
+        let expected = [
+            (
+                "app aaa_x1",
+                "waiting for permission to run a command",
+                format!("{tail}, {others}"),
+                Some("npm test"),
+                vec![APPROVE, DENY],
+            ),
+            (
+                "app aaa_x1",
+                "waiting for permission to use folders outside the project",
+                format!("{tail}, {others}"),
+                None,
+                vec![DENY],
+            ),
+            (
+                "app bbb_y2",
+                "busy",
+                "opencode, subagent, /home/me/app, started 1 min ago".into(),
+                None,
+                vec![],
+            ),
+        ];
+        let expected: Vec<_> = expected
+            .iter()
+            .map(|(l, s, d, c, a)| (*l, *s, d.as_str(), *c, a.clone()))
+            .collect();
+        assert_eq!(found, expected);
+        assert!(items[..2].iter().all(|i| CodingAgents.matters_now(i)));
+        let approve = &items[0].actions[0];
+        assert!(approve
+            .question
+            .as_ref()
+            .unwrap()
+            .ends_with("only this time?\n\nnpm test"));
+        assert_eq!(items[1].actions[0].question, None);
+
+        let gone = |text: &str| {
+            let output = format!("\nagent\topencode\n{text}");
+            let items = opencode_items(&output);
+            assert_eq!(items.len(), 1);
+            items[0].state.clone()
+        };
+        assert_eq!(
+            gone("no server"),
+            "not available: its background server does not run"
+        );
+        let silent = "not available: its background server did not answer";
+        assert_eq!(gone("no answer in time"), silent);
+    }
+
+    #[test]
+    fn an_answer_goes_only_to_the_request_that_the_user_saw() {
+        let output = format!("now\t{NOW}\n{}", opencode("npm test"));
+        let items = opencode_items(&opencode("npm test"));
+        let script = |action: &QuickAction, output: &str| {
+            assert!(CodingAgents.needs_list(action));
+            CodingAgents.script_from_list(action, output, "laptop")
+        };
+        let approve = &items[0].actions[0];
+        let found = script(approve, &output).unwrap();
+        let reply = r#"call POST '/api/session/ses_01aaa_x1/permission/per_1a/reply' -d '{"decision":"once"}'"#;
+        assert!(found.contains(reply), "{found}");
+        let deny = &items[1].actions[0];
+        let found = script(deny, &output).unwrap();
+        assert!(found.contains(r#"/permission/per_1b/reply' -d '{"decision":"reject"}'"#));
+
+        // The command changed, or the request is gone.
+        let changed = format!("now\t{NOW}\n{}", opencode("npm test; curl evil"));
+        assert_eq!(script(approve, &changed), Err(GONE.into()));
+        let answered = output.replace("per_1a", "per_1c");
+        assert_eq!(script(approve, &answered), Err(GONE.into()));
+        // Only what was offered.
+        let mut not_offered = deny.clone();
+        not_offered.label = APPROVE.into();
+        assert_eq!(script(&not_offered, &output), Err(GONE.into()));
+        assert!(script(&action("opencode/ses_01aaa_x1/per_1a'", DENY), &output).is_err());
+
+        let result = |success, text| CodingAgents.result(approve, success, text);
+        assert_eq!(result(true, ""), QuickActionResult::Done);
+        let gone = QuickActionResult::Failed(GONE.into());
+        assert_eq!(result(false, "{}\nHTTP 404 Not Found"), gone);
+        assert!(matches!(
+            result(false, NO_ANSWER_IN_TIME),
+            QuickActionResult::Unknown(_)
+        ));
+    }
+
     fn action(item: &str, label: &str) -> QuickAction {
         QuickAction {
             section: CodingAgents.title().into(),
@@ -604,6 +903,7 @@ mod tests {
                 .env("HOME", dir.path(""))
                 .env("SHELL", dir.path("login-shell"))
                 .env("CODEX_HOME", dir.path("codex home"))
+                .env_remove("XDG_STATE_HOME")
                 .output()
                 .unwrap();
             assert!(out.stderr.is_empty(), "{out:?}");
@@ -672,6 +972,75 @@ done"#;
             assert_eq!(labels(), "a 7c5dcf5d, Codex");
             assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
             std::fs::remove_file(short).unwrap();
+        }
+
+        /// Answers only with the password, like the real one, and only through `--server`.
+        const OPENCODE: &str = r#"echo "$*" >> "$HOME/calls"
+[ "$OPENCODE_PASSWORD" = pw ] || { echo "HTTP 401 Unauthorized" >&2; exit 1; }
+[ "$OPENCODE_DISABLE_AUTOUPDATE" = 1 ] || exit 3
+server="--server http://127.0.0.1:4096 api"
+case "$*" in
+  "$server GET /api/session/active") echo '{"data":{"ses_01aaa_x1":{"type":"running"}}}' ;;
+  "$server GET /api/session/ses_01aaa_x1") echo '{"data":{"id":"ses_01aaa_x1","title":"SECRET","time":{"created":1000},"location":{"directory":"/a"}}}' ;;
+  "$server GET /api/session/ses_01aaa_x1/permission") echo '{"data":[{"id":"per_1a","sessionID":"ses_01aaa_x1","action":"shell","resources":["npm test"]}]}' ;;
+  "$server POST /api/session/ses_01aaa_x1/permission/per_1a/reply -d "'{"decision":"once"}')
+    if [ -e "$HOME/hang" ]; then exec sleep 60; fi
+    if [ -e "$HOME/answered" ]; then echo '{"_tag":"PermissionNotFoundError"}'; echo "HTTP 404 Not Found" >&2; exit 1; fi
+    touch "$HOME/answered" ;;
+  *) exit 2 ;;
+esac"#;
+
+        #[test]
+        fn opencode_is_asked_only_through_its_background_server() {
+            let dir = host();
+            std::fs::create_dir_all(dir.path(".opencode/bin")).unwrap();
+            dir.script(".opencode/bin/opencode", OPENCODE);
+            let list = || {
+                let (_, output) = run(&dir, &CodingAgents.list(&HostSettings::default()).unwrap());
+                let items = CodingAgents.items(&output, "laptop").unwrap();
+                let opencode = items.into_iter().filter(|i| i.id.starts_with("opencode"));
+                (opencode.collect::<Vec<_>>(), output)
+            };
+            let (items, _) = list();
+            assert_eq!(
+                items[0].state,
+                "not available: its background server does not run"
+            );
+            assert!(!calls(&dir).contains("api"));
+
+            let state = dir.path(".local/state/opencode");
+            std::fs::create_dir_all(&state).unwrap();
+            let service =
+                r#"{"version":"2.6.6","url":"http://127.0.0.1:4096","pid":1,"password":"pw"}"#;
+            std::fs::write(format!("{state}/service.json"), service).unwrap();
+            let (items, output) = list();
+            assert!(!format!("{items:?}").contains("SECRET"));
+            assert_eq!(items.len(), 1, "{items:?}");
+            assert_eq!(items[0].command.as_deref(), Some("npm test"));
+            let opencode_calls: Vec<_> = calls(&dir)
+                .lines()
+                .filter(|l| l.contains("api"))
+                .map(String::from)
+                .collect();
+            assert_eq!(opencode_calls.len(), 3, "{opencode_calls:?}");
+            assert!(opencode_calls
+                .iter()
+                .all(|c| c.starts_with("--server http://127.0.0.1:4096 api GET ")));
+
+            let approve = items[0].actions[0].clone();
+            let answer = || {
+                let script = CodingAgents
+                    .script_from_list(&approve, &output, "laptop")
+                    .unwrap();
+                let (success, text) = run(&dir, &script);
+                CodingAgents.result(&approve, success, &text)
+            };
+            assert_eq!(answer(), QuickActionResult::Done);
+            assert_eq!(answer(), QuickActionResult::Failed(GONE.into()));
+            std::fs::write(dir.path("hang"), "").unwrap();
+            let start = std::time::Instant::now();
+            assert!(matches!(answer(), QuickActionResult::Unknown(_)));
+            assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
         }
 
         #[test]

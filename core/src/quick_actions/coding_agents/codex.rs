@@ -128,6 +128,7 @@ impl CodingAgent for Codex {
                 started: None,
                 is_active: true,
                 can_stop: false,
+                requests: vec![],
             },
         };
         Ok(ids.into_iter().map(session).collect())
@@ -173,5 +174,6 @@ fn session(thread: &Thread) -> Session {
         started: Some(thread.created_at),
         is_active: true,
         can_stop: false,
+        requests: vec![],
     }
 }

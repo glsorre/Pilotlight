@@ -210,7 +210,7 @@ find_program() {{
   path=$(printf '%s\n' "$from_shell" | grep "^/.*/$1\$" | head -n 1)
   if [ -x "$path" ]; then printf '%s\n' "$path"; return 0; fi
   for folder in /usr/local/bin /usr/bin /bin /usr/local/sbin /usr/sbin /sbin /opt/homebrew/bin \
-    "$HOME/.local/bin" "$HOME/bin" "$HOME/.local/share/mise/shims" \
+    "$HOME/.local/bin" "$HOME/bin" "$HOME/.local/share/mise/shims" "$HOME/.opencode/bin" \
     /Applications/OrbStack.app/Contents/MacOS/xbin \
     /Applications/Docker.app/Contents/Resources/bin; do
     if [ -x "$folder/$1" ]; then printf '%s\n' "$folder/$1"; return 0; fi
