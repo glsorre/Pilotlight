@@ -1153,6 +1153,7 @@ mod tests {
             name: "web".into(),
             is_running: true,
             local_folder: folder.into(),
+            config_file: None,
             mounts: vec![(mount.into(), "/workspaces/web".into())],
             has_unknown_user: false,
         };

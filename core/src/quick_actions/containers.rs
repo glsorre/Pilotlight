@@ -2,11 +2,14 @@
 //! already run: asking a stopped one can start it. So each script looks at files and processes first,
 //! like the vitals do.
 
+use super::open::{base64, open_label, DevContainerTarget, Opening, IDES};
 use super::{
     find_program, plain_text, project_folders, quote, Plugin, QuickAction, QuickActionItem,
     QuickActionResult, QuickActionTone, ACCOUNT, NOT_FOUND,
 };
 use crate::settings::HostSettings;
+use crate::ssh::terminal_line;
+use crate::ssh_route::{address_of, SshRoute};
 use crate::vitals::problem;
 
 /// A container tool. To support another one, add it to `TOOLS`. The vitals have the same list, for the
@@ -214,6 +217,55 @@ impl Plugin for Containers {
         action_script(SYSTEM_RUN, action)
     }
 
+    fn opens(&self, action: &QuickAction) -> bool {
+        action.label == TERMINAL || IDES.iter().any(|ide| open_label(*ide) == action.label)
+    }
+
+    fn open(
+        &self,
+        action: &QuickAction,
+        list: &str,
+        ssh: (&str, &HostSettings, SshRoute),
+    ) -> Result<Opening, String> {
+        let (ssh_folder, host, route) = ssh;
+        let items = self.items(list, &host.name)?;
+        let item = items.iter().find(|i| i.id == action.item);
+        if !item.is_some_and(|i| i.actions.iter().any(|a| a.label == action.label)) {
+            return Err(format!("{} no longer runs.", action.title));
+        }
+        let (tool, id) = action.item.split_once('/').unwrap_or_default();
+        let dev = dev_containers(list)
+            .into_iter()
+            .find(|d| d.container.tool == tool && d.container.id == id);
+        if action.label == TERMINAL {
+            let (container, folder) = match &dev {
+                Some(dev) => (dev.container.clone(), dev.folder_inside()),
+                None => {
+                    let container = Container::from_tag(&format!("{tool}/{id}/"));
+                    (container.ok_or("Not a container.")?, None)
+                }
+            };
+            let remote = as_one_line(&container.terminal(folder.as_deref()));
+            let command = terminal_line(ssh_folder, host, route, &remote)?;
+            return Ok(Opening::Terminal { command });
+        }
+        let ide = IDES.iter().find(|ide| open_label(**ide) == action.label);
+        let ide = ide.ok_or("This is not a quick action.")?;
+        let dev = dev.ok_or("Not a dev container.")?;
+        let folder = dev
+            .folder_inside()
+            .ok_or("Its folder is not in the container.")?;
+        let target = DevContainerTarget {
+            host_folder: &dev.local_folder,
+            config_file: dev.config_file.as_deref(),
+            folder: &folder,
+            ssh: &address_of(host, route)?,
+        };
+        Ok(Opening::Link {
+            url: ide.dev_container_link(&target),
+        })
+    }
+
     fn result(&self, action: &QuickAction, success: bool, output: &str) -> QuickActionResult {
         if !success {
             return QuickActionResult::Failed(problem(output, ACCOUNT));
@@ -297,7 +349,13 @@ fn container(tool: &str, line: &str, host: &str) -> Option<QuickActionItem> {
             .then(|| format!("{} the container {name} on {host}?", verb.label)),
         command: None,
     };
-    let actions = verbs.iter().map(action).collect();
+    let mut actions: Vec<_> = verbs.iter().map(action).collect();
+    if state == "running" {
+        actions.push(QuickAction {
+            label: TERMINAL.into(),
+            ..action(&LOG)
+        });
+    }
     let is_active = matches!(state, "running" | "paused" | "restarting");
     let tone = match state {
         // From the health check of the container.
@@ -340,15 +398,52 @@ fn mark_dev_containers(items: &mut [QuickActionItem], devs: &[DevContainer], hom
         item.group = Some(DEV_CONTAINERS.into());
         // Its name is random, and VS Code makes it again for the same folder.
         item.pin_key = Some(format!("dev container {}", dev.local_folder));
+        // Only as the user that VS Code uses in it.
+        if dev.has_unknown_user {
+            item.actions.retain(|a| a.label != TERMINAL);
+        }
+        if dev.is_running && dev.folder_inside().is_some() {
+            for ide in IDES {
+                item.actions.push(QuickAction {
+                    section: Containers.title().into(),
+                    item: item.id.clone(),
+                    label: open_label(*ide),
+                    title: item.label.clone(),
+                    question: None,
+                    command: None,
+                });
+            }
+        }
     }
 }
+
+/// For the user: the action that opens a terminal in a running container.
+const TERMINAL: &str = "Terminal";
+
+/// `sh` for the host's login shell: it runs `script`, which can be long, with no quoting that some
+/// shell would read differently.
+fn as_one_line(script: &str) -> String {
+    format!(
+        "sh -c 'eval \"$(printf %s {} | base64 -d)\"'",
+        base64(script.as_bytes())
+    )
+}
+
+/// In the container: the login shell of its user, else `sh`.
+const LOGIN_SHELL: &str = r#"user=$(id -un 2>/dev/null)
+shell=$(getent passwd "$user" 2>/dev/null | cut -d: -f7)
+[ -n "$shell" ] || shell=$(grep "^$user:" /etc/passwd 2>/dev/null | cut -d: -f7)
+[ -x "$shell" ] || shell=/bin/sh
+exec "$shell" -l"#;
 
 /// VS Code gives each dev container the folder on the host that it was made for.
 const LOCAL_FOLDER: &str = "devcontainer.local_folder";
 
-/// For `inspect`: a line for the container, one for each mount, and its settings as one JSON text.
+/// For `inspect`: a line for the container, one for its `devcontainer.json`, one for each mount, and its
+/// settings as one JSON text.
 const DEV_CONTAINER_FORMAT: &str = "dev container\t{{.Id}}\t{{.State.Running}}\t{{.Name}}\t\
      {{index .Config.Labels \"devcontainer.local_folder\"}}\n\
+     config\t{{index .Config.Labels \"devcontainer.config_file\"}}\n\
      {{range .Mounts}}mount\t{{.Source}}\t{{.Destination}}\n{{end}}\
      metadata\t{{json (index .Config.Labels \"devcontainer.metadata\")}}";
 
@@ -378,10 +473,34 @@ pub(super) struct DevContainer {
     pub is_running: bool,
     /// The folder on the host that it was made for.
     pub local_folder: String,
+    /// Its `devcontainer.json` on the host, if the container says.
+    pub config_file: Option<String>,
     /// Each a folder of the host, and where it is in the container.
     pub mounts: Vec<(String, String)>,
     /// Pilotlight cannot tell which user VS Code uses in it, so nothing runs there.
     pub has_unknown_user: bool,
+}
+
+impl DevContainer {
+    /// Where `local_folder` is in the container, through the deepest mount that holds it.
+    pub fn folder_inside(&self) -> Option<String> {
+        let inside_mount = |(from, to): &(String, String)| {
+            let from = from.trim_end_matches('/');
+            let rest = self.local_folder.strip_prefix(from)?;
+            let is_inside = rest.is_empty() || rest.starts_with('/');
+            is_inside.then(|| (from.len(), format!("{}{rest}", to.trim_end_matches('/'))))
+        };
+        let (_, folder) = self
+            .mounts
+            .iter()
+            .filter_map(inside_mount)
+            .max_by_key(|m| m.0)?;
+        Some(if folder.is_empty() {
+            "/".into()
+        } else {
+            folder
+        })
+    }
 }
 
 /// Reads the output of `dev_containers_script`.
@@ -410,9 +529,13 @@ pub(super) fn dev_containers(output: &str) -> Vec<DevContainer> {
                         name: name.trim_start_matches('/').into(),
                         is_running: *running == "true",
                         local_folder: folder.trim_end_matches('/').into(),
+                        config_file: None,
                         mounts: vec![],
                         has_unknown_user: false,
                     })
+                }
+                (["config", file], Some(last)) if file.starts_with('/') => {
+                    last.config_file = Some(file.to_string())
                 }
                 (["mount", from, to], Some(last)) => {
                     last.mounts.push((from.to_string(), to.to_string()))
@@ -550,6 +673,34 @@ fi
         )
     }
 
+    /// `sh` for a terminal on the host: a shell in the container, if it runs, as `user` and in `folder`.
+    /// The terminal's input goes to the shell. Nothing else runs in the container.
+    fn terminal(&self, folder: Option<&str>) -> String {
+        let tool = self.tool();
+        let user = match &self.user {
+            Some(user) => format!(" --user '{user}'"),
+            None => String::new(),
+        };
+        let folder = folder.map(|f| format!(" --workdir {}", quote(f)));
+        format!(
+            r#"main() {{
+{start}
+case $(call "$program" {options} container inspect --format '{{{{.State.Running}}}}' '{id}') in
+  true) ;;
+  *) echo 'The container does not run.'; return 1 ;;
+esac
+exec env -i HOME="$HOME" PATH="$PATH" XDG_RUNTIME_DIR="$user_run" TERM="${{TERM:-xterm-256color}}" \
+  ${{bus:+"DBUS_SESSION_BUS_ADDRESS=$bus"}} "$program" {options} exec -it{user}{folder} '{id}' sh -c {shell}
+}}
+main"#,
+            start = tool_start(SYSTEM_RUN, tool, EXEC),
+            options = tool.options,
+            id = self.id,
+            folder = folder.unwrap_or_default(),
+            shell = quote(LOGIN_SHELL),
+        )
+    }
+
     fn tool(&self) -> &'static Tool {
         TOOLS.iter().find(|t| t.name == self.tool).unwrap()
     }
@@ -684,7 +835,7 @@ mod tests {
                 "db",
                 "Up 3 hours",
                 "Docker, postgres:17",
-                "Stop Restart Log",
+                "Stop Restart Log Terminal",
             ),
             (
                 "old",
@@ -709,7 +860,7 @@ mod tests {
         let questions: Vec<_> = items[0].actions.iter().map(|a| &a.question).collect();
         let stop = Some("Stop the container db on laptop?".to_string());
         let restart = Some("Restart the container db on laptop?".to_string());
-        assert_eq!(questions, [&stop, &restart, &None]);
+        assert_eq!(questions, [&stop, &restart, &None, &None]);
         assert!(items[1].actions.iter().all(|a| a.question.is_none()));
     }
 
@@ -751,8 +902,60 @@ mod tests {
             ("db", "Podman, postgres:17", None),
         ];
         assert_eq!(rows, expected);
-        // Its actions are those of any container.
-        assert_eq!(items[0].actions.len(), 3);
+        // The actions of any container, and it opens in an IDE.
+        let labels: Vec<_> = items[0].actions.iter().map(|a| a.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            ["Stop", "Restart", "Log", "Terminal", "Open in VS Code"]
+        );
+    }
+
+    #[test]
+    fn opens_only_what_still_runs() {
+        let output = format!(
+            "home\t/home/me\n\
+             \ntool\tPodman\truns\n\
+             {ID}\trunning\trecursing_hugle\tlocalhost/vsc-web-1a2b-uid\tUp 2 hours\n\
+             dev container\t{ID}\ttrue\t/recursing_hugle\t/home/me/code/web\n\
+             config\t/home/me/code/web/.devcontainer/devcontainer.json\n\
+             mount\t/home/me/code\t/workspaces\n\
+             \nend\t0\n"
+        );
+        let host = HostSettings {
+            id: "1".into(),
+            name: "laptop".into(),
+            ssh_name: Some("me@laptop".into()),
+            ..Default::default()
+        };
+        let open = |label: &str, list: &str| {
+            let action = QuickAction {
+                title: "recursing_hugle".into(),
+                ..action(&format!("Podman/{ID}"), label)
+            };
+            assert!(Containers.opens(&action));
+            Containers.open(&action, list, ("/k", &host, SshRoute::Mesh))
+        };
+        let Ok(Opening::Link { url }) = open("Open in VS Code", &output) else {
+            panic!("no link");
+        };
+        assert!(
+            url.starts_with("vscode://vscode-remote/dev-container+"),
+            "{url}"
+        );
+        assert!(url.ends_with("/workspaces/web"), "{url}");
+        let Ok(Opening::Terminal { command }) = open("Terminal", &output) else {
+            panic!("no terminal");
+        };
+        assert!(command.contains(" -t ") && command.contains(" -- me@laptop 'sh -c "));
+        // Stopped since the list that the user saw.
+        let stopped = output
+            .replace("\trunning\t", "\texited\t")
+            .replace("\ttrue\t", "\tfalse\t");
+        for label in ["Open in VS Code", "Terminal"] {
+            let e = open(label, &stopped).unwrap_err();
+            assert_eq!(e, "recursing_hugle no longer runs.");
+        }
+        assert!(!Containers.opens(&action(&format!("Podman/{ID}"), "Stop")));
     }
 
     #[test]
@@ -848,6 +1051,7 @@ mod tests {
 case " $* " in
   *" ps "*) printf '{ID}\trunning\tdb\tpostgres\tUp 1 hour\n' ;;
   *" logs "*) echo out; echo err >&2 ;;
+  *" inspect "*) cat "$HOME/running" 2>/dev/null ;;
   *" stop "*) echo 'Error: no' >&2; exit 125 ;;
 esac"#
                 );
@@ -969,6 +1173,48 @@ for name in docker dockerd podman; do echo "$HOME/$name"; done"#;
             let call = format!("podman --remote=false logs --tail 100 {ID}\n");
             assert_eq!(host.calls(), call);
             end(docker);
+            end(podman);
+        }
+
+        #[test]
+        fn the_terminal_opens_a_shell_only_in_a_running_container() {
+            let host = Host::new();
+            let podman = host.start("catatonit", "libpod/tmp/pause.pid");
+            let container = Container::from_tag(&format!("Podman/{ID}/me")).unwrap();
+            // As the host's login shell gets it.
+            let line = as_one_line(&container.terminal(Some("/workspaces/my web")));
+            assert!(
+                !line.contains('\\') && line.matches('\'').count() == 2,
+                "{line}"
+            );
+            let open = || {
+                let out = Command::new("sh")
+                    .args(["-c", &line])
+                    .env("HOME", host.0.path(""))
+                    .env("SHELL", host.0.path("login-shell"))
+                    .env("XDG_RUNTIME_DIR", host.0.path(""))
+                    .output()
+                    .unwrap();
+                (
+                    out.status.success(),
+                    String::from_utf8_lossy(&out.stdout).into_owned(),
+                )
+            };
+            let inspect = format!(
+                "podman --remote=false container inspect --format {{{{.State.Running}}}} {ID}\n"
+            );
+
+            std::fs::write(host.0.path("running"), "false\n").unwrap();
+            assert_eq!(open(), (false, "The container does not run.\n".into()));
+            assert_eq!(host.calls(), inspect);
+
+            std::fs::write(host.0.path("running"), "true\n").unwrap();
+            assert!(open().0);
+            let calls = host.calls();
+            let exec = format!(
+                "podman --remote=false exec -it --user me --workdir /workspaces/my web {ID} sh -c {LOGIN_SHELL}\n"
+            );
+            assert_eq!(calls, format!("{inspect}{exec}"));
             end(podman);
         }
     }

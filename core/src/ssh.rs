@@ -99,6 +99,43 @@ fn ssh_command(folder: Option<&str>, host_id: &str, route: SshRoute) -> Result<C
     Ok(cmd)
 }
 
+/// One line for the user's shell, in a terminal app on the Mac: `ssh` with a terminal, with Pilotlight's
+/// own key and known hosts, that runs `remote` on the host. `remote` goes to the host's login shell,
+/// which can be any shell: keep it to plain words and single quotes. Needs `ensure_ssh_key` first.
+pub(crate) fn terminal_line(
+    folder: &str,
+    host: &HostSettings,
+    route: SshRoute,
+    remote: &str,
+) -> Result<String, String> {
+    let mut cmd = ssh_command(Some(folder), &host.id, route)?;
+    let to = address_of(host, route)?;
+    cmd.args([
+        "-t",
+        "-o",
+        "ServerAliveInterval=5",
+        "-o",
+        "ServerAliveCountMax=3",
+    ]);
+    if let Some(port) = to.port {
+        cmd.args(["-p", &port.to_string()]);
+    }
+    cmd.args(["--", &to.destination, remote]);
+    let mut words = vec![cmd.get_program().to_string_lossy().into_owned()];
+    words.extend(cmd.get_args().map(|a| a.to_string_lossy().into_owned()));
+    let quoted: Vec<_> = words.iter().map(|w| quote_word(w)).collect();
+    Ok(quoted.join(" "))
+}
+
+/// One word for the user's shell: sh, zsh, bash or fish. Plain words stay as they are.
+fn quote_word(word: &str) -> String {
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || "-_./=:@,+".contains(c);
+    match !word.is_empty() && word.chars().all(is_plain) {
+        true => word.into(),
+        false => format!("'{}'", word.replace('\'', r"'\''")),
+    }
+}
+
 /// `command` is fixed text, never input.
 fn run(mut cmd: Command, to: &SshAddress, command: &str) -> Result<(), String> {
     if let Some(port) = to.port {
@@ -332,6 +369,32 @@ mod tests {
         let e = check(SshRoute::Mesh);
         assert!(e.contains("me@mesh.invalid"), "{e}");
         assert!(!e.contains("127.0.0.1"), "{e}");
+    }
+
+    #[test]
+    fn the_terminal_line_is_the_same_ssh_as_the_quick_actions() {
+        let host = HostSettings {
+            id: "AB-1".into(),
+            ssh_name: Some("me@host".into()),
+            outside_address: Some("home.example.com:2222".into()),
+            ..Default::default()
+        };
+        let line = terminal_line("/a folder", &host, SshRoute::Mesh, "sh -c 'x'").unwrap();
+        assert!(line.starts_with("/usr/bin/ssh -o BatchMode=yes "), "{line}");
+        for part in [
+            " -i '/a folder/id_ed25519' ",
+            " -o 'UserKnownHostsFile=\"/a folder/known_hosts\"' ",
+            " -o HostKeyAlias=AB-1 ",
+            " -t ",
+        ] {
+            assert!(line.contains(part), "{part}: {line}");
+        }
+        assert!(line.ends_with(r" -- me@host 'sh -c '\''x'\'''"), "{line}");
+        let line = terminal_line("/k", &host, SshRoute::Outside, "true").unwrap();
+        assert!(
+            line.ends_with(" -p 2222 -- me@home.example.com true"),
+            "{line}"
+        );
     }
 
     /// Asks the real ssh how it reads the options.

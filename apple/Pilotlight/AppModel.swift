@@ -294,6 +294,40 @@ final class AppModel {
         }
     }
 
+    /// For actions that open something on the Mac, such as a terminal in a container. Changes nothing on
+    /// the host, so the list is not read again afterwards.
+    func open(_ action: QuickAction, on id: String) {
+        guard runningActions[id] == nil, let host = settings.hosts.first(where: { $0.id == id }) else { return }
+        guard let route = actionRoute(of: host) else {
+            actionResults[id] = ActionResult(action: action, result: .failed("The host does not answer."))
+            return
+        }
+        actionResults[id] = nil
+        runningActions[id] = action
+        Task {
+            let opening = await inBackground {
+                try openQuickAction(sshFolder: Self.sshFolder, host: host, route: route, action: action)
+            }
+            runningActions[id] = nil
+            let problem: String?
+            switch opening {
+            case .success(.link(let link)):
+                if let url = URL(string: link), NSWorkspace.shared.open(url) {
+                    problem = nil
+                } else {
+                    problem = "No app on this Mac opens this link."
+                }
+            case .success(.terminal(let command)):
+                problem = await Terminal.open(command)
+            case .failure(let error):
+                problem = message(of: error)
+            }
+            if let problem {
+                actionResults[id] = ActionResult(action: action, result: .failed(problem))
+            }
+        }
+    }
+
     private func isActive(_ item: String, on id: String) -> Bool {
         (quickActions[id] ?? []).contains {
             guard case .items(let items) = $0.content else { return false }

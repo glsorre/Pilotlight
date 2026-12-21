@@ -676,3 +676,25 @@ The JSON in a dev container link, as VS Code saved it for a dev container on a L
 ```
 
 After the `@`: `ssh-remote+<hex of {"hostName":"<host>","user":"<user>"}>`, or `ssh-remote+<alias>`. Then the folder in the container, here `/workspaces/<name>`. `storage.json` is in `~/Library/Application Support/Code/User/globalStorage/`, and there `+` is written `%2B`.
+
+## Quick actions: terminal and VS Code in containers (issue #56)
+
+On the Mac, with the app built from this change, a Linux host with rootless Podman or Docker, a running plain container and a running dev container. To change the default terminal app: in iTerm2, the menu iTerm2 > Make iTerm2 Default Term, and back with Make Terminal Default Term.
+
+| Case | How | Expected | Result |
+|---|---|---|---|
+| Buttons | look at the rows | a running container has Terminal; a running dev container also has Open in VS Code; a stopped one has neither | not tested |
+| First time | click Terminal on a plain container | a Save panel in the Application Scripts folder of Pilotlight, with the name `open-in-terminal.sh`. After Save, the terminal opens | not tested |
+| Saved script runs | the same | the script that Pilotlight saved runs, although the sandbox wrote it. If it is quarantined and refused, the message says so | not tested |
+| Cancel | delete the script, click Terminal, then Cancel | nothing opens, and no message | not tested |
+| Other folder | save the script somewhere else | a message: it must be saved in that folder | not tested |
+| Plain container | Terminal | a shell in the container, as its default user | not tested |
+| Dev container | Terminal | the login shell of `remoteUser`, in the workspace folder | not tested |
+| Terminal.app | as default terminal app | a Terminal window | not tested |
+| iTerm2 | as default terminal app | an iTerm2 window, and no second empty one | not tested |
+| Not supported | another app as default for `ssh://`, such as Ghostty | a message that names it, and the apps that work | not tested |
+| Stopped meanwhile | stop the container on the host, then at once click Terminal | "… no longer runs." | not tested |
+| Exit | `exit` in the shell | the connection ends; the window keeps the shell of the Mac | not tested |
+| VS Code, mesh | Open in VS Code | VS Code opens the dev container, with no alias in `~/.ssh/config` and without `settings.host` in the link | not tested |
+| VS Code, outside | with the SSH route on Outside, Open in VS Code | VS Code connects to the outside address and port | not tested |
+| Panel | the same from the menu-bar panel, with the container pinned | the same | not tested |

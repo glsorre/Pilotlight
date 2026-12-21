@@ -64,6 +64,7 @@ Starts after the core prototype works.
 | `core/src/ssh_route.rs` | The SSH route of a host: automatic or the user's override, and the address it stands for |
 | `core/src/quick_actions.rs` | The quick actions: the plugin interface, `PLUGINS`, reading them, running one, and what the menu-bar panel shows of them. One file for each area in `core/src/quick_actions/`, so far containers, coding agents, tasks and notebooks. `containers.rs` also lists the dev containers and runs a script in one. Each coding agent has its own file in `core/src/quick_actions/coding_agents/`, each task runner in `core/src/quick_actions/tasks/` |
 | `core/src/quick_actions/project_folders.rs` | The project folders of a host: the check of their globs, and the suggestions |
+| `core/src/quick_actions/open.rs` | What opens on the Mac: a terminal in a container, or a dev container in an IDE. `TERMINALS`, `IDES`, and the script that the user saves once so that the sandboxed app can open a terminal app |
 | `core/src/config.rs` | What the relay and host agent configs share: `listen`, `allow`, and their checks |
 | `core/src/relay.rs` | The relay: its config, who may ask, and answering wake requests |
 | `core/src/host_agent.rs` | The host agent: its messages, who may connect, the sleep notice; also the Mac's side of the connection |
@@ -81,7 +82,7 @@ Starts after the core prototype works.
 | `core/src/bin/pilotlight.rs` | Client CLI: `wake <host>`, `status`, `agent <host>` and `vscode <host>` |
 | `core/src/bin/pilotlight-relay.rs` | Relay |
 | `core/src/bin/pilotlight-host-agent.rs` | Host agent |
-| `apple/` | SwiftUI app: menu-bar panel, main window, Settings; XcodeGen makes the Xcode project |
+| `apple/` | SwiftUI app: menu-bar panel, main window, Settings; `Terminal.swift` runs the terminal script. XcodeGen makes the Xcode project |
 | `relay/` | Relay setup steps, example config, service file |
 | `host-agent/` | Host agent setup steps, example config, service file |
 | `spike/` | Example client config, sandbox check, VS Code Server watcher |

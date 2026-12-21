@@ -1171,7 +1171,9 @@ struct QuickActionsView: View {
 
     private func button(_ action: QuickAction) -> some View {
         Button {
-            if action.question == nil {
+            if opensOnMac(action: action) {
+                model.open(action, on: host.id)
+            } else if action.question == nil {
                 model.run(action, on: host.id)
             } else {
                 asked = AskedAction(action: action, hostId: host.id)
@@ -1343,7 +1345,9 @@ private struct PanelActions: View {
 
     private func button(_ action: QuickAction) -> some View {
         Button {
-            if action.question == nil {
+            if opensOnMac(action: action) {
+                model.open(action, on: host.id)
+            } else if action.question == nil {
                 model.run(action, on: host.id)
             } else {
                 asked = AskedAction(action: action, hostId: host.id)
@@ -1438,6 +1442,8 @@ extension QuickAction {
         case "Stop": "stop.fill"
         case "Restart": "arrow.triangle.2.circlepath"
         case "Log": "doc.plaintext"
+        case "Terminal": "terminal"
+        case "Open in VS Code": "chevron.left.forwardslash.chevron.right"
         default: nil
         }
     }
