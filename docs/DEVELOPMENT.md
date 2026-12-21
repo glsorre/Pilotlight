@@ -40,6 +40,19 @@ cargo run -p pilotlight-core --features cli --bin uniffi-bindgen -- \
   generate --library target/debug/libpilotlight_core.so --language swift --out-dir /tmp/bindings
 ```
 
+## Check a host agent from the command line
+
+On the Mac, with the hosts in `pilotlight.json`, and `"agent_port": 7778` for the host. An example file is `spike/pilotlight.example.json`.
+
+```sh
+# Each message of the host agent, with the vitals:
+cargo run --bin pilotlight -- agent laptop
+# The VS Code Server builds, compared with VS Code on the Mac:
+cargo run --bin pilotlight -- vscode laptop
+```
+
+To build and install the relay and the host agent by hand: [BUILD-SERVICES.md](BUILD-SERVICES.md).
+
 ## Build on a Mac
 
 ```sh

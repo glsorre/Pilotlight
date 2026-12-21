@@ -1,35 +1,39 @@
-# Set up the host agent on a Mac
+# Pilotlight host agent on a Mac
 
-For a host that is a Mac. What the agent does, and the steps for Linux, are in [README.md](README.md).
+**For a home machine that is a Mac.** For Linux, and for what the host agent does, see [Pilotlight host agent](README.md).
 
-**Not tested on a real Mac yet:** sleep, wake and OrbStack. After a wake, the app may go on showing "Asleep" while the Mac is in use.
+On a Mac, you build the agent yourself, and it does not update itself. It changes nothing on the Mac. It only holds back its sleep for 2 seconds at most, so that the message to your own Mac gets out.
 
-The agent changes nothing on the Mac. It only holds back its sleep for a moment, 2 seconds at most, so that the message gets out.
+> **Not tested on a real Mac yet:** sleep, wake and OrbStack. After a wake, the app may go on showing "Asleep" while the host is in use.
+
+In this guide, the **host** is the Mac at home, and **your own Mac** is the one with the Pilotlight app.
 
 ## What you need
 
-- Tailscale running on the host, in the same tailnet as your own Mac. If Tailscale starts only when you log in, the agent waits for it.
-- An administrator account on the host.
-- Apple's command line tools and Rust on the host, to build the program:
+- **Tailscale** on the host, in the same tailnet as your own Mac. If it starts only when you log in, the agent waits for it.
+- **An administrator account** on the host.
+- **Apple's command line tools and [Rust](https://rustup.rs)** on the host:
 
-```sh
-xcode-select --install
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-```
+  ```sh
+  xcode-select --install
+  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+  ```
 
-You can also build on another Mac with the same kind of processor, and copy the program to `target/release/` on the host.
+- **A copy of this repository** on the host.
 
-## 1. Build the program
+You can also build on another Mac with the same kind of processor, and copy the program to `target/release/` in the host's copy of the repository.
 
-On the host, in the root of this repository:
+## Set it up
+
+Run steps 1 and 2 on the host, in the root of the repository, with your normal account. Do not use `sudo -i`: your account owns the log and runs the agent.
+
+### 1. Build the host agent
 
 ```sh
 cargo build --release --no-default-features --features temperature --bin pilotlight-host-agent
 ```
 
-## 2. Install it
-
-In the same folder, with your normal account. Your account owns the log file and goes into the service file, so run this without `sudo -i`:
+### 2. Install it
 
 ```sh
 PLIST=studio.flatlock.pilotlight.host-agent.plist
@@ -40,7 +44,7 @@ sudo install -m 644 -o "$USER" /dev/null /Library/Logs/pilotlight-host-agent.log
 sed "s/YOUR_ACCOUNT/$USER/" host-agent/$PLIST | sudo tee /Library/LaunchDaemons/$PLIST > /dev/null
 ```
 
-## 3. Edit the config
+### 3. Edit the config
 
 ```sh
 sudo nano /etc/pilotlight/host-agent.conf
@@ -48,11 +52,11 @@ sudo nano /etc/pilotlight/host-agent.conf
 
 | Line | Value |
 |---|---|
-| `listen` | The host's Tailscale address, from the Tailscale menu on the host, and a port: `100.64.0.3:7778` |
-| `allow` | Your own Mac's Tailscale address, from its Tailscale menu. One line for each device |
-| `vitals_every` | Optional: how often your own Mac gets the vitals, in seconds, from 1 to 60. The default is 5 |
+| `listen` | The host's Tailscale address, from its Tailscale menu, and a port: `100.64.0.3:7778` |
+| `allow` | The Tailscale address of your own Mac, from its Tailscale menu. One line for each Mac |
+| `vitals_every` | Optional. How often your own Mac gets the vitals, in seconds, from 1 to 60. The default is 5 |
 
-## 4. Allow it in the firewall
+### 4. Allow it in the firewall
 
 Skip this if `/usr/libexec/ApplicationFirewall/socketfilterfw --getglobalstate` says that the firewall is disabled.
 
@@ -61,58 +65,83 @@ sudo /usr/libexec/ApplicationFirewall/socketfilterfw --add /usr/local/bin/pilotl
 sudo /usr/libexec/ApplicationFirewall/socketfilterfw --unblockapp /usr/local/bin/pilotlight-host-agent
 ```
 
-The agent still listens only on the Tailscale address and answers only the devices in its `allow` lines.
-
-## 5. Start it
+### 5. Start it
 
 ```sh
 sudo launchctl bootstrap system /Library/LaunchDaemons/studio.flatlock.pilotlight.host-agent.plist
 tail /Library/Logs/pilotlight-host-agent.log
 ```
 
-The log must say `listening on 100.…`. The agent now also starts when the Mac starts.
+The log must say `listening on 100.…`. The agent now also starts with the host.
 
-## 6. Connect the app
+### 6. Connect the app
 
-Follow step 3 in [README.md](README.md#3-connect-the-app).
+Follow [Connect the app](README.md#3-connect-the-app) on your own Mac.
 
-## Server builds
+## What it reports
+
+### Vitals
+
+As [on Linux](README.md#vitals), with these differences:
+
+| Vital | On a Mac |
+|---|---|
+| Memory | "Used" is close to "Memory Used" in Activity Monitor |
+| GPU | Only its usage, because it has no memory of its own |
+| Temperature | May show as "Chip", because newer Macs do not tell which part of the chip a sensor is in |
+| Coding agents | Only those of the account that the agent runs as, and not in containers |
+| Containers | From OrbStack and Docker Desktop, only while they run. Podman, Colima and others do not show |
+
+### VS Code Server builds
 
 Remote SSH works as on Linux. For Dev Containers, it depends on the container product:
 
 | Product | What the app shows |
 |---|---|
 | OrbStack | The builds, while OrbStack runs |
-| Docker Desktop | "unknown": its volumes are in a virtual machine. This is normal, and everything else works |
-| Podman, Colima, Rancher Desktop and others | Nothing. Their builds are not looked for |
+| Docker Desktop | "unknown", because its volumes are in a virtual machine. This is normal |
+| Podman, Colima, Rancher Desktop and others | Nothing |
 
-It finds OrbStack and Docker Desktop only in `/Applications`.
+The agent finds OrbStack and Docker Desktop only in `/Applications`.
 
-## Vitals
+## Change, update or remove it
 
-As [on Linux](README.md#vitals), with these differences:
+**After a change to the config**, restart the agent:
 
-- "Used" memory is close to "Memory Used" in Activity Monitor.
-- A GPU has no memory of its own, so only its usage shows.
-- Temperature may show as "Chip", because newer Macs do not tell which part of the chip a sensor is in.
-- Coding agents count only under the account that the agent runs as, and not in containers.
-- Containers come from OrbStack and Docker Desktop in `/Applications`, and only while they run. Podman, Colima and others are not looked for.
+```sh
+sudo launchctl kickstart -k system/studio.flatlock.pilotlight.host-agent
+```
 
-## Change or update it
+**For a new version**, get the new code and build it as in step 1. Then replace the program, repeat step 4, and restart the agent with the command above:
 
-- After a change to the config: `sudo launchctl kickstart -k system/studio.flatlock.pilotlight.host-agent`.
-- New version: build it as in step 1, run the second `install` command of step 2, repeat step 4, then restart with the command above. Do not run the command for the config again, because it replaces yours.
-- Stop it, and keep it from starting again: `sudo launchctl bootout system/studio.flatlock.pilotlight.host-agent`, then delete its file in `/Library/LaunchDaemons`.
+```sh
+sudo install -m 755 target/release/pilotlight-host-agent /usr/local/bin/
+```
+
+Do not repeat all of step 2, because it replaces your config.
+
+**To remove it**, stop it first:
+
+```sh
+sudo launchctl bootout system/studio.flatlock.pilotlight.host-agent
+```
+
+Then delete these files:
+
+- `/Library/LaunchDaemons/studio.flatlock.pilotlight.host-agent.plist`
+- `/usr/local/bin/pilotlight-host-agent`
+- `/Library/Logs/pilotlight-host-agent.log`
+- `/etc/pilotlight/host-agent.conf`
 
 ## If it does not work
 
 `/Library/Logs/pilotlight-host-agent.log` shows every connection, and every message from macOS about sleep.
 
-| Log or message | Reason |
+| Log or message | What to do |
 |---|---|
-| `line …`, or `there is no … line` | The config is wrong. The agent stays stopped until you correct it and restart it |
-| `is not a Tailscale address` | `listen` and `allow` take only addresses in `100.64.0.0/10` or `fd7a:115c:a1e0::/48` |
-| `cannot listen on …` | Tailscale is not up yet, or the address is not this host's. The agent tries again about every 10 seconds |
-| `refused: not in the allow list` | Add that address as an `allow` line if it is your device |
-| `did not confirm the sleep notice` | The network went down first, or your own Mac was asleep |
-| Your own Mac cannot connect, but the agent runs and its log shows no connection | The firewall blocks the program: see step 4 |
+| `line …`, or `there is no … line` | The config is wrong. Correct that line, then restart the agent |
+| `is not a Tailscale address` | Use only addresses in `100.64.0.0/10` or `fd7a:115c:a1e0::/48` for `listen` and `allow` |
+| `cannot listen on …` | Check that Tailscale is up, and that the address is this host's. The agent tries again about every 10 seconds |
+| `refused: not in the allow list` | If it is your device, add its address as an `allow` line |
+| Your own Mac cannot connect, and the agent's log shows no connection | The firewall blocks the program. Repeat step 4 |
+| `did not confirm the sleep notice` | The network went down first, or your own Mac was asleep. The host then shows as "unreachable" |
