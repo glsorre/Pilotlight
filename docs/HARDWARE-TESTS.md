@@ -670,6 +670,8 @@ On the Mac, in the main window. The layout was written without a Mac.
 
 ## Host page: tabs
 
+"works on the mac", reported by Giuseppe (21 December 2026) for the feature as a whole. The single cases were not recorded, so the rows below stay as they are.
+
 On the Mac, in the main window. The layout was written without a Mac.
 
 | Case | How | Expected | Result |
@@ -687,6 +689,8 @@ On the Mac, in the main window. The layout was written without a Mac.
 | VoiceOver | move through the page | each tab says its name, what runs and whether it is selected; each button names its item | not tested |
 
 ## Host page: keeps its content while a host is checked again
+
+"works on the mac", reported by Giuseppe (21 December 2026) for the change as a whole. The single cases were not recorded, so the rows below stay as they are.
 
 On the Mac, with the main window open on a host with a host agent, SSH and containers.
 
@@ -781,7 +785,7 @@ On the Mac, with the app built from the change that added them. Each new app nee
 
 ## Quick actions: containers by Compose stack (issue #61)
 
-"works on the host", reported by Giuseppe (21 December 2026) for the feature as a whole. The container tool, its version and the single cases were not recorded, so the rows below stay as they are.
+"works on the host", reported by Giuseppe (21 December 2026) for the feature as a whole. The container tool, its version and the single cases were not recorded, so the rows below stay as they are. The same for folding a whole stack, on the Mac: "works on the mac" (21 December 2026).
 
 With the app built from this change, and a Linux host with Docker or rootless Podman. A test stack, in an empty folder on the host: `printf 'services:\n  a:\n    image: alpine\n    command: sleep 600\n  b:\n    image: alpine\n    command: sleep 600\n' > compose.yaml`, then `docker compose -p pilotlight-test up -d` or `podman-compose -p pilotlight-test up -d`. To remove it: the same with `down`.
 
