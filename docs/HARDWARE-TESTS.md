@@ -648,3 +648,20 @@ On the Mac, with the app built from this change and a Linux host with an SSH nam
 | After an action | in the panel, stop a container from the app | one read after the action, then the next about 15 s later, not at once | not tested |
 | Question | press Stop on a container, leave the question open for 30 s | no new `Accepted` line, and the list does not change under the question | works, reported by Giuseppe (20 December 2026) |
 | Host lost | with the panel open, pull the host's network cable | the last list stays, and "Read at" stops changing. When the host shows as unreachable, the list goes away as before | not tested |
+
+## Spike: terminal and VS Code in containers (issue #56)
+
+On the Mac, with `spike/sandbox-check/launch.sh`: a sandboxed, locally signed app, not Pilotlight itself. Not a build signed for TestFlight.
+
+| Case | How | Expected | Result |
+|---|---|---|---|
+| Default terminal | `launch.sh default` | the path of the app for `ssh://` links | not tested |
+| Terminal.app, `.command` file | `launch.sh terminal <id> <user>@<address> '<tool> exec -it <container> sh'` | a Terminal window with a shell in the container | fails: "pilotlight-test.command is damaged and cannot be opened", reported by Giuseppe (21 December 2026). The quarantine flag was not recorded |
+| Quarantine | the `quarantine` line of the `terminal` and `terminal-file` steps | whether the sandboxed app can clear the flag | not tested |
+| Terminal.app, `.terminal` file | `launch.sh terminal-file <id> <user>@<address> '<command>'` | a Terminal window with a shell in the container | not tested |
+| Terminal.app, user script | `launch.sh terminal-script <id> <user>@<address> '<command>'` | maybe a question whether the app may control Terminal, then a Terminal window with a shell in the container | not tested |
+| Ghostty | `launch.sh ghostty <id> <user>@<address> '<command>'`, plain and dev container | a Ghostty window with a shell in the container, as the right user and in the right folder | not tested |
+| VS Code, alias | `launch.sh url 'vscode://vscode-remote/ssh-remote+<alias>/<folder>'` | VS Code opens the folder on the host | not tested |
+| VS Code, hex `hostName` | the same with `ssh-remote+<hex of {"hostName":"<user>@<address>"}>` | the same, without an alias | not tested |
+| VS Code, dev container | the link from `storage.json`, as `vscode://vscode-remote/dev-container+<hex>@ssh-remote+<alias>/<path>` | VS Code opens the dev container | not tested |
+| VS Code, dev container, hex `hostName` | the same with the hex `hostName` in place of the alias | the same | not tested |

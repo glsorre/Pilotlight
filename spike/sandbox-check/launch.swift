@@ -27,12 +27,35 @@ func launch(_ a: [String]) {
         } catch {
             return report("write the .command file", false, error.localizedDescription)
         }
-        let quarantined = getxattr(file.path, "com.apple.quarantine", nil, 0, 0, 0) >= 0
-        report("write the .command file", true, "\(file.path), quarantined: \(quarantined)")
-        waitFor("open it with \(a[1])") { done in
-            NSWorkspace.shared.open([file], withApplicationAt: URL(fileURLWithPath: a[1]),
-                                    configuration: NSWorkspace.OpenConfiguration()) { _, e in done(e) }
+        report("write the .command file", true, file.path)
+        openFile(file, with: a[1])
+    case "terminal-file" where a.count == 2:
+        // Terminal's own settings file, a document: the window runs CommandString in the shell.
+        let file = URL(fileURLWithPath: NSTemporaryDirectory() + "pilotlight-test.terminal")
+        let settings: [String: Any] = [
+            "type": "Window Settings", "name": "Pilotlight test", "ProfileCurrentVersion": 2.07,
+            "CommandString": a[1], "RunCommandAsShell": false,
+        ]
+        do {
+            let data = try PropertyListSerialization.data(fromPropertyList: settings, format: .xml, options: 0)
+            try data.write(to: file)
+        } catch {
+            return report("write the .terminal file", false, error.localizedDescription)
         }
+        report("write the .terminal file", true, file.path)
+        openFile(file, with: "/System/Applications/Utilities/Terminal.app")
+    case "user-script" where a.count == 3:
+        // A script the user put in the app's Application Scripts folder runs outside the sandbox.
+        let folder = try? FileManager.default.url(for: .applicationScriptsDirectory, in: .userDomainMask,
+                                                  appropriateFor: nil, create: false)
+        guard let script = folder?.appending(path: a[1]) else {
+            return report("find the Application Scripts folder", false, "none")
+        }
+        let task: NSUserUnixTask
+        do { task = try NSUserUnixTask(url: script) } catch {
+            return report("find \(script.path)", false, "\(error)")
+        }
+        waitFor("run \(a[1])") { done in task.execute(withArguments: [a[2]]) { e in done(e) } }
     case "url" where a.count == 2:
         guard let url = URL(string: a[1]) else { return report("open the link", false, "not a URL") }
         waitFor("open \(url.scheme ?? "") link") { done in
@@ -40,6 +63,19 @@ func launch(_ a: [String]) {
         }
     default:
         report("launch", false, "unknown step: see launch.sh")
+    }
+}
+
+/// Also tries to clear the quarantine flag, which a sandboxed app is said not to be able to do.
+func openFile(_ file: URL, with app: String) {
+    let isQuarantined = { getxattr(file.path, "com.apple.quarantine", nil, 0, 0, 0) >= 0 }
+    let before = isQuarantined()
+    let cleared = removexattr(file.path, "com.apple.quarantine", 0) == 0
+    report("quarantine", !isQuarantined(),
+           "before: \(before), removexattr: \(cleared ? "ok" : errnoText()), after: \(isQuarantined())")
+    waitFor("open \(file.lastPathComponent) with \(app)") { done in
+        NSWorkspace.shared.open([file], withApplicationAt: URL(fileURLWithPath: app),
+                                configuration: NSWorkspace.OpenConfiguration()) { _, e in done(e) }
     }
 }
 
