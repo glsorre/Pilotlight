@@ -210,7 +210,7 @@ For the cases with an update: set `update.mode` to `manual` and keep an older VS
 | Linux, disk | as in `df -h / ~` | works, reported by Giuseppe (20 December 2026) |
 | Linux, uptime | as in `uptime` | works, reported by Giuseppe (20 December 2026) |
 | Linux, Claude Code | as many sessions as in `ps`, with the longest time. One more after a start in a terminal, one less after quitting it | works, reported by Giuseppe (20 December 2026) |
-| Linux, Claude Code in VS Code and in a container | each session counts once | not recorded separately |
+| Linux, Claude Code in VS Code and in a container | each session counts once | works, reported by Giuseppe (21 December 2026) |
 | Linux, `podman ps` under the agent's service, which makes the home folder read-only | it lists the containers, or "not available" with a reason | it lists the containers, reported by Giuseppe (20 December 2026) |
 | Linux, Podman containers | names, images and times as in `podman ps`, and the count of stopped ones as in `podman ps -a` | they show (20 December 2026). Whether names, images, times and the count of stopped ones match is not recorded |
 | Linux, Podman not used since the start of the host | "not used since the start of the host", and no `pause.pid` in `/run/user/<id>/libpod/tmp` | not tested |
@@ -619,6 +619,38 @@ Prepare, with the app built from this change:
 | Phone hotspot | Start, Log and Stop | as at home | not tested |
 
 Not done: Jupyter in a dev container. A Mac as the host is not tested, see issue #19.
+
+## Quick actions: dev servers (issue #58)
+
+### On Linux, without a Mac
+
+The list script that the app sends, run by `sh` in the devcontainer, without SSH, 21 December 2026:
+
+| Case | Result |
+|---|---|
+| Node server on `0.0.0.0`, started with `node web.js --token SECRET` | one server, "web", with its port and "network". `SECRET` was not in the output |
+| This repository, open in VS Code | 6 processes of Claude Code listened on `localhost`, all with the path of their program, by which the app leaves them out |
+
+The tests in `core/src/quick_actions/dev_servers.rs` run the same scripts with real processes: also Stop, a server that ignores it, a task with its port, and a dev container with a fake Docker.
+
+### On the Mac
+
+With the app built from this change and a Linux host. In Settings, add the project folder of each case.
+
+All cases work, reported by Giuseppe (21 December 2026).
+
+| Case | How | Expected | Result |
+|---|---|---|---|
+| VS Code terminal | start a dev server in a terminal of VS Code, close VS Code, look under "Dev servers" | its short name, port and time | works, reported by Giuseppe (21 December 2026) |
+| Coding agent | let Claude Code start a dev server in a project | a row for the server, none for Claude Code or VS Code | works, reported by Giuseppe (21 December 2026) |
+| Dev container | start one in a running dev container | a row with "dev container …" | works, reported by Giuseppe (21 December 2026) |
+| Stop | press Stop, on the host and in the dev container | it asks first, then the row goes. `ss -ltn` no longer shows the port | works, reported by Giuseppe (21 December 2026) |
+| Watcher | stop a server that `nodemon` runs | the server ends or, if the port is used again, a message names the port | works, reported by Giuseppe (21 December 2026) |
+| Task | run a dev server from "Tasks" | its row there says "on port …", and "Dev servers" does not have it | works, reported by Giuseppe (21 December 2026) |
+| Notebook | run Jupyter in a project | only under "Notebooks", also with an open notebook | works, reported by Giuseppe (21 December 2026) |
+| Pin | pin a server, stop it, start it again on the same port | "Not on the host now", then the row again | works, reported by Giuseppe (21 December 2026) |
+
+A Mac as the host is not tested, see issue #19.
 
 ## Host page: the new layout
 

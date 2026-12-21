@@ -4,6 +4,7 @@
 
 mod coding_agents;
 mod containers;
+mod dev_servers;
 mod notebooks;
 mod open;
 pub(crate) mod project_folders;
@@ -186,6 +187,7 @@ const PLUGINS: &[&dyn Plugin] = &[
     &containers::Containers,
     &coding_agents::CodingAgents,
     &tasks::Tasks,
+    &dev_servers::DevServers,
     &notebooks::Notebooks,
 ];
 

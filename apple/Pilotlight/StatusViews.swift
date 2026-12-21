@@ -573,6 +573,7 @@ private struct SectionTitle: View {
         case "Coding agents", "Coding agent sessions": "terminal"
         case "Containers": "shippingbox"
         case "Tasks": "hammer"
+        case "Dev servers": "server.rack"
         case "Notebooks": "book"
         case "Uptime": "clock"
         default: "gauge.medium"
