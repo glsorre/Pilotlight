@@ -760,7 +760,10 @@ With the app built from this change, and a Linux host with Docker or rootless Po
 | podman-compose, Podman before 5 | the same with Podman 3 or 4 | the same, and the list does not fail | not tested |
 | podman-compose, Podman 5 or later | the same | the same | not tested |
 | Without a stack | also run a plain container | it is above the groups, in no group | not tested |
-| Partly stopped | Stop on one of the two | the group stays among the running ones, and folded it shows only the other | not tested |
+| Partly stopped | Stop on one of the two | the group stays among the running ones and says "1 of 2 running" | not tested |
+| Folded | look at the section, then click the line of the stack twice | at first one line for each stack and for "Dev containers", such as "2 of 2 running", with no containers below. The first click shows all its containers, the second hides them | not tested |
+| Unhealthy | add `healthcheck: {test: "false", interval: 2s, retries: 1}` to `a`, `up -d`, wait 10 s, refresh | folded, the line has a red mark. Unfolded, the mark is on the container | not tested |
+| Other sections | fold a project in Tasks with a running task | the running task still shows below it | not tested |
 | Order | make one container again: `up -d --force-recreate a` | the groups keep their places | not tested |
 | Dev container in a stack | open a dev container that uses `dockerComposeFile` | it is in the group of its stack, with Terminal and Open in VS Code, and not under "Dev containers" | not tested |
 | Pin | pin a container of the stack, then make it again | the panel still shows it, with its full name | not tested |

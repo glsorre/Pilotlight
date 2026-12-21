@@ -1056,7 +1056,7 @@ struct QuickActionsView: View {
                     if active > 0 { Text("\(active) active").font(.callout).foregroundStyle(.secondary) }
                 }
                 rows(items.filter { $0.group == nil }, in: section.title)
-                groups(items, in: section.title)
+                groups(items, in: section)
             }
         }
         .panel()
@@ -1096,17 +1096,25 @@ struct QuickActionsView: View {
         }
     }
 
-    /// One line for each group. While it is folded, only what runs shows below it.
-    private func groups(_ items: [QuickActionItem], in section: String) -> some View {
+    /// One line for each group. While it is folded, only what runs shows below it, or nothing if the
+    /// section folds that too.
+    private func groups(_ items: [QuickActionItem], in section: QuickActionSection) -> some View {
         let names = items.compactMap(\.group).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
         return ForEach(names.map { "group/\($0)" }, id: \.self) { id in
             let all = items.filter { $0.group.map { "group/\($0)" } == id }
             let isOpen = openGroups.contains(id)
+            let active = all.filter(\.isActive)
+            let folded = section.foldsWhatRuns ? [] : active
+            let hidesFailed = !isOpen && section.foldsWhatRuns && all.contains { $0.tone == .failed }
             Button { openGroups.formSymmetricDifference([id]) } label: {
                 HStack(spacing: 8) {
                     FoldMark(isOpen: isOpen).frame(width: 20)
                     Text(all.first?.group ?? "").fontWeight(.medium)
-                    Text("\(all.count)").foregroundStyle(.secondary).monospacedDigit()
+                    Text(section.foldsWhatRuns ? "\(active.count) of \(all.count) running" : "\(all.count)")
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                    // Folded, nothing else shows it.
+                    if hidesFailed { ToneMark(tone: .failed) }
                     // Its tasks run there, not on the host. Folded, its line is all that shows whether
                     // that runs.
                     if let place = all.first?.place {
@@ -1117,8 +1125,9 @@ struct QuickActionsView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityValue(isOpen ? "Shown" : "Hidden")
-            ForEach(all.filter { isOpen || $0.isActive }, id: \.id) { row($0, in: section).padding(.leading, 28) }
+            .help(hidesFailed ? "Something in it has a problem" : "")
+            .accessibilityValue((isOpen ? "Shown" : "Hidden") + (hidesFailed ? ", with a problem" : ""))
+            ForEach(isOpen ? all : folded, id: \.id) { row($0, in: section.title).padding(.leading, 28) }
         }
     }
 
