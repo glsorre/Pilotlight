@@ -1,6 +1,6 @@
 # Pilotlight
 
-**See, wake and manage your home dev machine from the Mac menu bar.**
+**See, wake and manage your remote dev machine from the Mac menu bar.**
 
 Pilotlight is for developers who work on a Mac but code on a more powerful Linux or macOS machine at home, over VS Code Remote. It shows whether that machine is reachable, wakes it when it sleeps, and warns you before a VS Code update costs you a long download on the road.
 
