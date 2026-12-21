@@ -1,6 +1,6 @@
 # Pilotlight: agent brief
 
-Owner: Giuseppe Sorrentino (Flatlock studio). Written 31 October 2026, revised 18 December 2026.
+Owner: Giuseppe Sorrentino (Flatlock studio). Written 31 October 2026, revised 20 December 2026.
 
 ## 1. What Pilotlight is
 
@@ -48,7 +48,7 @@ Starts after the core prototype works.
 1. **Mesh networks and the SSH route.** Tailscale becomes one plugin in the Mac app, and NetBird the second: one choice for the whole setup. The SSH route of a host is Automatic, Mesh or Outside, for quick actions only. Automatic uses the mesh address if the mesh network reaches the host, otherwise the outside address. It never changes routes, DNS or VPN settings. The design is in #11.
 2. **Host vitals.** CPU, memory, network, disk, GPU, temperature, uptime, containers and coding agents, reported by the host agent. The design is in #10.
 3. **Quick actions** on the host, for use with VS Code closed. They run over SSH, not through the host agent, which stays read-only. The list, the rules and the order of the steps are in #12:
-   - **Containers:** start, stop, restart, last log lines.
+   - **Containers:** start, stop, restart, last log lines; open a terminal in the Mac's default terminal app, and open a dev container in VS Code. The design is in #56.
    - **Coding agents:** the state of each Claude Code and Codex session, and what it waits for; stop background sessions of Claude Code.
    - **Tasks:** run and stop the builds and dev servers that a project defines itself, in mise, `package.json` or `tasks.json`.
    - **Notebooks:** see, start and stop Jupyter servers.
@@ -108,7 +108,7 @@ The app builds only on macOS: see `README.md`. Cross-compile tasks are in `mise.
 - **Host agent trust boundary.** The agent is read-only: it reports state and never changes the host. One exception: it may delay the host's sleep (2 s at most), so that its sleep notice gets out first: with a logind *delay* lock on Linux, and by answering macOS's sleep message late on a Mac. It never cancels a sleep. It only pushes messages and never acts on what it receives. It has the same network limits as the relay: its mesh network address only, the owner's peers only, no shell built from request input.
 - **What vitals never contain:** command lines (they can contain prompts and passwords), environment variables, ports, connections, a list of top processes, and the sessions or output of coding agents. Coding agents are matched only by the name or the folder of their program. Containers show only name, image, state and time. `sysinfo` must not list processes: on a Mac it reads their command lines.
 - **Quick actions run only known commands.** They come from a fixed list in the code, or from the tasks of a project folder that the user approved. Never accept a typed command, use `sudo`, delete anything, run `mise trust`, or repeat an action whose result is unknown. Ask first for every stop and restart, and for a task that is new or has changed. No shell built from names or paths that a host reports without quoting them.
-- **Quick actions and dev containers.** `docker exec` and `podman exec` only in running dev containers, as the container's own user. The tasks of a project with a dev container never run on the host.
+- **Quick actions and dev containers.** Pilotlight's own scripts use `docker exec` and `podman exec` only in running dev containers, as the container's own user. The terminal action may open an interactive shell in any running container, as its default user (a dev container's `remoteUser`), and runs nothing in it but the shell. The tasks of a project with a dev container never run on the host.
 - **What quick actions write and show.** On the host, they write only to `~/.local/state/pilotlight`. Never show or keep the prompts or output of coding agents, or Jupyter's access tokens.
 - **Never start a container tool.** This is also true for quick actions: if the tool does not run, its actions are unavailable. The agent runs `docker ps` and `podman ps` only if the tool already runs, at most every 15 s, and only for the list in the vitals. Asking a stopped Docker can start it, and the first `podman ps` creates a process. Never tell the user to give the agent's account more access.
 - **Never touch the VS Code Server binary.** Do not download, bundle, pre-stage, pin, patch or fake the version of Microsoft's VS Code Server. Its licence forbids working around its limits and using it with other clients. Reading which server builds are installed on the host is fine.
@@ -119,7 +119,7 @@ The app builds only on macOS: see `README.md`. Cross-compile tasks are in `mise.
 
 ## 6. Do not build yet
 
-Putting a host to sleep or keeping it awake during a task, Compose projects, terminals, live logs, opening notebooks in the Mac's browser, prompts to coding agents, hosts on different LANs, mesh networks other than Tailscale and NetBird, VPS providers, automatic route switching, Docker updates, installers, auto-update.
+Putting a host to sleep or keeping it awake during a task, Compose projects, a terminal inside Pilotlight, live logs, opening notebooks in the Mac's browser, prompts to coding agents, hosts on different LANs, mesh networks other than Tailscale and NetBird, VPS providers, automatic route switching, Docker updates, installers, auto-update.
 
 ## 7. What the spikes found
 
