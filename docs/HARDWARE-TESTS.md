@@ -637,16 +637,18 @@ The tests in `core/src/quick_actions/dev_servers.rs` run the same scripts with r
 
 With the app built from this change and a Linux host. In Settings, add the project folder of each case.
 
+"Works on the host", reported by Giuseppe (21 December 2026) for the feature as a whole. Which of these cases were tried was not recorded.
+
 | Case | How | Expected | Result |
 |---|---|---|---|
-| VS Code terminal | start a dev server in a terminal of VS Code, close VS Code, look under "Dev servers" | its short name, port and time | not tested |
-| Coding agent | let Claude Code start a dev server in a project | a row for the server, none for Claude Code or VS Code | not tested |
-| Dev container | start one in a running dev container | a row with "dev container …" | not tested |
-| Stop | press Stop, on the host and in the dev container | it asks first, then the row goes. `ss -ltn` no longer shows the port | not tested |
-| Watcher | stop a server that `nodemon` runs | the server ends or, if the port is used again, a message names the port | not tested |
-| Task | run a dev server from "Tasks" | its row there says "on port …", and "Dev servers" does not have it | not tested |
-| Notebook | run Jupyter in a project | only under "Notebooks", also with an open notebook | not tested |
-| Pin | pin a server, stop it, start it again on the same port | "Not on the host now", then the row again | not tested |
+| VS Code terminal | start a dev server in a terminal of VS Code, close VS Code, look under "Dev servers" | its short name, port and time | not recorded separately |
+| Coding agent | let Claude Code start a dev server in a project | a row for the server, none for Claude Code or VS Code | not recorded separately |
+| Dev container | start one in a running dev container | a row with "dev container …" | not recorded separately |
+| Stop | press Stop, on the host and in the dev container | it asks first, then the row goes. `ss -ltn` no longer shows the port | not recorded separately |
+| Watcher | stop a server that `nodemon` runs | the server ends or, if the port is used again, a message names the port | not recorded separately |
+| Task | run a dev server from "Tasks" | its row there says "on port …", and "Dev servers" does not have it | not recorded separately |
+| Notebook | run Jupyter in a project | only under "Notebooks", also with an open notebook | not recorded separately |
+| Pin | pin a server, stop it, start it again on the same port | "Not on the host now", then the row again | not recorded separately |
 
 A Mac as the host is not tested, see issue #19.
 
