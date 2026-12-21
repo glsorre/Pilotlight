@@ -750,6 +750,8 @@ On the Mac, with the app built from the change that added them. Each new app nee
 
 ## Quick actions: containers by Compose stack (issue #61)
 
+"works on the host", reported by Giuseppe (21 December 2026) for the feature as a whole. The container tool, its version and the single cases were not recorded, so the rows below stay as they are.
+
 With the app built from this change, and a Linux host with Docker or rootless Podman. A test stack, in an empty folder on the host: `printf 'services:\n  a:\n    image: alpine\n    command: sleep 600\n  b:\n    image: alpine\n    command: sleep 600\n' > compose.yaml`, then `docker compose -p pilotlight-test up -d` or `podman-compose -p pilotlight-test up -d`. To remove it: the same with `down`.
 
 | Case | How | Expected | Result |
