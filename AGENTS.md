@@ -87,6 +87,7 @@ Starts after the core prototype works.
 | `relay/` | Relay setup steps, example config, service file |
 | `host-agent/` | Host agent setup steps, example config, service file |
 | `install/` | `install.sh`: installs, updates and removes the relay and host agent on Linux. The timer that runs it once a day |
+| `scripts/package-services.sh`, `scripts/sign-services.sh` | Pack and sign a release of the relay and host agent, for `release-services.yml` |
 | `spike/` | Example client config, sandbox check, VS Code Server watcher |
 
 The host agent runs on Linux and macOS. It sends the sleep notice, the server builds and the vitals. The update check is in Mac builds only, through Apple's own TLS, behind the `update-check` feature. The host agent for a Mac is built with `--no-default-features --features temperature`, so the relay and host agent contain no HTTP code. On Linux, a systemd timer updates them with `install.sh`, as root and apart from them. The design is in #65. The app is built without `temperature`, which needs private macOS functions that the App Store refuses. The devcontainer has no Apple SDK: it can type-check for macOS, but only a Mac or CI can link.

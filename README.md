@@ -53,8 +53,9 @@ open apple/Pilotlight.xcodeproj
 
 - `ci.yml`: Rust checks on Linux, and `install.sh` under systemd; on macOS, an unsigned app build and the host agent as a service. The macOS job is off for now. No secrets.
 - `release.yml`: on a `v*` tag (or run by hand), signs and uploads to App Store Connect. The build then shows up in TestFlight.
+- `release-services.yml`: on a `services-v*` tag, builds, signs and publishes the relay and the host agent on GitHub Releases. Every device with automatic updates installs it within about a day.
 
-### Setup for releases (once)
+### Setup for TestFlight releases (once)
 
 1. App Store Connect: create the app with bundle ID `studio.flatlock.pilotlight`.
 2. App Store Connect → Users and Access → Integrations → Keys: create a key with the **Admin** role (cloud-managed signing needs it). Download the `.p8` (only possible once).
@@ -68,3 +69,40 @@ open apple/Pilotlight.xcodeproj
 | `TEAM_ID` | Team ID from developer.apple.com → Membership |
 
 4. Add a real app icon to `apple/Pilotlight/Assets.xcassets/AppIcon.appiconset` before the first upload.
+
+### Setup for releases of the relay and the host agent (once)
+
+The repository must be public: before that, devices cannot download a release, and GitHub does not offer the approval step.
+
+1. On your computer, outside this folder, make the signing key. It has no passphrase, because GitHub Actions uses it:
+
+   ```sh
+   ssh-keygen -t ed25519 -N '' -C pilotlight-release -f ~/pilotlight-release
+   ```
+
+2. Copy the first two words of `~/pilotlight-release.pub` into `RELEASE_KEY` in `install/install.sh`, like `RELEASE_KEY='ssh-ed25519 AAAA…'`, and merge that.
+3. Make the environment. Only `services-v*` tags can use it, and it waits for your approval:
+
+   ```sh
+   gh api -X PUT repos/glsorre/Pilotlight/environments/services-release --input - <<END
+   {"reviewers": [{"type": "User", "id": $(gh api user -q .id)}],
+    "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
+   END
+   gh api -X POST repos/glsorre/Pilotlight/environments/services-release/deployment-branch-policies \
+     -f name='services-v*' -f type=tag
+   gh secret set SERVICES_SIGNING_KEY --repo glsorre/Pilotlight --env services-release < ~/pilotlight-release
+   ```
+
+4. Move `~/pilotlight-release` to a safe place, such as a password manager. Without it, installed devices accept no more updates, and each one needs the install command again.
+
+### Release the relay and the host agent
+
+1. Set `version` in `core/Cargo.toml`, run `cargo build`, and merge both changed files. If the host agent's protocol changed, release the app first.
+2. Tag it. The tag must have the same version:
+
+   ```sh
+   git tag services-v0.1.0
+   git push origin services-v0.1.0
+   ```
+
+3. On GitHub, open the run under **Actions**, select **Review deployments** and approve it.
