@@ -706,8 +706,8 @@ On the Mac, with the app built from the change that added them. Each new app nee
 
 | Case | How | Expected | Result |
 |---|---|---|---|
-| Lists | Settings > General > Containers | Terminal app: "System default (<app>)", the installed ones of Terminal, iTerm2, Ghostty, WezTerm, kitty and Alacritty, and Off. Editor: the installed ones of VS Code and Cursor, and Off. VS Code is chosen at first | not tested |
-| Off | Terminal app and Editor on Off, Save | the buttons go from the panel and the main window. Under Terminal app, the path of the saved script | not tested |
+| Lists | Settings > General > Containers | Terminal app: "System default (<app>)", the installed ones of Terminal, iTerm2, Ghostty, WezTerm, kitty and Alacritty, and Off. Editor: the installed ones of VS Code and Cursor, and Off. VS Code is chosen at first | "settings show the apps", reported by Giuseppe (21 December 2026). Which apps, and the first choice of Editor, were not recorded |
+| Off | Terminal app and Editor on Off, Save | the buttons go from the panel and the main window. Under Terminal app, the path of the saved script | the buttons go from the panel and the main window, reported by Giuseppe (21 December 2026). The path under Terminal app was not recorded |
 | Removed | choose an app, then remove it from /Applications | Settings shows it as "(not installed)". The button says it is not installed, and opens no other app | not tested |
 | Ghostty | Terminal app: Ghostty, 1.3 or later | a Ghostty window with a shell in the container, which stays after `exit` | not tested |
 | Ghostty, old | Ghostty before 1.3 | "Ghostty 1.3 or later is needed." | not tested |
