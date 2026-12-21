@@ -156,6 +156,12 @@ final class AppModel {
     func shownStatus(of id: String) -> Status? { statuses[id] ?? kept[id]?.status }
     func shownAgent(of id: String) -> AgentNote? { agents[id] ?? kept[id]?.agent }
     func shownVitals(of id: String) -> [VitalsSection]? { vitals[id] ?? kept[id]?.vitals }
+    /// Without what quick actions already list. Nil = the host does not answer, or its agent sent nothing.
+    func vitalsSummaries(of id: String) -> [VitalsSummary]? {
+        guard shownStatus(of: id)?.path.answers == true, let vitals = shownVitals(of: id) else { return nil }
+        return summarizeVitals(sections: vitals.filter { !offersActions(for: $0, on: id) })
+    }
+
     func shownGraphs(of id: String) -> [VitalsGraph] { graphs[id] ?? kept[id]?.graphs ?? [] }
 
     init() {

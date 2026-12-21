@@ -83,7 +83,7 @@ Starts after the core prototype works.
 | `core/src/bin/pilotlight.rs` | Client CLI: `wake <host>`, `status`, `agent <host>` and `vscode <host>` |
 | `core/src/bin/pilotlight-relay.rs` | Relay |
 | `core/src/bin/pilotlight-host-agent.rs` | Host agent |
-| `apple/` | SwiftUI app: menu-bar panel, main window, Settings; `Terminal.swift` runs the terminal script. XcodeGen makes the Xcode project |
+| `apple/` | SwiftUI app: menu-bar panel, main window, Settings; `HostPage.swift` has the tabs of the host page; `Terminal.swift` runs the terminal script. XcodeGen makes the Xcode project |
 | `relay/` | Relay setup steps, example config, service file |
 | `host-agent/` | Host agent setup steps, example config, service file |
 | `spike/` | Example client config, sandbox check, VS Code Server watcher |

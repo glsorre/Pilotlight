@@ -80,7 +80,7 @@ Something the user starts on a host from Pilotlight, over SSH, such as restartin
 _Avoid_: Command, shortcut, remote command
 
 **Pinned item**:
-A quick action item, such as a container or a task, that the user pinned to the menu-bar panel. The panel shows it with all its actions, besides the coding agents that wait for the user and the running tasks. The main window shows everything.
+A quick action item, such as a container or a task, that the user pinned. The menu-bar panel and the overview of the host page show it with all its actions, besides the coding agents that wait for the user and the running tasks. The other tabs of the host page show everything.
 _Avoid_: Favourite, bookmark, shortcut
 
 **Compose stack**:

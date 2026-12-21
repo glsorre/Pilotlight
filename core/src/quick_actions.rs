@@ -120,12 +120,14 @@ pub struct PinnedItem {
     pub label: String,
 }
 
-/// One row of the menu-bar panel.
+/// One row of the menu-bar panel, and of the overview in the main window.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct PanelItem {
     /// What would pin it, or unpin it.
     pub pin: PinnedItem,
     pub is_pinned: bool,
+    /// It waits for the user, or the user waits for it. These come first.
+    pub matters_now: bool,
     pub content: PanelContent,
 }
 
@@ -279,7 +281,7 @@ impl PinnedItem {
 }
 
 /// What the menu-bar panel shows of `sections`: first what matters now, then the pins in their
-/// order. The main window shows everything.
+/// order. The overview in the main window shows the same, its other tabs show everything.
 #[uniffi::export]
 pub fn panel_quick_actions(
     sections: Vec<QuickActionSection>,
@@ -305,6 +307,7 @@ pub fn panel_quick_actions(
         .map(|(pin, item)| PanelItem {
             is_pinned: pinned.iter().any(|p| p.is_same(pin)),
             pin: pin.clone(),
+            matters_now: true,
             content: PanelContent::Item((*item).clone()),
         })
         .collect();
@@ -330,6 +333,7 @@ pub fn panel_quick_actions(
         rows.push(PanelItem {
             pin,
             is_pinned: true,
+            matters_now: false,
             content,
         });
     }
@@ -597,6 +601,8 @@ mod tests {
             row("Tasks", "gone", true),
         ];
         assert_eq!(panel(&sections, &pins), expected);
+        let now: Vec<_> = rows.iter().map(|r| r.matters_now).collect();
+        assert_eq!(now, [true, false, false, false]);
         let missing: Vec<_> = rows
             .iter()
             .filter_map(|r| match &r.content {

@@ -416,9 +416,6 @@ struct HostHeader: View {
         let status = model.shownStatus(of: host.id)
         let isChecking = model.statuses[host.id] == nil
         let answers = status?.path.answers == true
-        // While the host does not answer, its agent cannot either.
-        let agent = answers ? model.shownAgent(of: host.id) : nil
-        let servers = model.vsCodeLines(for: host)
         VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: status.symbol)
@@ -450,24 +447,38 @@ struct HostHeader: View {
             if model.wakes[host.id] != nil {
                 VStack(alignment: .leading, spacing: 8) { WakeView(host: host) }.panel()
             }
-            if agent != nil || !servers.isEmpty {
-                TileGrid(minWidth: 220) {
-                    if let agent {
-                        FactTile(
-                            symbol: "antenna.radiowaves.left.and.right", label: "Host agent", text: agent.text,
-                            mark: agent.isConnected ? .good : .problem)
-                    }
-                    ForEach(servers, id: \.label) { line in
-                        FactTile(symbol: line.symbol, label: line.label, text: line.text, mark: line.mark)
-                    }
-                }
-            }
         }
     }
 }
 
-/// One thing that a connection to the host needs, and its state.
-private struct FactTile: View {
+/// What a connection to the host needs: its agent and the VS Code Server.
+struct HostFacts: View {
+    let host: HostSettings
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        // While the host does not answer, its agent cannot either.
+        let answers = model.shownStatus(of: host.id)?.path.answers == true
+        let agent = answers ? model.shownAgent(of: host.id) : nil
+        let servers = model.vsCodeLines(for: host)
+        if agent != nil || !servers.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                if let agent {
+                    FactRow(
+                        symbol: "antenna.radiowaves.left.and.right", label: "Host agent", text: agent.text,
+                        mark: agent.isConnected ? .good : .problem)
+                }
+                ForEach(servers, id: \.label) { line in
+                    FactRow(symbol: line.symbol, label: line.label, text: line.text, mark: line.mark)
+                }
+            }
+            .panel()
+        }
+    }
+}
+
+/// One of them, and its state.
+private struct FactRow: View {
     enum Mark { case good, download, problem, unknown }
 
     let symbol: String
@@ -489,7 +500,6 @@ private struct FactTile: View {
             markImage.accessibilityHidden(true)
         }
         .accessibilityElement(children: .combine)
-        .panel()
     }
 
     @ViewBuilder
@@ -511,7 +521,7 @@ extension ServerLine {
         return "chevron.left.forwardslash.chevron.right"
     }
 
-    fileprivate var mark: FactTile.Mark {
+    fileprivate var mark: FactRow.Mark {
         switch state {
         case .ready: .good
         case .willDownload: .download
@@ -520,34 +530,9 @@ extension ServerLine {
     }
 }
 
-/// The host page: the state first, then the vitals and what the user can do.
-struct HostPage: View {
-    let host: HostSettings
-    @Binding var asked: AskedAction?
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                HostHeader(host: host)
-                // While the host does not answer, its agent cannot either.
-                if model.shownStatus(of: host.id)?.path.answers == true, let vitals = model.shownVitals(of: host.id) {
-                    let shown = vitals.filter { !model.offersActions(for: $0, on: host.id) }
-                    VitalsView(summaries: summarizeVitals(sections: shown), graphs: model.shownGraphs(of: host.id))
-                }
-                if host.sshName != nil { QuickActionsView(host: host, asked: $asked) }
-                if host.outsideAddress != nil { SshRouteSection(host: host) }
-            }
-            .padding(20)
-            .frame(maxWidth: 1200)
-            .frame(maxWidth: .infinity)
-        }
-    }
-}
-
 extension View {
     /// The surface of one group on the host page. In a `TileGrid`, it fills its tile.
-    fileprivate func panel() -> some View {
+    func panel() -> some View {
         padding(12)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(.quinary, in: RoundedRectangle(cornerRadius: 10))
@@ -555,7 +540,7 @@ extension View {
 }
 
 /// The name of a vitals or quick actions section.
-private struct SectionTitle: View {
+struct SectionTitle: View {
     let title: String
 
     var body: some View {
@@ -636,8 +621,6 @@ struct TileGrid: Layout {
 struct VitalsView: View {
     let summaries: [VitalsSummary]
     let graphs: [VitalsGraph]
-    /// For all sections and hosts, to compare them.
-    @AppStorage("showsVitalsDetails") private var showsDetails = false
 
     var body: some View {
         let tiles = summaries.filter(hasTile)
@@ -646,20 +629,14 @@ struct VitalsView: View {
             HStack {
                 Text("Vitals").font(.headline).accessibilityAddTraits(.isHeader)
                 if !graphs.isEmpty { Text("Last 10 minutes").font(.callout).foregroundStyle(.secondary) }
-                Spacer()
-                if summaries.contains(where: { !$0.details.isEmpty }) {
-                    Toggle("Details", isOn: $showsDetails).toggleStyle(.button).controlSize(.small)
-                }
             }
             if summaries.isEmpty {
                 Text("Update the host agent to see vitals").foregroundStyle(.secondary).panel()
             }
             if !tiles.isEmpty {
-                TileGrid(minWidth: 220) {
+                TileGrid(minWidth: 320) {
                     ForEach(tiles, id: \.title) { summary in
-                        VitalsTile(
-                            summary: summary, graphs: graphs.filter { $0.section == summary.title },
-                            showsDetails: showsDetails)
+                        VitalsTile(summary: summary, graphs: graphs.filter { $0.section == summary.title })
                     }
                 }
             }
@@ -699,7 +676,7 @@ struct VitalsView: View {
             }
             .multilineTextAlignment(.trailing)
         }
-        if showsDetails, !summary.details.isEmpty {
+        if !summary.details.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(summary.details, id: \.label) { VitalsRow(reading: $0) }
             }
@@ -715,11 +692,10 @@ extension VitalsReading {
     }
 }
 
-/// One section at a glance. Small bars, such as the cores of the CPU, always show.
+/// One section, with all its values.
 struct VitalsTile: View {
     let summary: VitalsSummary
     let graphs: [VitalsGraph]
-    let showsDetails: Bool
 
     var body: some View {
         let bars = summary.details.filter { $0.percents != nil }
@@ -730,10 +706,10 @@ struct VitalsTile: View {
                 // Lines with a label, such as two disks, are equally important.
                 VitalsLineView(
                     line: line, graph: graphs.first { $0.line == line.label },
-                    leads: line.label.isEmpty || summary.lines.count == 1)
+                    leads: line.label.isEmpty || summary.lines.count == 1, graphHeight: 84)
             }
             ForEach(bars, id: \.label) { VitalsRow(reading: $0) }
-            if showsDetails, !others.isEmpty {
+            if !others.isEmpty {
                 Divider()
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(others, id: \.label) { VitalsRow(reading: $0) }
@@ -765,27 +741,45 @@ struct VitalsLineView: View {
     let graph: VitalsGraph?
     /// It is the main value of its tile.
     let leads: Bool
+    let graphHeight: CGFloat
+    var showsScale = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             if leads {
                 VStack(alignment: .leading, spacing: 2) {
-                    value.font(.title3.weight(.semibold))
+                    VitalsLineValue(line: line).font(.title3.weight(.semibold))
                     if !line.label.isEmpty { Text(line.label).font(.callout).foregroundStyle(.secondary) }
                 }
             } else {
-                LabelAndValue(label: line.label) { value }.font(.callout)
+                LabelAndValue(label: line.label) { VitalsLineValue(line: line) }.font(.callout)
             }
-            if let graph {
-                GraphView(graph: graph, isAlmostFull: line.isAlmostFull)
-            } else if let share = line.share {
-                Meter(share: share, isAlmostFull: line.isAlmostFull)
-            }
+            VitalsLineChart(line: line, graph: graph, graphHeight: graphHeight, showsScale: showsScale)
         }
         .accessibilityElement(children: .combine)
     }
+}
 
-    private var value: some View {
+/// Its graph, or its meter if it changes too slowly for one.
+struct VitalsLineChart: View {
+    let line: VitalsLine
+    let graph: VitalsGraph?
+    let graphHeight: CGFloat
+    let showsScale: Bool
+
+    var body: some View {
+        if let graph {
+            GraphView(graph: graph, isAlmostFull: line.isAlmostFull, height: graphHeight, showsScale: showsScale)
+        } else if let share = line.share {
+            Meter(share: share, isAlmostFull: line.isAlmostFull)
+        }
+    }
+}
+
+struct VitalsLineValue: View {
+    let line: VitalsLine
+
+    var body: some View {
         HStack(spacing: 6) {
             if line.isAlmostFull {
                 Image(systemName: "exclamationmark.triangle.fill")
@@ -823,6 +817,8 @@ struct LabelAndValue<Value: View>: View {
 struct GraphView: View {
     let graph: VitalsGraph
     let isAlmostFull: Bool
+    let height: CGFloat
+    let showsScale: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -851,23 +847,27 @@ struct GraphView: View {
                 AxisMarks(values: [0, graph.top / 2, graph.top]) { _ in AxisGridLine() }
             }
             .chartLegend(.hidden)
-            .frame(height: 52)
-            HStack(spacing: 10) {
-                if graph.series.count > 1 {
-                    ForEach(graph.series, id: \.label) { series in
-                        HStack(spacing: 4) {
-                            Capsule().fill(color(of: series)).frame(width: 10, height: 3)
-                            Text(series.label)
-                        }
-                    }
-                }
-                Spacer(minLength: 0)
-                Text("0 to \(graph.topText)").monospacedDigit()
-            }
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .frame(height: height)
+            if showsScale { scale }
         }
         .accessibilityHidden(true)
+    }
+
+    private var scale: some View {
+        HStack(spacing: 10) {
+            if graph.series.count > 1 {
+                ForEach(graph.series, id: \.label) { series in
+                    HStack(spacing: 4) {
+                        Capsule().fill(color(of: series)).frame(width: 10, height: 3)
+                        Text(series.label)
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+            Text("0 to \(graph.topText)").monospacedDigit()
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
     }
 
     private func color(of series: GraphSeries) -> Color {
@@ -964,10 +964,12 @@ struct ToneMark: View {
 /// What the user can do on the host over SSH. It does not know what the actions are about.
 struct QuickActionsView: View {
     let host: HostSettings
+    let tab: HostTab
     @Binding var asked: AskedAction?
-    @State private var showsInactive = false
     /// Groups that show all their items.
-    @State private var openGroups: Set<String> = []
+    @Binding var openGroups: Set<String>
+    @Binding var showsInactive: Bool
+    let open: (HostTab) -> Void
     @Environment(AppModel.self) private var model
 
     private var isBusy: Bool { model.runningActions[host.id] != nil || model.actionReads[host.id] != nil }
@@ -997,7 +999,13 @@ struct QuickActionsView: View {
                 .panel()
             }
             if let sections = model.quickActions[host.id] {
-                ForEach(sections, id: \.title) { panel(for: $0) }
+                if tab == .overview {
+                    overview
+                } else {
+                    let listed = sections.filter { tab.lists($0.title) }
+                    // One section alone is what the tab is called.
+                    ForEach(listed, id: \.title) { panel(for: $0, showsTitle: listed.count > 1) }
+                }
             } else {
                 HStack(spacing: 8) {
                     if isReading { ProgressView().controlSize(.small) }
@@ -1010,7 +1018,7 @@ struct QuickActionsView: View {
 
     private var header: some View {
         HStack {
-            Text("Quick actions").font(.headline).accessibilityAddTraits(.isHeader)
+            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
             Spacer()
             Group {
                 if let action = model.runningActions[host.id] {
@@ -1038,29 +1046,94 @@ struct QuickActionsView: View {
         }
     }
 
-    private func panel(for section: QuickActionSection) -> some View {
+    private var title: String {
+        guard tab == .overview else { return tab.fullTitle }
+        guard let rows = model.panelItems(of: host) else { return "Quick actions" }
+        return rows.contains(where: \.mattersNow) ? "Now" : "Pinned"
+    }
+
+    /// The same as in the menu-bar panel: what matters now, then the pinned items.
+    @ViewBuilder
+    private var overview: some View {
+        let rows = model.panelItems(of: host) ?? []
+        let now = rows.filter(\.mattersNow)
+        let pinned = rows.filter { !$0.mattersNow }
+        if !now.isEmpty { list(now) }
+        // With all pins under "Now", there is nothing to say.
+        if !pinned.isEmpty || host.pinned.isEmpty {
+            if !now.isEmpty {
+                Text("Pinned").font(.headline).accessibilityAddTraits(.isHeader).padding(.top, 8)
+            }
+            if pinned.isEmpty {
+                HStack {
+                    Text("Pin a container or a task to keep it here and in the menu bar.")
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Show containers") { open(.containers) }
+                }
+                .panel()
+            } else {
+                list(pinned)
+            }
+        }
+    }
+
+    private func list(_ rows: [PanelItem]) -> some View {
+        let items = rows.compactMap { row -> QuickActionItem? in
+            if case .item(let item) = row.content { item } else { nil }
+        }
+        let slots = Self.slots(for: items)
+        return VStack(alignment: .leading, spacing: 12) {
+            ForEach(rows, id: \.pin) { shown in
+                switch shown.content {
+                case .item(let item):
+                    row(item, in: shown.pin.section, slots: slots, isAlone: true)
+                case .missing(let reason):
+                    HStack(spacing: 8) {
+                        Image(systemName: "pin").foregroundStyle(.secondary).frame(width: 20).accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(shown.pin.label)
+                            Text(reason).font(.callout).foregroundStyle(.secondary)
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityElement(children: .combine)
+                        Spacer()
+                        PinButton(host: host, pin: shown.pin)
+                    }
+                }
+            }
+        }
+        .panel()
+    }
+
+    private func panel(for section: QuickActionSection, showsTitle: Bool) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             switch section.content {
             case .unavailable(let reason):
-                SectionTitle(title: section.title)
+                if showsTitle { SectionTitle(title: section.title) }
                 Text("Not available: \(reason)").foregroundStyle(.secondary).textSelection(.enabled)
             case .items(let items):
                 let active = items.filter(\.isActive).count
                 let waiting = items.filter { $0.tone == .waiting }.count
-                HStack(spacing: 12) {
-                    SectionTitle(title: section.title)
-                    Spacer()
-                    if waiting > 0 {
-                        HStack(spacing: 4) {
-                            ToneMark(tone: .waiting)
-                            Text("\(waiting) waiting")
+                let slots = Self.slots(for: items)
+                // Alone in its tab, the tab says all this.
+                if showsTitle {
+                    HStack(spacing: 12) {
+                        SectionTitle(title: section.title)
+                        Spacer()
+                        if waiting > 0 {
+                            HStack(spacing: 4) {
+                                ToneMark(tone: .waiting)
+                                Text("\(waiting) waiting")
+                            }
+                            .font(.callout.weight(.medium))
                         }
-                        .font(.callout.weight(.medium))
+                        if active > 0 { Text("\(active) active").font(.callout).foregroundStyle(.secondary) }
                     }
-                    if active > 0 { Text("\(active) active").font(.callout).foregroundStyle(.secondary) }
                 }
-                rows(items.filter { $0.group == nil }, in: section.title)
-                groups(items, in: section)
+                rows(items.filter { $0.group == nil }, in: section.title, slots: slots)
+                groups(items, in: section, slots: slots)
             }
         }
         .panel()
@@ -1078,11 +1151,11 @@ struct QuickActionsView: View {
 
     /// Many stopped containers would hide the running ones, so they are folded.
     @ViewBuilder
-    private func rows(_ items: [QuickActionItem], in section: String) -> some View {
+    private func rows(_ items: [QuickActionItem], in section: String, slots: [String]) -> some View {
         let inactive = items.filter { !$0.isActive && !$0.actions.isEmpty }
         let others = items.filter { $0.isActive || $0.actions.isEmpty }
         let folds = inactive.count > 3 && others.contains { $0.isActive }
-        ForEach(others, id: \.id) { row($0, in: section) }
+        ForEach(others, id: \.id) { row($0, in: section, slots: slots) }
         if folds {
             Button { showsInactive.toggle() } label: {
                 HStack(spacing: 8) {
@@ -1096,13 +1169,15 @@ struct QuickActionsView: View {
             .accessibilityValue(showsInactive ? "Shown" : "Hidden")
         }
         if !folds || showsInactive {
-            ForEach(inactive, id: \.id) { row($0, in: section) }
+            ForEach(inactive, id: \.id) { row($0, in: section, slots: slots) }
         }
     }
 
     /// One line for each group. While it is folded, only what runs shows below it, or nothing if the
     /// section folds that too.
-    private func groups(_ items: [QuickActionItem], in section: QuickActionSection) -> some View {
+    private func groups(
+        _ items: [QuickActionItem], in section: QuickActionSection, slots: [String]
+    ) -> some View {
         let names = items.compactMap(\.group).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
         return ForEach(names.map { "group/\($0)" }, id: \.self) { id in
             let all = items.filter { $0.group.map { "group/\($0)" } == id }
@@ -1131,12 +1206,25 @@ struct QuickActionsView: View {
             .buttonStyle(.plain)
             .help(hidesFailed ? "Something in it has a problem" : "")
             .accessibilityValue((isOpen ? "Shown" : "Hidden") + (hidesFailed ? ", with a problem" : ""))
-            ForEach(isOpen ? all : folded, id: \.id) { row($0, in: section.title).padding(.leading, 28) }
+            ForEach(isOpen ? all : folded, id: \.id) {
+                row($0, in: section.title, slots: slots).padding(.leading, 28)
+            }
         }
     }
 
-    private func row(_ item: QuickActionItem, in section: String) -> some View {
+    /// The icons that some of these rows have. Each gets a column, so that the buttons line up.
+    private static func slots(for items: [QuickActionItem]) -> [String] {
+        QuickAction.icons.filter { icon in
+            items.contains { $0.actions.contains { $0.label == icon } }
+        }
+    }
+
+    /// `isAlone`: without the group around it, so it says which one that is.
+    private func row(
+        _ item: QuickActionItem, in section: String, slots: [String], isAlone: Bool = false
+    ) -> some View {
         let running = model.runningActions[host.id].flatMap { $0.item == item.id ? $0 : nil }
+        let pin = pinOf(section: section, item: item)
         return HStack(spacing: 8) {
             Group {
                 if running == nil {
@@ -1147,19 +1235,24 @@ struct QuickActionsView: View {
             }
             .frame(width: 20)
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.label)
-                    .foregroundStyle(item.group != nil && item.actions.isEmpty ? .secondary : .primary)
+                HStack(spacing: 5) {
+                    Text(item.label)
+                        .foregroundStyle(item.group != nil && item.actions.isEmpty ? .secondary : .primary)
+                    if !isAlone, host.isPinned(pin) {
+                        Image(systemName: "pin.fill")
+                            .imageScale(.small)
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel("Pinned")
+                    }
+                }
                 Group {
                     if let running {
                         Text("\(running.label)…")
                     } else {
-                        Text(item.state)
-                            .fontWeight(item.tone == .waiting || item.tone == .failed ? .medium : .regular)
-                            .foregroundStyle(item.tone == .quiet ? .secondary : .primary)
+                        subtitle(of: item, isAlone: isAlone)
                     }
-                    if !item.detail.isEmpty { Text(item.detail).foregroundStyle(.secondary) }
                     // In a group, its line already says so.
-                    if item.group == nil, let place = item.place { PlaceMark(place: place) }
+                    if item.group == nil || isAlone, let place = item.place { PlaceMark(place: place) }
                 }
                 .font(.callout)
                 // The question shows all of it, and so does the pointer.
@@ -1174,34 +1267,90 @@ struct QuickActionsView: View {
             }
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
-            Spacer()
-            ForEach(item.actions, id: \.label) { button($0) }
-                .disabled(isBusy || model.actionRoute(of: host) == nil)
-            if !item.actions.isEmpty {
-                PinButton(host: host, pin: pinOf(section: section, item: item))
-            }
+            Spacer(minLength: 8)
+            if !item.actions.isEmpty { buttons(of: item, pin: pin, slots: slots) }
         }
     }
 
-    private func button(_ action: QuickAction) -> some View {
-        Button {
-            if opensOnMac(action: action) {
-                model.open(action, on: host.id)
-            } else if action.question == nil {
-                model.run(action, on: host.id)
-            } else {
-                asked = AskedAction(action: action, hostId: host.id)
+    private func subtitle(of item: QuickActionItem, isAlone: Bool) -> Text {
+        let details = [item.detail, isAlone ? item.group ?? "" : ""].filter { !$0.isEmpty }.joined(separator: ", ")
+        let state: Text = Text(item.state)
+            .fontWeight(item.tone == .waiting || item.tone == .failed ? .medium : .regular)
+            .foregroundStyle(item.tone == .quiet ? .secondary : .primary)
+        if details.isEmpty { return state }
+        if item.state.isEmpty { return Text(details).foregroundStyle(.secondary) }
+        return Text("\(state)\(Text(" · " + details).foregroundStyle(.secondary))")
+    }
+
+    @ViewBuilder
+    private func buttons(of item: QuickActionItem, pin: PinnedItem, slots: [String]) -> some View {
+        // While the host is checked again, the last list stays, but nothing can run.
+        let isOff = isBusy || model.actionRoute(of: host) == nil
+        ForEach(item.actions.filter { $0.spot == .button }, id: \.label) { action in
+            Button { perform(action) } label: {
+                Group {
+                    if let symbol = action.symbol {
+                        Label(action.label, systemImage: symbol)
+                    } else {
+                        Text(action.label)
+                    }
+                }
+                .frame(minWidth: 52, minHeight: 16)
             }
-        } label: {
-            if let symbol = action.symbol {
-                // All the same size, so that the buttons of the rows line up.
-                Image(systemName: symbol).frame(width: 16, height: 16)
+            .disabled(isOff)
+            .help("\(action.label) \(action.title)")
+            .accessibilityLabel("\(action.label) \(action.title)")
+        }
+        .fixedSize()
+        ForEach(slots, id: \.self) { slot in
+            if let action = item.actions.first(where: { $0.label == slot }) {
+                Button { perform(action) } label: { icon(action.symbol) }
+                    .disabled(isOff)
+                    .help("\(action.label) \(action.title)")
+                    .accessibilityLabel("\(action.label) \(action.title)")
             } else {
-                Text(action.label)
+                // Keeps the column.
+                Button {} label: { icon(nil) }.hidden().accessibilityHidden(true)
             }
         }
-        .help("\(action.label) \(action.title)")
-        .accessibilityLabel("\(action.label) \(action.title)")
+        menu(of: item, pin: pin, isOff: isOff)
+    }
+
+    private func icon(_ symbol: String?) -> some View {
+        Image(systemName: symbol ?? "circle").frame(width: 16, height: 16)
+    }
+
+    private func menu(of item: QuickActionItem, pin: PinnedItem, isOff: Bool) -> some View {
+        let actions = item.actions.filter { $0.spot == .menu }
+        let isPinned = host.isPinned(pin)
+        return Menu {
+            ForEach(actions, id: \.label) { action in
+                Button { perform(action) } label: { Label(action.label, systemImage: action.symbol ?? "circle") }
+                    .disabled(isOff)
+            }
+            if !actions.isEmpty { Divider() }
+            Button { model.setPinned(pin, !isPinned, on: host.id) } label: {
+                Label(isPinned ? "Unpin" : "Pin", systemImage: isPinned ? "pin.slash" : "pin")
+            }
+        } label: {
+            Image(systemName: "ellipsis").frame(width: 16, height: 16)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.borderless)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("More for \(item.label)")
+        .accessibilityLabel("More for \(item.label)")
+    }
+
+    private func perform(_ action: QuickAction) {
+        if opensOnMac(action: action) {
+            model.open(action, on: host.id)
+        } else if action.question == nil {
+            model.run(action, on: host.id)
+        } else {
+            asked = AskedAction(action: action, hostId: host.id)
+        }
     }
 }
 
@@ -1245,7 +1394,7 @@ struct PinButton: View {
 
     var body: some View {
         let isPinned = host.isPinned(pin)
-        let help = isPinned ? "Unpin \(pin.label) from the menu bar" : "Pin \(pin.label) to the menu bar"
+        let help = isPinned ? "Unpin \(pin.label)" : "Pin \(pin.label)"
         Button { model.setPinned(pin, !isPinned, on: host.id) } label: {
             Image(systemName: isPinned ? "pin.fill" : "pin").frame(width: 16, height: 16)
         }
@@ -1449,6 +1598,19 @@ extension QuickActionItem {
 }
 
 extension QuickAction {
+    /// Where the host page shows it.
+    fileprivate enum Spot { case button, icon, menu }
+
+    /// What only reads or opens something is one click away, but quieter. What fits none of these gets a
+    /// button, so that it is never hidden.
+    fileprivate var spot: Spot {
+        if Self.icons.contains(label) { return .icon }
+        return label == "Restart" || label.hasPrefix("Open in ") ? .menu : .button
+    }
+
+    /// In this order, each in its own column.
+    fileprivate static let icons = ["Log", "Terminal"]
+
     /// Only for actions with a symbol that everyone knows. Nil = show the label.
     fileprivate var symbol: String? {
         switch label {
