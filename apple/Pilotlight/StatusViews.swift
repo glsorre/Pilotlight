@@ -1748,6 +1748,7 @@ struct MainView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
     @Environment(\.controlActiveState) private var activeState
+    @Environment(\.colorScheme) private var colorScheme
     @State private var selection: String?
     /// Waits for the answer to its question.
     @State private var asked: AskedAction?
@@ -1786,6 +1787,10 @@ struct MainView: View {
             NSApp.activate(ignoringOtherApps: true)
         }
         .onChange(of: activeState, initial: true) { model.mainWindowInFront = activeState == .key }
+        // The Dock icon follows the appearance: white on black in dark, black on white in light.
+        .onChange(of: colorScheme, initial: true) {
+            NSApp.applicationIconImage = NSImage(named: colorScheme == .dark ? "DockIconDark" : "DockIconLight")
+        }
         .onDisappear {
             model.mainWindowInFront = false
             NSApp.setActivationPolicy(.accessory)
