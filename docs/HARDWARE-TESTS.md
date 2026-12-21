@@ -648,3 +648,70 @@ On the Mac, with the app built from this change and a Linux host with an SSH nam
 | After an action | in the panel, stop a container from the app | one read after the action, then the next about 15 s later, not at once | not tested |
 | Question | press Stop on a container, leave the question open for 30 s | no new `Accepted` line, and the list does not change under the question | works, reported by Giuseppe (20 December 2026) |
 | Host lost | with the panel open, pull the host's network cable | the last list stays, and "Read at" stops changing. When the host shows as unreachable, the list goes away as before | not tested |
+
+## Spike: terminal and VS Code in containers (issue #56)
+
+On the Mac, with `spike/sandbox-check/launch.sh`: a sandboxed, locally signed app, not Pilotlight itself. Not a build signed for TestFlight.
+
+| Case | How | Expected | Result |
+|---|---|---|---|
+| Default terminal | `launch.sh default` | the path of the app for `ssh://` links | not tested |
+| Terminal.app, `.command` file | `launch.sh terminal <id> <user>@<address> '<tool> exec -it <container> sh'` | a Terminal window with a shell in the container | fails: "pilotlight-test.command is damaged and cannot be opened", reported by Giuseppe (21 December 2026). The quarantine flag was not recorded |
+| Quarantine | the `quarantine` line of the `terminal` and `terminal-file` steps | whether the sandboxed app can clear the flag | not tested |
+| Terminal.app, `.terminal` file | `launch.sh terminal-file <id> <user>@<address> '<command>'` | a Terminal window with a shell in the container | fails, reported by Giuseppe (21 December 2026). What it showed was not recorded |
+| Terminal.app, user script | `launch.sh terminal-script <id> <user>@<address> '<command>'` | maybe a question whether the app may control Terminal, then a Terminal window with a shell in the container | works: a Terminal window with a shell in the container, reported by Giuseppe (21 December 2026). The first try failed only because the host id was wrong. Whether macOS asked to control Terminal was not recorded |
+| iTerm2, user script | `launch.sh iterm-script <id> <user>@<address> '<command>'` | maybe a question whether the app may control iTerm2, then an iTerm2 window with a shell in the container | works: an iTerm2 window with a shell in the container, reported by Giuseppe (21 December 2026). Whether macOS asked to control iTerm2, and whether an extra window opened, was not recorded |
+| Ghostty | `launch.sh ghostty <id> <user>@<address> '<command>'`, plain and dev container | a Ghostty window with a shell in the container, as the right user and in the right folder | not tested |
+| VS Code, alias | `launch.sh url 'vscode://vscode-remote/ssh-remote+<alias>/<folder>'` | VS Code opens the folder on the host | works with the alias, reported by Giuseppe (21 December 2026) |
+| VS Code, hex `hostName` | the same with `ssh-remote+<hex of {"hostName":"<user>@<address>"}>` | the same, without an alias | works, reported by Giuseppe (21 December 2026) |
+| VS Code, dev container | the link from `storage.json`, as `vscode://vscode-remote/dev-container+<hex>@ssh-remote+<alias>/<path>` | VS Code opens the dev container | works with the alias, reported by Giuseppe (21 December 2026). The decoded JSON was not recorded |
+| VS Code, dev container, hex `hostName` | the link VS Code saved in `storage.json`, with `ssh-remote+<hex of {"hostName":"<host>","user":"<user>"}>` | VS Code opens the dev container | first try failed: it had `"hostName":"<user>@<host>"` only after the `@`, and the error was not recorded. With `hostName` and `user` as separate keys: "seems to work", reported by Giuseppe (21 December 2026) |
+
+The JSON in a dev container link, as VS Code saved it for a dev container on a Linux host with rootless Podman. Decoded from hex, with placeholders:
+
+```json
+{"hostPath":"<folder on the host>","localDocker":false,
+ "settings":{"host":"unix:///run/user/<uid>/podman/podman.sock"},
+ "configFile":{"$mid":1,"path":"<folder on the host>/.devcontainer/devcontainer.json","scheme":"vscode-fileHost"}}
+```
+
+After the `@`: `ssh-remote+<hex of {"hostName":"<host>","user":"<user>"}>`, or `ssh-remote+<alias>`. Then the folder in the container, here `/workspaces/<name>`. `storage.json` is in `~/Library/Application Support/Code/User/globalStorage/`, and there `+` is written `%2B`.
+
+## Quick actions: terminal and VS Code in containers (issue #56)
+
+On the Mac, with the app built from this change, a Linux host with rootless Podman or Docker, a running plain container and a running dev container. To change the default terminal app: in iTerm2, the menu iTerm2 > Make iTerm2 Default Term, and back with Make Terminal Default Term.
+
+| Case | How | Expected | Result |
+|---|---|---|---|
+| Buttons | look at the rows | a running container has Terminal; a running dev container also has Open in VS Code; a stopped one has neither | not tested |
+| First time | click Terminal on a plain container | a Save panel in the Application Scripts folder of Pilotlight, with the name `open-in-terminal.sh`. After Save, the terminal opens | works: after the script changed, the Save panel appeared once and then the terminal opened, reported by Giuseppe (21 December 2026) |
+| Saved script runs | the same | the script that Pilotlight saved runs, although the sandbox wrote it. If it is quarantined and refused, the message says so | works: the script that Pilotlight saved runs, reported by Giuseppe (21 December 2026) |
+| Cancel | delete the script, click Terminal, then Cancel | nothing opens, and no message | not tested |
+| Other folder | save the script somewhere else | a message: it must be saved in that folder | not tested |
+| Plain container | Terminal | a shell in the container, as its default user | not tested |
+| Dev container | Terminal | the login shell of `remoteUser`, in the workspace folder | not tested |
+| Terminal.app | as default terminal app | a Terminal window | not tested |
+| iTerm2 | as default terminal app | an iTerm2 window, and no second empty one | not tested |
+| Not supported | another app as default for `ssh://`, such as Ghostty | a message that names it, and the apps that work | not tested |
+| Stopped meanwhile | stop the container on the host, then at once click Terminal | "… no longer runs." | not tested |
+| Long command | Terminal, with the build of `3621570` | a shell in the container | the ssh command hangs, reported by Giuseppe (21 December 2026). Likely cause: the terminal types the command, several KB, and macOS takes at most 1024 characters on a typed line until the shell has started. Since `642d595` the script writes the command to a file and the terminal types only `/bin/sh <file>`: works, a shell opens in the container, reported by Giuseppe (21 December 2026) |
+| Exit | `exit` in the shell | the connection ends; the window keeps the shell of the Mac | not tested |
+| VS Code, mesh | Open in VS Code | VS Code opens the dev container, with no alias in `~/.ssh/config` and without `settings.host` in the link | "works properly", reported by Giuseppe (21 December 2026) |
+| VS Code, outside | with the SSH route on Outside, Open in VS Code | VS Code connects to the outside address and port | not tested |
+| Panel | the same from the menu-bar panel, with the container pinned | the same | not tested |
+
+### Settings: terminal app and editor
+
+On the Mac, with the app built from the change that added them. Each new app needs to be installed for its row. The script changed, so the first Terminal asks to save it again.
+
+| Case | How | Expected | Result |
+|---|---|---|---|
+| Lists | Settings > General > Containers | Terminal app: "System default (<app>)", the installed ones of Terminal, iTerm2, Ghostty, WezTerm, kitty and Alacritty, and Off. Editor: the installed ones of VS Code and Cursor, and Off. VS Code is chosen at first | "settings show the apps", reported by Giuseppe (21 December 2026). Which apps, and the first choice of Editor, were not recorded |
+| Off | Terminal app and Editor on Off, Save | the buttons go from the panel and the main window. Under Terminal app, the path of the saved script | the buttons go from the panel and the main window, reported by Giuseppe (21 December 2026). The path under Terminal app was not recorded |
+| Removed | choose an app, then remove it from /Applications | Settings shows it as "(not installed)". The button says it is not installed, and opens no other app | not tested |
+| Ghostty | Terminal app: Ghostty, 1.3 or later | a Ghostty window with a shell in the container, which stays after `exit` | not tested |
+| Ghostty, old | Ghostty before 1.3 | "Ghostty 1.3 or later is needed." | not tested |
+| WezTerm | Terminal app: WezTerm, running and not running | a WezTerm window with a shell in the container | not tested |
+| kitty | Terminal app: kitty, running and not running | a kitty window with a shell in the container | not tested |
+| Alacritty | Terminal app: Alacritty, running and not running | an Alacritty window with a shell in the container | not tested |
+| Cursor | Editor: Cursor, Open in Cursor on a dev container | Cursor opens the dev container over SSH | not tested |

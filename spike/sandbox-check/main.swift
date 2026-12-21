@@ -1,6 +1,6 @@
 // Issue #2: what can a sandboxed app do? Throwaway. run.sh builds and runs it twice:
 // without the sandbox (control) and with it.
-// Own modes: "own-key" (own-key.sh) and "netbird" (netbird.sh).
+// Own modes: "own-key" (own-key.sh), "netbird" (netbird.sh) and "launch" (launch.sh).
 // Arguments: <tailscale path> <tailnet name> <ssh name> <broadcast ip> <tcp host:port>
 import Foundation
 
@@ -9,6 +9,11 @@ let args = Array(CommandLine.arguments.dropFirst())
 let sandboxed = ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil
 if args.first == "own-key" {
     ownKey(Array(args.dropFirst()))
+    print("done")
+    exit(0)
+}
+if args.first == "launch" {
+    launch(Array(args.dropFirst()))
     print("done")
     exit(0)
 }

@@ -23,6 +23,8 @@ targets:
       properties:
         com.apple.security.app-sandbox: true
         com.apple.security.network.client: true
+        # The Save panel for the terminal script, in the app's Application Scripts folder.
+        com.apple.security.files.user-selected.read-write: true
     info:
       path: Pilotlight/Info.plist
       properties:

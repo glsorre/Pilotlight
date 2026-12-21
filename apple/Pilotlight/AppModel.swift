@@ -50,8 +50,14 @@ final class AppModel {
     private(set) var routeErrors: [String: String] = [:]
     /// By host id: why a pin could not be saved.
     private(set) var pinErrors: [String: String] = [:]
-    /// By host id: what quick actions offer. No entry = not read yet, or no SSH route.
-    private(set) var quickActions: [String: [QuickActionSection]] = [:]
+    /// By host id: what quick actions offer, as read. No entry = not read yet, or no SSH route.
+    private var readActions: [String: [QuickActionSection]] = [:]
+    /// `readActions` without the buttons that Settings turned off.
+    var quickActions: [String: [QuickActionSection]] {
+        readActions.mapValues {
+            shownQuickActions(sections: $0, terminal: settings.terminalApp, editor: settings.editor)
+        }
+    }
     /// By host id: when `quickActions` was read. It does not follow changes on the host.
     private(set) var actionsReadAt: [String: Date] = [:]
     /// By host id: the action that runs now. Only one at a time.
@@ -212,7 +218,7 @@ final class AppModel {
     /// if it fails, the last list stays with the time it was read.
     func refreshActions(of host: HostSettings, timed: Bool = false) async {
         guard host.sshName != nil, let route = actionRoute(of: host) else {
-            quickActions[host.id] = nil
+            readActions[host.id] = nil
             actionsReadAt[host.id] = nil
             actionReads[host.id] = nil
             currentReads[host.id] = nil
@@ -229,7 +235,7 @@ final class AppModel {
         actionReads[host.id] = nil
         lastReads[host.id] = .now
         if timed, case .failure = result { return }
-        quickActions[host.id] = try? result.get()
+        readActions[host.id] = try? result.get()
         actionsReadAt[host.id] = .now
     }
 
@@ -290,6 +296,40 @@ final class AppModel {
             // The connection was lost, but the task runs.
             if case .success(.unknown) = result, action.command != nil, isActive(action.item, on: id) {
                 follow(action, on: id)
+            }
+        }
+    }
+
+    /// For actions that open something on the Mac, such as a terminal in a container. Changes nothing on
+    /// the host, so the list is not read again afterwards.
+    func open(_ action: QuickAction, on id: String) {
+        guard runningActions[id] == nil, let host = settings.hosts.first(where: { $0.id == id }) else { return }
+        guard let route = actionRoute(of: host) else {
+            actionResults[id] = ActionResult(action: action, result: .failed("The host does not answer."))
+            return
+        }
+        actionResults[id] = nil
+        runningActions[id] = action
+        Task {
+            let opening = await inBackground {
+                try openQuickAction(sshFolder: Self.sshFolder, host: host, route: route, action: action)
+            }
+            runningActions[id] = nil
+            let problem: String?
+            switch opening {
+            case .success(.link(let link)):
+                if let url = URL(string: link), NSWorkspace.shared.urlForApplication(toOpen: url) != nil {
+                    problem = NSWorkspace.shared.open(url) ? nil : "The editor did not open."
+                } else {
+                    problem = "The editor is not installed. Choose another in Settings > General."
+                }
+            case .success(.terminal(let command)):
+                problem = await Terminal.open(command, in: settings.terminalApp)
+            case .failure(let error):
+                problem = message(of: error)
+            }
+            if let problem {
+                actionResults[id] = ActionResult(action: action, result: .failed(problem))
             }
         }
     }

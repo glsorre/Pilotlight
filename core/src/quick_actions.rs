@@ -5,6 +5,7 @@
 mod coding_agents;
 mod containers;
 mod notebooks;
+mod open;
 pub(crate) mod project_folders;
 mod tasks;
 
@@ -12,6 +13,8 @@ use crate::settings::HostSettings;
 use crate::ssh::{run_script, Script};
 use crate::ssh_route::{active_ssh_route, SshRoute};
 use crate::status::Path;
+use crate::CoreError;
+pub use open::{AppChoice, Opening};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -157,6 +160,20 @@ trait Plugin: Sync {
     }
     /// What its output means.
     fn result(&self, action: &QuickAction, success: bool, output: &str) -> QuickActionResult;
+    /// It opens something on the Mac, with `open`, and runs no script.
+    fn opens(&self, _: &QuickAction) -> bool {
+        false
+    }
+    /// What `action` opens, from the output of `list` right before. `ssh`: Pilotlight's own SSH folder,
+    /// the host and the route. Err also if the action is no longer on the list.
+    fn open(
+        &self,
+        _: &QuickAction,
+        _: &str,
+        _: (&str, &HostSettings, SshRoute),
+    ) -> Result<Opening, String> {
+        Err("This is not a quick action.".into())
+    }
     /// The menu-bar panel shows it without a pin: it waits for the user, or it runs and the user waits
     /// for it, such as a build.
     fn matters_now(&self, _: &QuickActionItem) -> bool {
@@ -382,6 +399,30 @@ pub fn run_quick_action(
     };
     let ended = run_script(&ssh_folder, &host, route, &script, RUN_LIMIT);
     result_of(*plugin, &action, ended)
+}
+
+/// True = `open_quick_action`, not `run_quick_action`: it opens something on the Mac.
+#[uniffi::export]
+pub fn opens_on_mac(action: QuickAction) -> bool {
+    let plugin = PLUGINS.iter().find(|p| p.title() == action.section);
+    plugin.is_some_and(|p| p.opens(&action))
+}
+
+/// What the app opens for `action`, such as a terminal in a container. Reads the list again first, so
+/// it opens only what still runs. Changes nothing on the host.
+#[uniffi::export]
+pub fn open_quick_action(
+    ssh_folder: String,
+    host: HostSettings,
+    route: SshRoute,
+    action: QuickAction,
+) -> Result<Opening, CoreError> {
+    let plugin = PLUGINS
+        .iter()
+        .find(|p| p.title() == action.section && p.opens(&action));
+    let plugin = plugin.ok_or_else(|| format!("{:?} does not open anything.", action.label))?;
+    let list = read_list(*plugin, &ssh_folder, &host, route)?;
+    Ok(plugin.open(&action, &list, (&ssh_folder, &host, route))?)
 }
 
 fn result_of(plugin: &dyn Plugin, action: &QuickAction, ended: Script) -> QuickActionResult {

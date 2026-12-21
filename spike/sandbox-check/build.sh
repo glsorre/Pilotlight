@@ -1,10 +1,10 @@
-# Sourced by run.sh, own-key.sh and netbird.sh. Builds the check with and without the sandbox.
+# Sourced by run.sh, own-key.sh, netbird.sh and launch.sh. Builds the check with and without the sandbox.
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 out=$(mktemp -d)
 app=$out/SandboxCheck.app
 mkdir -p "$app/Contents/MacOS"
 cp "$here/Info.plist" "$app/Contents/Info.plist"
-swiftc -O "$here/main.swift" -o "$out/control"
+swiftc -O "$here"/*.swift -o "$out/control"
 cp "$out/control" "$app/Contents/MacOS/SandboxCheck"
 codesign --force --sign - --options runtime \
   --entitlements "$here/SandboxCheck.entitlements" "$app" 2>/dev/null

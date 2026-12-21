@@ -450,6 +450,7 @@ private struct GeneralTab: View {
             } header: {
                 SettingsHeader(title: "Menu bar", symbol: "menubar.rectangle")
             }
+            OpenWithSection(draft: $draft)
             Section {
                 TextField("Tailscale program", text: optional($draft.tailscale), prompt: Text("Found automatically"))
             } header: {
@@ -479,6 +480,66 @@ private struct GeneralTab: View {
             loginMessage = "Allow Pilotlight in System Settings > General > Login Items."
         }
         openAtLogin = service.status == .enabled
+    }
+}
+
+/// The apps that open a terminal in a container, and a dev container, for all hosts. Only installed
+/// apps, and the chosen one also when it is gone.
+private struct OpenWithSection: View {
+    @Binding var draft: AppSettings
+
+    var body: some View {
+        let knownEditors = editors()
+        Section {
+            Picker("Terminal app", selection: $draft.terminalApp) {
+                Text(systemDefaultLabel).tag(AppChoice?.none)
+                ForEach(shown(terminalApps(), chosen: draft.terminalApp), id: \.bundleId) {
+                    Text(label(of: $0)).tag(AppChoice?.some(.app(bundleId: $0.bundleId)))
+                }
+                Text("Off").tag(AppChoice?.some(.off))
+            }
+            // None means the first editor: the picker shows it as chosen.
+            Picker(
+                "Editor",
+                selection: Binding {
+                    draft.editor ?? knownEditors.first.map { .app(bundleId: $0.bundleId) }
+                } set: {
+                    draft.editor = $0
+                }
+            ) {
+                ForEach(shown(knownEditors, chosen: draft.editor), id: \.bundleId) {
+                    Text(label(of: $0)).tag(AppChoice?.some(.app(bundleId: $0.bundleId)))
+                }
+                Text("Off").tag(AppChoice?.some(.off))
+            }
+        } header: {
+            SettingsHeader(title: "Containers", symbol: "shippingbox")
+        } footer: {
+            if draft.terminalApp == .off, let folder = Terminal.scriptsFolder {
+                // The sandbox lets the app write there only through the Save panel.
+                Text("If you saved \(terminalScriptName()) for Pilotlight, it stays in \(folder.path). Delete it there to remove it.")
+                    .textSelection(.enabled)
+            } else {
+                Text("For the Terminal and Open buttons of running containers, on all hosts.")
+            }
+        }
+    }
+
+    private var systemDefaultLabel: String {
+        guard let app = Terminal.systemDefault else { return "System default" }
+        return "System default (\(FileManager.default.displayName(atPath: app.path)))"
+    }
+
+    private func isInstalled(_ app: KnownApp) -> Bool {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleId) != nil
+    }
+
+    private func shown(_ apps: [KnownApp], chosen: AppChoice?) -> [KnownApp] {
+        apps.filter { isInstalled($0) || chosen == .app(bundleId: $0.bundleId) }
+    }
+
+    private func label(of app: KnownApp) -> String {
+        isInstalled(app) ? app.name : "\(app.name) (not installed)"
     }
 }
 
