@@ -11,6 +11,7 @@ use crate::settings::HostSettings;
 use crate::ssh::terminal_line;
 use crate::ssh_route::{address_of, SshRoute};
 use crate::vitals::problem;
+use std::collections::BTreeSet;
 
 /// A container tool. To support another one, add it to `TOOLS`. The vitals have the same list, for the
 /// host agent: change both. The texts in `sh` use what `PRELUDE`
@@ -28,7 +29,14 @@ struct Tool {
     idle: &'static str,
     /// `sh`: what comes between the program and `ps`.
     options: &'static str,
+    /// For `ps`: the Compose stack of a container, or nothing. The same label for all, which
+    /// podman-compose sets too.
+    stack: &'static str,
 }
+
+const DOCKER_STACK: &str = r#"{{.Label "com.docker.compose.project"}}"#;
+/// `.Label` came with Podman 5, and a field that it does not know fails the whole list.
+const PODMAN_STACK: &str = r#"{{index .ListContainer.Labels "com.docker.compose.project"}}"#;
 
 const TOOLS: &[Tool] = &[
     Tool {
@@ -38,6 +46,7 @@ const TOOLS: &[Tool] = &[
         is_installed: "find_program dockerd >/dev/null",
         idle: "not running",
         options: r#"--config /nonexistent --host "unix://$system_run/docker.sock""#,
+        stack: DOCKER_STACK,
     },
     Tool {
         name: "Rootless Docker",
@@ -46,6 +55,7 @@ const TOOLS: &[Tool] = &[
         is_installed: "false",
         idle: "not running",
         options: r#"--config /nonexistent --host "unix://$user_run/docker.sock""#,
+        stack: DOCKER_STACK,
     },
     Tool {
         name: "Podman",
@@ -55,6 +65,7 @@ const TOOLS: &[Tool] = &[
         is_installed: "find_program podman >/dev/null",
         idle: "not used since the start of the host",
         options: "--remote=false",
+        stack: PODMAN_STACK,
     },
     Tool {
         name: "OrbStack",
@@ -63,6 +74,7 @@ const TOOLS: &[Tool] = &[
         is_installed: "[ -d /Applications/OrbStack.app ]",
         idle: "not running",
         options: r#"--config /nonexistent --host "unix://$HOME/.orbstack/run/docker.sock""#,
+        stack: DOCKER_STACK,
     },
     Tool {
         name: "Docker Desktop",
@@ -71,6 +83,7 @@ const TOOLS: &[Tool] = &[
         is_installed: "[ -d /Applications/Docker.app ]",
         idle: "not running",
         options: r#"--config /nonexistent --host "unix://$HOME/.docker/run/docker.sock""#,
+        stack: DOCKER_STACK,
     },
 ];
 
@@ -204,12 +217,14 @@ impl Plugin for Containers {
         if items.is_empty() {
             return Err(format!("Docker and Podman: {NOT_FOUND}"));
         }
+        name_stacks(&mut items);
         let home = output.lines().find_map(|l| l.strip_prefix("home\t"));
         mark_dev_containers(
             &mut items,
             &dev_containers(output),
             home.unwrap_or_default(),
         );
+        sort_groups(&mut items);
         Ok(items)
     }
 
@@ -283,14 +298,14 @@ impl Plugin for Containers {
 fn list_script(system_run: &str) -> String {
     // The dev containers only name their project: the list is there also if they fail.
     let command = format!(
-        "if tool ps --all --no-trunc --format '{FORMAT}'; then\n  {{\n{}\n  }} || true\nelse\n  false\nfi",
+        "if tool ps --all --no-trunc --format '{FORMAT}\t'\"$stack\"; then\n  {{\n{}\n  }} || true\nelse\n  false\nfi",
         dev_containers_command()
     );
     let script = ask_each(system_run, &command);
     format!("printf 'home\\t%s\\n' \"$HOME\"\n{script}")
 }
 
-/// `command`: fixed `sh`. `tool` calls the tool with its options.
+/// `command`: fixed `sh`. `tool` calls the tool with its options, and `$stack` is its `stack`.
 fn ask_each(system_run: &str, command: &str) -> String {
     let find = find_program(PROGRAMS);
     let mut script = format!("system_run='{system_run}'\n{find}\n{PRELUDE}\n{ONLY_READS}\n");
@@ -302,6 +317,7 @@ fn ask_each(system_run: &str, command: &str) -> String {
             is_installed,
             idle,
             options,
+            stack,
         } = tool;
         script += &format!(
             r#"
@@ -309,6 +325,7 @@ if {runs}; then
   if program=$(find_program {program}); then
     printf '\ntool\t{name}\truns\n'
     tool() {{ call "$program" {options} "$@"; }}
+    stack='{stack}'
     {command}
     printf '\nend\t%s\n' "$?"
   else
@@ -323,13 +340,15 @@ fi
     script
 }
 
+/// The Compose stack comes after it.
 const FORMAT: &str = "{{.ID}}\t{{.State}}\t{{.Names}}\t{{.Image}}\t{{.Status}}";
 
 fn container(tool: &str, line: &str, host: &str) -> Option<QuickActionItem> {
-    let parts: Vec<&str> = line.splitn(5, '\t').collect();
-    let &[id, state, name, image, status] = &parts[..] else {
+    let parts: Vec<&str> = line.split('\t').collect();
+    let &[id, state, name, image, status, ref stack @ ..] = &parts[..] else {
         return None;
     };
+    let stack = stack.first().filter(|s| !s.is_empty());
     if !is_id(id) {
         return None;
     }
@@ -370,7 +389,7 @@ fn container(tool: &str, line: &str, host: &str) -> Option<QuickActionItem> {
         tone,
         detail: details.collect::<Vec<_>>().join(", "),
         command: None,
-        group: None,
+        group: stack.map(|s| s.to_string()),
         place: None,
         is_active,
         actions,
@@ -380,11 +399,49 @@ fn container(tool: &str, line: &str, host: &str) -> Option<QuickActionItem> {
     })
 }
 
-/// For the user: the group of the dev containers.
+/// For the user: the group of the dev containers without a Compose stack.
 const DEV_CONTAINERS: &str = "Dev containers";
 
+/// Two tools can each have a stack of the same name, and these are not one group. So the tool is added
+/// where the name alone is not clear.
+fn name_stacks(items: &mut [QuickActionItem]) {
+    let tool = |i: &QuickActionItem| i.id.split('/').next().unwrap_or_default().to_string();
+    let stacks: BTreeSet<_> = items
+        .iter()
+        .filter_map(|i| Some((i.group.clone()?, tool(i))))
+        .collect();
+    for item in items {
+        let Some(stack) = &item.group else { continue };
+        let same = stacks.iter().filter(|(s, _)| s == stack).count();
+        if same > 1 || stack == DEV_CONTAINERS {
+            item.group = Some(format!("{stack} ({})", tool(item)));
+        }
+    }
+}
+
+/// The app shows the groups in the order of the items. The tools list the newest container first, so
+/// without this a stack would move each time one of its containers is made again. First what has no
+/// group, then the stacks that run, the others, and the dev containers.
+fn sort_groups(items: &mut [QuickActionItem]) {
+    let active: BTreeSet<_> = items
+        .iter()
+        .filter(|i| i.is_active)
+        .filter_map(|i| i.group.clone())
+        .collect();
+    items.sort_by_cached_key(|i| {
+        let rank = match &i.group {
+            None => 0,
+            Some(g) if g == DEV_CONTAINERS => 3,
+            Some(g) if active.contains(g) => 1,
+            Some(_) => 2,
+        };
+        (rank, i.group.clone())
+    });
+}
+
 /// A dev container says which project it is for, with the folder that names the project's tasks, and
-/// its random name. Its image is left out: VS Code makes it and names it after a hash.
+/// its random name. Its image is left out: VS Code makes it and names it after a hash. One that is part of
+/// a Compose stack stays with its stack.
 fn mark_dev_containers(items: &mut [QuickActionItem], devs: &[DevContainer], home: &str) {
     for item in items {
         let Some(dev) = devs
@@ -395,7 +452,7 @@ fn mark_dev_containers(items: &mut [QuickActionItem], devs: &[DevContainer], hom
         };
         let folder = project_folders::short(&dev.local_folder, home);
         item.detail = format!("for {folder}, {}", dev.container.tool);
-        item.group = Some(DEV_CONTAINERS.into());
+        item.group.get_or_insert(DEV_CONTAINERS.into());
         // Its name is random, and VS Code makes it again for the same folder.
         item.pin_key = Some(format!("dev container {}", dev.local_folder));
         // Only as the user that VS Code uses in it.
@@ -891,16 +948,16 @@ mod tests {
             .map(|i| (i.label.as_str(), i.detail.as_str(), i.group.as_deref()))
             .collect();
         let expected = [
+            ("db", "Podman, postgres:17", None),
             (
                 "recursing_hugle",
                 "for ~/code/web, Podman",
                 Some("Dev containers"),
             ),
-            ("db", "Podman, postgres:17", None),
         ];
         assert_eq!(rows, expected);
         // The actions of any container, and it opens in an IDE.
-        let labels: Vec<_> = items[0].actions.iter().map(|a| a.label.as_str()).collect();
+        let labels: Vec<_> = items[1].actions.iter().map(|a| a.label.as_str()).collect();
         assert_eq!(
             labels,
             [
@@ -912,6 +969,58 @@ mod tests {
                 "Open in Cursor"
             ]
         );
+    }
+
+    #[test]
+    fn groups_the_containers_of_a_compose_stack() {
+        let id = |c: &str| ID.replace('0', c);
+        let (app, db, old, dev) = (id("a"), id("b"), id("c"), id("d"));
+        let output = format!(
+            "home\t/home/me\n\
+             \ntool\tDocker\truns\n\
+             {dev}\trunning\tadmiring_wu\tvsc-api\tUp 1 hour\t\n\
+             {old}\texited\tblog-web-1\tnginx\tExited (0) 2 days ago\tblog\n\
+             {app}\trunning\tshop-app-1\tvsc-shop\tUp 2 hours\tshop\n\
+             {ID}\trunning\tplain\talpine\tUp 3 hours\t\n\
+             {db}\texited\tshop-db-1\tpostgres:17\tExited (0) 1 hour ago\tshop\n\
+             dev container\t{app}\ttrue\t/shop-app-1\t/home/me/shop\n\
+             mount\t/home/me/shop\t/workspaces/shop\n\
+             dev container\t{dev}\ttrue\t/admiring_wu\t/home/me/api\n\
+             \nend\t0\n"
+        );
+        let rows = |output: &str| -> Vec<(String, Option<String>)> {
+            let items = Containers.items(output, "laptop").unwrap();
+            items.into_iter().map(|i| (i.label, i.group)).collect()
+        };
+        let row = |name: &str, group: Option<&str>| (name.into(), group.map(String::from));
+        let expected = [
+            row("plain", None),
+            // It runs, also if only in part.
+            row("shop-app-1", Some("shop")),
+            row("shop-db-1", Some("shop")),
+            row("blog-web-1", Some("blog")),
+            row("admiring_wu", Some("Dev containers")),
+        ];
+        assert_eq!(rows(&output), expected);
+        // A dev container in a stack is still one.
+        let items = Containers.items(&output, "laptop").unwrap();
+        assert_eq!(items[1].detail, "for ~/shop, Docker");
+        assert!(items[1]
+            .actions
+            .iter()
+            .any(|a| a.label == "Open in VS Code"));
+
+        let both = format!(
+            "\ntool\tDocker\truns\n{app}\trunning\tweb-1\tnginx\tUp\tweb\n\
+             {old}\trunning\tx\tnginx\tUp\tDev containers\n\nend\t0\n\
+             \ntool\tPodman\truns\n{db}\trunning\tweb_1\tnginx\tUp\tweb\n\nend\t0\n"
+        );
+        let expected = [
+            row("x", Some("Dev containers (Docker)")),
+            row("web-1", Some("web (Docker)")),
+            row("web_1", Some("web (Podman)")),
+        ];
+        assert_eq!(rows(&both), expected);
     }
 
     #[test]
@@ -982,7 +1091,7 @@ mod tests {
         // Also the random name of a dev container changes when it is made again.
         let after = pins(&ID.replace('0', "e"), &ID.replace('0', "d"), "admiring_wu");
         assert_eq!(before, after);
-        assert_eq!(before, ["dev container /home/me/code/web", "Docker/db"]);
+        assert_eq!(before, ["Docker/db", "dev container /home/me/code/web"]);
     }
 
     /// Tasks read the list with the empty lines left out, so it can start with the first tool.
@@ -1159,7 +1268,11 @@ for name in docker dockerd podman; do echo "$HOME/$name"; done"#;
             let podman = host.start("catatonit", "libpod/tmp/pause.pid");
             let db = |tool: &str| ("db".to_string(), format!("Up 1 hour, {tool}, postgres"));
             assert_eq!(host.list(), [db("Docker"), db("Podman")]);
-            host.calls();
+            let calls = host.calls();
+            let docker_stack = format!("{FORMAT}\t{DOCKER_STACK}\n");
+            let podman_stack = format!("{FORMAT}\t{PODMAN_STACK}\n");
+            assert!(calls.contains(&docker_stack), "{calls}");
+            assert!(calls.contains(&podman_stack), "{calls}");
 
             let socket = format!("unix://{}/docker.sock", host.0.path("system"));
             let docker_call = |command: &str| {

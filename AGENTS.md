@@ -48,7 +48,7 @@ Starts after the core prototype works.
 1. **Mesh networks and the SSH route.** Tailscale becomes one plugin in the Mac app, and NetBird the second: one choice for the whole setup. The SSH route of a host is Automatic, Mesh or Outside, for quick actions only. Automatic uses the mesh address if the mesh network reaches the host, otherwise the outside address. It never changes routes, DNS or VPN settings. The design is in #11.
 2. **Host vitals.** CPU, memory, network, disk, GPU, temperature, uptime, containers and coding agents, reported by the host agent. The design is in #10.
 3. **Quick actions** on the host, for use with VS Code closed. They run over SSH, not through the host agent, which stays read-only. The list, the rules and the order of the steps are in #12:
-   - **Containers:** start, stop, restart, last log lines; open a terminal, and open a dev container in an editor. The user picks the terminal app and the editor in Settings, or turns them off. The design is in #56.
+   - **Containers:** start, stop, restart, last log lines; open a terminal, and open a dev container in an editor. The user picks the terminal app and the editor in Settings, or turns them off. The design is in #56. They are grouped by Compose stack, only for display: #61.
    - **Coding agents:** the state of each Claude Code and Codex session, and what it waits for; stop background sessions of Claude Code.
    - **Tasks:** run and stop the builds and dev servers that a project defines itself, in mise, `package.json` or `tasks.json`.
    - **Dev servers:** see what listens on a port from inside a project folder, whoever started it, and stop it. The design is in #58.
@@ -121,7 +121,7 @@ The app builds only on macOS: see `README.md`. Cross-compile tasks are in `mise.
 
 ## 6. Do not build yet
 
-Putting a host to sleep or keeping it awake during a task, Compose projects, a terminal inside Pilotlight, live logs, opening notebooks in the Mac's browser, prompts to coding agents, hosts on different LANs, mesh networks other than Tailscale and NetBird, VPS providers, automatic route switching, Docker updates, installers, auto-update.
+Putting a host to sleep or keeping it awake during a task, actions on a whole Compose stack, a terminal inside Pilotlight, live logs, opening notebooks in the Mac's browser, prompts to coding agents, hosts on different LANs, mesh networks other than Tailscale and NetBird, VPS providers, automatic route switching, Docker updates, installers, auto-update.
 
 ## 7. What the spikes found
 

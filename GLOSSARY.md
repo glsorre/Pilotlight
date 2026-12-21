@@ -83,6 +83,10 @@ _Avoid_: Command, shortcut, remote command
 A quick action item, such as a container or a task, that the user pinned to the menu-bar panel. The panel shows it with all its actions, besides the coding agents that wait for the user and the running tasks. The main window shows everything.
 _Avoid_: Favourite, bookmark, shortcut
 
+**Compose stack**:
+The containers on a host that one Compose file started together. Pilotlight only groups them under the name of the stack: each action is for one container.
+_Avoid_: Compose project, app, service (a service is one part of a stack)
+
 **Project folder**:
 A folder on a host that the user approved in Settings, directly or with a glob, so that Pilotlight can run its tasks.
 _Avoid_: Workspace, repository

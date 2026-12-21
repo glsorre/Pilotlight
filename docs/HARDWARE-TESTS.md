@@ -747,3 +747,18 @@ On the Mac, with the app built from the change that added them. Each new app nee
 | kitty | Terminal app: kitty, running and not running | a kitty window with a shell in the container | not tested |
 | Alacritty | Terminal app: Alacritty, running and not running | an Alacritty window with a shell in the container | not tested |
 | Cursor | Editor: Cursor, Open in Cursor on a dev container | Cursor opens the dev container over SSH | not tested |
+
+## Quick actions: containers by Compose stack (issue #61)
+
+With the app built from this change, and a Linux host with Docker or rootless Podman. A test stack, in an empty folder on the host: `printf 'services:\n  a:\n    image: alpine\n    command: sleep 600\n  b:\n    image: alpine\n    command: sleep 600\n' > compose.yaml`, then `docker compose -p pilotlight-test up -d` or `podman-compose -p pilotlight-test up -d`. To remove it: the same with `down`.
+
+| Case | How | Expected | Result |
+|---|---|---|---|
+| Docker Compose | start the test stack | a group `pilotlight-test` with two containers, each with its own buttons | not tested |
+| podman-compose, Podman before 5 | the same with Podman 3 or 4 | the same, and the list does not fail | not tested |
+| podman-compose, Podman 5 or later | the same | the same | not tested |
+| Without a stack | also run a plain container | it is above the groups, in no group | not tested |
+| Partly stopped | Stop on one of the two | the group stays among the running ones, and folded it shows only the other | not tested |
+| Order | make one container again: `up -d --force-recreate a` | the groups keep their places | not tested |
+| Dev container in a stack | open a dev container that uses `dockerComposeFile` | it is in the group of its stack, with Terminal and Open in VS Code, and not under "Dev containers" | not tested |
+| Pin | pin a container of the stack, then make it again | the panel still shows it, with its full name | not tested |
