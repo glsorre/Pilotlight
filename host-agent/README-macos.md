@@ -74,7 +74,7 @@ The log must say `listening on 100.…`. The agent now also starts when the Mac 
 
 ## 6. Connect the app
 
-Follow step 6 in [README.md](README.md#6-connect-the-app).
+Follow step 3 in [README.md](README.md#3-connect-the-app).
 
 ## Server builds
 

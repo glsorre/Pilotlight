@@ -1,0 +1,108 @@
+# Developing Pilotlight
+
+A native Mac app: Rust core, SwiftUI front end, joined by [UniFFI](https://mozilla.github.io/uniffi-rs/).
+
+- `core/`: Rust logic. Mark a function with `#[uniffi::export]` and Swift can call it.
+- `apple/`: SwiftUI app. `project.yml` (XcodeGen) makes the Xcode project.
+- `relay/`: [how to set up the relay](../relay/README.md), which wakes hosts while the Mac is away.
+- `host-agent/`: how to set up the host agent [on Linux](../host-agent/README.md) and [on a Mac](../host-agent/README-macos.md), which tells the Mac when a host goes to sleep and which VS Code Server builds it has.
+- `install/`: the script that installs and updates the relay and the host agent on Linux, and its systemd timer.
+- `scripts/build-apple.sh`: builds Rust + Swift bindings into `apple/Generated` (macOS only).
+
+## Install the relay and the host agent
+
+On Linux with systemd and Tailscale. Both start with the device and update themselves once a day.
+
+On an always-on device on the home LAN, to wake hosts while the Mac is away:
+
+```sh
+curl -fsSL https://github.com/glsorre/Pilotlight/releases/latest/download/install.sh | sh -s -- relay
+```
+
+On each host:
+
+```sh
+curl -fsSL https://github.com/glsorre/Pilotlight/releases/latest/download/install.sh | sh -s -- host-agent
+```
+
+All steps, and how to remove them: [relay](../relay/README.md), [host agent](../host-agent/README.md). For a host that is a Mac: [host agent on a Mac](../host-agent/README-macos.md).
+
+## Work on Linux
+
+Open the folder in the devcontainer (VS Code: "Reopen in Container"; with podman, set `dev.containers.dockerPath` to `podman`).
+
+```sh
+cargo test
+cargo clippy --all-targets
+# Check that the Swift bindings generate (needs the .so from cargo build):
+cargo build
+cargo run -p pilotlight-core --features cli --bin uniffi-bindgen -- \
+  generate --library target/debug/libpilotlight_core.so --language swift --out-dir /tmp/bindings
+```
+
+## Build on a Mac
+
+```sh
+brew install xcodegen
+scripts/build-apple.sh
+xcodegen --spec apple/project.yml
+open apple/Pilotlight.xcodeproj
+```
+
+## CI
+
+- `ci.yml`: Rust checks on Linux, and `install.sh` under systemd; on macOS, an unsigned app build and the host agent as a service. The macOS job is off for now. No secrets.
+- `release.yml`: on a `v*` tag (or run by hand), signs and uploads to App Store Connect. The build then shows up in TestFlight.
+- `release-services.yml`: on a `services-v*` tag, builds, signs and publishes the relay and the host agent on GitHub Releases. Every device with automatic updates installs it within about a day.
+
+### Setup for TestFlight releases (once)
+
+1. App Store Connect: create the app with bundle ID `studio.flatlock.pilotlight`.
+2. App Store Connect → Users and Access → Integrations → Keys: create a key with the **Admin** role (cloud-managed signing needs it). Download the `.p8` (only possible once).
+3. GitHub → Settings → Secrets and variables → Actions:
+
+| Secret | Value |
+|---|---|
+| `ASC_KEY_ID` | Key ID |
+| `ASC_ISSUER_ID` | Issuer ID |
+| `ASC_KEY_P8` | Full `.p8` file content |
+| `TEAM_ID` | Team ID from developer.apple.com → Membership |
+
+4. Add a real app icon to `apple/Pilotlight/Assets.xcassets/AppIcon.appiconset` before the first upload.
+
+### Setup for releases of the relay and the host agent (once)
+
+The repository must be public: before that, devices cannot download a release, and GitHub does not offer the approval step.
+
+1. On your computer, outside this folder, make the signing key. It has no passphrase, because GitHub Actions uses it:
+
+   ```sh
+   ssh-keygen -t ed25519 -N '' -C pilotlight-release -f ~/pilotlight-release
+   ```
+
+2. Copy the first two words of `~/pilotlight-release.pub` into `RELEASE_KEY` in `install/install.sh`, like `RELEASE_KEY='ssh-ed25519 AAAA…'`, and merge that.
+3. Make the environment. Only `services-v*` tags can use it, and it waits for your approval:
+
+   ```sh
+   gh api -X PUT repos/glsorre/Pilotlight/environments/services-release --input - <<END
+   {"reviewers": [{"type": "User", "id": $(gh api user -q .id)}],
+    "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
+   END
+   gh api -X POST repos/glsorre/Pilotlight/environments/services-release/deployment-branch-policies \
+     -f name='services-v*' -f type=tag
+   gh secret set SERVICES_SIGNING_KEY --repo glsorre/Pilotlight --env services-release < ~/pilotlight-release
+   ```
+
+4. Move `~/pilotlight-release` to a safe place, such as a password manager. Without it, installed devices accept no more updates, and each one needs the install command again.
+
+### Release the relay and the host agent
+
+1. Set `version` in `core/Cargo.toml`, run `cargo build`, and merge both changed files. If the host agent's protocol changed, release the app first.
+2. Tag it. The tag must have the same version:
+
+   ```sh
+   git tag services-v0.1.0
+   git push origin services-v0.1.0
+   ```
+
+3. On GitHub, open the run under **Actions**, select **Review deployments** and approve it.
