@@ -931,7 +931,7 @@ esac"#;
             dir.script("claude", claude);
             // Answers like the real one, with the frames in front of each message.
             let codex = r#"echo "$*" >> "$HOME/calls"
-input=$(tr -d '\000' | tr '\200-\377' '?')
+input=$(LC_ALL=C tr -d '\000' | LC_ALL=C tr '\200-\377' '?')
 printf 'HTTP/1.1 101 Switching Protocols\r\n\r\n\201~\001\002{"id":1,"result":{}}'
 case "$input" in *thread/loaded/list*) printf '\201~\001\002{"id":2,"result":{"data":["01a2-b","01a2-c"]}}' ;; esac
 for id in b c; do
