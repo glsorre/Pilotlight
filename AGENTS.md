@@ -103,6 +103,8 @@ cargo test
 
 CI runs for pull requests and for pushes to `main`, but not if they change only Markdown files. The repository is public, so its runners, Macs included, cost nothing. The macOS job builds the app without signing it, so it is the only check of the Swift code outside a Mac. Still run these checks before a push straight to `main`.
 
+`security.yml` runs `cargo deny check` with `deny.toml` (advisories, and licences that allow MIT), CodeQL for Rust and the workflows, and dependency review on pull requests; weekly too. Dependabot (`.github/dependabot.yml`) opens weekly pull requests for Cargo, GitHub Actions and the devcontainer image. A new dependency with a licence that is not in `deny.toml` fails CI: ask Giuseppe before adding it there.
+
 The app builds only on macOS: see `docs/DEVELOPMENT.md`. `README.md` is the public page, for users. Cross-compile tasks are in `mise.toml`.
 
 **Sandbox:** the app keeps the App Sandbox, and releases go through TestFlight. On the Mac, a sandboxed app can run `tailscale`, send the wake packet, connect over the tailnet and read VS Code's files, but `ssh` cannot read `~/.ssh`. So Pilotlight uses its own SSH key, kept in the app's folder, and the user adds the public key to each host. Do not assume a host reads `~/.ssh/authorized_keys`. A build signed for TestFlight is not tested yet. Results are in `docs/HARDWARE-TESTS.md`.

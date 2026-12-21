@@ -65,6 +65,7 @@ open apple/Pilotlight.xcodeproj
 ## CI
 
 - `ci.yml`: Rust checks on Linux, and `install.sh` under systemd; on macOS, an unsigned app build and the host agent as a service. Runs for pull requests and pushes to `main`. No secrets.
+- `security.yml`: `cargo deny check` (see `deny.toml`), CodeQL for Rust and the workflows, and dependency review. Runs for pull requests, pushes to `main`, and every Monday. Results are on the **Security** tab.
 - `release.yml`: on a `v*` tag (or run by hand), signs and uploads to App Store Connect. The build then shows up in TestFlight.
 - `release-services.yml`: on a `services-v*` tag, builds, signs and publishes the relay and the host agent on GitHub Releases. Every device with automatic updates installs it within about a day.
 
