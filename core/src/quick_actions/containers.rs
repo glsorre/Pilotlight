@@ -170,10 +170,6 @@ impl Plugin for Containers {
         "Containers"
     }
 
-    fn folds_what_runs(&self) -> bool {
-        true
-    }
-
     fn list(&self, _: &HostSettings) -> Result<String, String> {
         Ok(list_script(SYSTEM_RUN))
     }
@@ -970,6 +966,7 @@ mod tests {
                 "Log",
                 "Terminal",
                 "Open in VS Code",
+                "Open in VS Code Insiders",
                 "Open in Cursor"
             ]
         );

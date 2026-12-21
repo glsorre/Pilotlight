@@ -816,3 +816,25 @@ CI runs `scripts/check-install.sh` with systemd on Ubuntu, a stand-in for Tailsc
 | aarch64 and armv7 | the install command on such a device | it runs | not tested |
 | Update | publish a second release, then wait a day | `--version` shows it, and the app connects again without help | not tested |
 | Update after sleep | suspend the host over midnight, then wake it | the update runs, even if the network comes up late | not tested |
+
+## The editor in Settings chooses the server status, and Cursor
+
+The editor in Settings now also chooses which servers the app shows. It is in its own section, Settings > General > Editor, with VS Code, VS Code Insiders and Cursor. Cursor's folders and update endpoint come from its forum and its release files, not from a host: nothing below has been seen on real hardware yet.
+
+On the Mac, with the app built from this change, and a host with the host agent built from it too. For the cases with an update: set `update.mode` to `manual` in the editor and keep an older version installed.
+
+This changes two rows of the VS Code update timing tests: with VS Code and Insiders installed, only the chosen one shows, unless the editor is Off. Without the chosen editor, the line says "<editor>: not installed".
+
+| Case | How | Expected | Result |
+|---|---|---|---|
+| Default | no editor saved in Settings, only Insiders installed | the picker shows VS Code Insiders, and the host page shows its server lines, without "VS Code Insiders, " in front | not tested |
+| Chosen | Editor: VS Code, with VS Code and Insiders installed | only VS Code's lines, and only VS Code's update warning | not tested |
+| Off | Editor: Off | a line for each installed editor, with its name in front, and no Open button | not tested |
+| Not installed | choose Cursor, then remove it | "Cursor: not installed", and no line of another editor | not tested |
+| Grok Build | Cursor installed as `Grok Build.app`, or outside /Applications | Cursor is found | not tested |
+| Cursor, Remote SSH | connect to the host with Cursor's Remote SSH, then look at the host page | "Remote SSH: server ready", and no Dev Containers line. Note the folders with `ls ~/.cursor-server ~/.cursor-server/bin` on the host | not tested |
+| Cursor, updated | home, update Cursor, before connecting | "server will download at the next connection" | not tested |
+| Cursor, away | away, with an older Cursor | the warning for Cursor, "Remind me at home", and no "update check failed" line | not tested |
+| Cursor, up to date | the newest Cursor, away | no warning, and no "update check failed" line | not tested |
+| Older host agent | a host agent from before this change, with Cursor chosen | "Cursor Server: unknown: update the host agent" | not tested |
+| Insiders | Editor: VS Code Insiders, Open in VS Code Insiders on a dev container | Insiders opens the dev container | not tested |

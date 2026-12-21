@@ -27,9 +27,6 @@ const RUN_LIMIT: Duration = Duration::from_secs(300);
 pub struct QuickActionSection {
     /// For the user.
     pub title: String,
-    /// A folded group is one line, which says how many of its items run. Otherwise what runs still shows
-    /// below it.
-    pub folds_what_runs: bool,
     pub content: QuickActionContent,
 }
 
@@ -143,11 +140,6 @@ pub enum PanelContent {
 trait Plugin: Sync {
     /// For the user.
     fn title(&self) -> &'static str;
-    /// `folds_what_runs` of its section. For groups in which mostly everything runs: folding only the
-    /// rest would change nothing.
-    fn folds_what_runs(&self) -> bool {
-        false
-    }
     /// Only reads, and starts nothing. Err = there is nothing to ask the host, with the reason.
     fn list(&self, host: &HostSettings) -> Result<String, String>;
     /// A second script, run right after `list` if its output found something to look into, such as
@@ -340,6 +332,55 @@ pub fn panel_quick_actions(
     rows
 }
 
+/// At most this many under "Last used" in the overview.
+const RECENT_LIMIT: usize = 3;
+
+/// The items whose actions the user used last, newest first in `recent`, for the overview in the main
+/// window. Without those that `shown` has already, such as the pins and what matters now, and without
+/// those that are gone: an item gone is not worth a row here.
+#[uniffi::export]
+pub fn recent_quick_actions(
+    sections: Vec<QuickActionSection>,
+    recent: Vec<PinnedItem>,
+    shown: Vec<PinnedItem>,
+) -> Vec<PanelItem> {
+    let mut rows: Vec<PanelItem> = Vec::new();
+    for pin in recent {
+        if rows.len() == RECENT_LIMIT {
+            break;
+        }
+        if shown
+            .iter()
+            .chain(rows.iter().map(|r| &r.pin))
+            .any(|p| p.is_same(&pin))
+        {
+            continue;
+        }
+        let Some(QuickActionContent::Items(items)) = sections
+            .iter()
+            .find(|s| s.title == pin.section)
+            .map(|s| &s.content)
+        else {
+            continue;
+        };
+        let same = || {
+            items
+                .iter()
+                .filter(|i| pin_of(pin.section.clone(), (*i).clone()).is_same(&pin))
+        };
+        let Some(item) = same().find(|i| i.is_active).or_else(|| same().next()) else {
+            continue;
+        };
+        rows.push(PanelItem {
+            pin: pin_of(pin.section.clone(), item.clone()),
+            is_pinned: false,
+            matters_now: false,
+            content: PanelContent::Item(item.clone()),
+        });
+    }
+    rows
+}
+
 fn read_list(
     plugin: &dyn Plugin,
     ssh_folder: &str,
@@ -369,7 +410,6 @@ pub fn read_quick_actions(
             .and_then(|output| plugin.items(&output, &host.name));
         QuickActionSection {
             title: plugin.title().into(),
-            folds_what_runs: plugin.folds_what_runs(),
             content: match items {
                 Ok(items) => QuickActionContent::Items(items),
                 Err(e) => QuickActionContent::Unavailable(e),
@@ -494,7 +534,6 @@ mod tests {
     fn section(title: &str, items: Vec<QuickActionItem>) -> QuickActionSection {
         QuickActionSection {
             title: title.into(),
-            folds_what_runs: false,
             content: QuickActionContent::Items(items),
         }
     }
@@ -583,7 +622,6 @@ mod tests {
             section("Tasks", vec![item("build", Working, true)]),
             QuickActionSection {
                 title: "Notebooks".into(),
-                folds_what_runs: false,
                 content: QuickActionContent::Unavailable("no Jupyter".into()),
             },
         ];
@@ -614,6 +652,49 @@ mod tests {
             missing,
             ["Not available: no Jupyter", "Not on the host now"]
         );
+    }
+
+    #[test]
+    fn last_used_skips_what_shows_already_and_what_is_gone() {
+        use QuickActionTone::Quiet;
+        let pin = |section: &str, item: &str| PinnedItem {
+            section: section.into(),
+            item: item.into(),
+            label: String::new(),
+        };
+        let sections = [
+            section(
+                "Containers",
+                vec![item("db", Quiet, false), item("web", Quiet, false)],
+            ),
+            section(
+                "Tasks",
+                vec![item("build", Quiet, false), item("test", Quiet, false)],
+            ),
+        ];
+        let recent = [
+            pin("Tasks", "build"),
+            pin("Containers", "gone"),
+            pin("Containers", "web"),
+            pin("Tasks", "build"),
+            pin("Containers", "db"),
+            pin("Tasks", "test"),
+            pin("Containers", "db"),
+        ];
+        let rows = recent_quick_actions(
+            sections.to_vec(),
+            recent.to_vec(),
+            vec![pin("Containers", "web")],
+        );
+        let shown: Vec<_> = rows
+            .iter()
+            .map(|r| (r.pin.section.as_str(), r.pin.item.as_str()))
+            .collect();
+        assert_eq!(
+            shown,
+            [("Tasks", "build"), ("Containers", "db"), ("Tasks", "test")]
+        );
+        assert!(rows.iter().all(|r| !r.is_pinned && !r.matters_now));
     }
 
     #[test]

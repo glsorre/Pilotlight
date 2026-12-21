@@ -21,7 +21,7 @@ pub enum Opening {
 }
 
 /// A choice in Settings. None in the settings = the default: the Mac's default terminal app, and the
-/// first of `EDITORS`.
+/// first of `EDITORS` that is installed, which the app works out.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum AppChoice {
@@ -173,31 +173,12 @@ pub(super) struct DevContainerTarget<'a> {
     pub ssh: &'a SshAddress,
 }
 
-/// An editor that opens a dev container on a host over SSH, through a link, like VS Code. All of them
-/// can open dev containers so far: one that cannot needs a way to show the action as unavailable.
-pub(super) struct Editor {
-    /// For the user.
-    name: &'static str,
-    bundle_id: &'static str,
-    /// Of its links, which it handles like VS Code's `vscode://vscode-remote/`.
-    scheme: &'static str,
-}
+/// Each editor opens a dev container on a host over SSH, through a link, like VS Code. One that
+/// cannot would need a way to show the action as unavailable.
+pub(super) use crate::editors::{EditorKind as Editor, EDITORS};
 
-pub(super) const EDITORS: &[Editor] = &[
-    Editor {
-        name: "VS Code",
-        bundle_id: "com.microsoft.VSCode",
-        scheme: "vscode",
-    },
-    // With its own extensions for SSH and dev containers.
-    Editor {
-        name: "Cursor",
-        bundle_id: "com.todesktop.230313mzl4w4u92",
-        scheme: "cursor",
-    },
-];
-
-/// The editors that Pilotlight can open, in the order of Settings. The first is the default.
+/// The editors that Pilotlight can open, in the order of Settings. The default is the first one that
+/// is installed, which the app works out: here, None means the first one.
 #[uniffi::export]
 pub fn editors() -> Vec<KnownApp> {
     let known = |e: &Editor| KnownApp {
@@ -209,14 +190,14 @@ pub fn editors() -> Vec<KnownApp> {
 
 impl Editor {
     /// The label of the action that opens a dev container in it.
-    pub fn open_label(&self) -> String {
+    pub(super) fn open_label(&self) -> String {
         format!("Open in {}", self.name)
     }
 
     /// As VS Code saves it itself, in `storage.json`. The host goes in as JSON too, not as an alias
     /// of the user's `~/.ssh/config`, so it follows the SSH route. Without `settings`: the editor uses
     /// the user's own, as when the user opens the container.
-    pub fn dev_container_link(&self, target: &DevContainerTarget) -> String {
+    pub(super) fn dev_container_link(&self, target: &DevContainerTarget) -> String {
         let mut container = serde_json::json!({
             "hostPath": target.host_folder,
             "localDocker": false,
@@ -249,13 +230,10 @@ impl Editor {
     }
 }
 
-/// The editor of the user's choice. None = off, or no longer one that Pilotlight knows.
+/// The editor of the user's choice. None = off, or no longer one that Pilotlight knows. The app
+/// passes the default as the first installed one.
 fn chosen_editor(choice: &Option<AppChoice>) -> Option<&'static Editor> {
-    match choice {
-        None => EDITORS.first(),
-        Some(AppChoice::Off) => None,
-        Some(AppChoice::App { bundle_id }) => EDITORS.iter().find(|e| e.bundle_id == bundle_id),
-    }
+    crate::editors::chosen(choice).map(|kind| kind.unwrap_or(&EDITORS[0]))
 }
 
 /// `sections` without the actions that the user turned off, and with only the chosen editor.
@@ -433,8 +411,10 @@ mod tests {
             serde_json::json!({"hostName": "host.example.ts.net", "user": "me"})
         );
         assert_eq!(folder, "workspaces/my%20web");
-        let cursor = EDITORS[1].dev_container_link(&target);
+        let cursor = EDITORS[2].dev_container_link(&target);
         assert_eq!(cursor.strip_prefix("cursor"), link.strip_prefix("vscode"));
+        let insiders = EDITORS[1].dev_container_link(&target);
+        assert!(insiders.starts_with("vscode-insiders://vscode-remote/"));
         // Outside: with the port, and without a config file.
         let ssh = SshAddress {
             destination: "home.example.com".into(),
@@ -488,7 +468,6 @@ mod tests {
         };
         let sections = vec![QuickActionSection {
             title: "Containers".into(),
-            folds_what_runs: true,
             content: QuickActionContent::Items(vec![item]),
         }];
         let shown = |terminal, editor| {

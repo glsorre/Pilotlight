@@ -65,11 +65,12 @@ Starts after the core prototype works.
 | `core/src/ssh_route.rs` | The SSH route of a host: automatic or the user's override, and the address it stands for |
 | `core/src/quick_actions.rs` | The quick actions: the plugin interface, `PLUGINS`, reading them, running one, and what the menu-bar panel shows of them. One file for each area in `core/src/quick_actions/`, so far containers, coding agents, tasks, dev servers and notebooks. `containers.rs` also lists the dev containers and runs a script in one. Each coding agent has its own file in `core/src/quick_actions/coding_agents/`, each task runner in `core/src/quick_actions/tasks/` |
 | `core/src/quick_actions/project_folders.rs` | The project folders of a host: the check of their globs, and the suggestions |
-| `core/src/quick_actions/open.rs` | What opens on the Mac: a terminal in a container, or a dev container in an editor. `TERMINALS`, `EDITORS`, the choice of each in Settings, and the script that the user saves once so that the sandboxed app can open a terminal app |
+| `core/src/quick_actions/open.rs` | What opens on the Mac: a terminal in a container, or a dev container in an editor. `TERMINALS`, the link of each editor, the choice of each in Settings, and the script that the user saves once so that the sandboxed app can open a terminal app |
+| `core/src/editors.rs` | The editors: VS Code, VS Code Insiders and Cursor, in `EDITORS`. The one chosen in Settings opens dev containers, and its servers are the ones the app shows |
 | `core/src/config.rs` | What the relay and host agent configs share: `listen`, `allow`, and their checks |
 | `core/src/relay.rs` | The relay: its config, who may ask, and answering wake requests |
 | `core/src/host_agent.rs` | The host agent: its messages, who may connect, the sleep notice; also the Mac's side of the connection |
-| `core/src/server_builds.rs` | The VS Code Server builds on a host, read from the folder names; `PRODUCTS` lists the container products |
+| `core/src/server_builds.rs` | The server builds of each editor on a host, read from the folder names; `PRODUCTS` lists the container products |
 | `core/src/vitals.rs` | The host's vitals: the message's sections, the plugin interface, and `PLUGINS`. One file for each plugin in `core/src/vitals/`, `summary.rs`: what the app shows at a glance, and `history.rs`: the graphs, only in the app's memory |
 | `core/src/host_watch.rs` | One host over time: its checks, the connection to its agent, and "asleep" from the sleep notice until the agent's hello |
 | `core/src/sleep.rs` | Linux only: hears about suspend and hibernate from logind |
@@ -79,7 +80,7 @@ Starts after the core prototype works.
 | `core/src/wake_host.rs` | One wake of a host: home or away, waiting, keeping a Mac awake, its result |
 | `core/src/status.rs` | How the Mac reaches a host: route parsing, classification; also the request to the relay |
 | `core/src/reminders.rs` | Reminders to update at home, kept in `state.json` in the app's folder |
-| `core/src/vscode.rs` | VS Code on the Mac: its version, the update check, the server lines and the warning |
+| `core/src/vscode.rs` | The editors on the Mac: their version, the update check, the server lines and the warning |
 | `core/src/bin/pilotlight.rs` | Client CLI: `wake <host>`, `status`, `agent <host>` and `vscode <host>` |
 | `core/src/bin/pilotlight-relay.rs` | Relay |
 | `core/src/bin/pilotlight-host-agent.rs` | Host agent |
@@ -117,7 +118,7 @@ The app builds only on macOS: see `docs/DEVELOPMENT.md`. `README.md` is the publ
 - **Never start a container tool.** This is also true for quick actions: if the tool does not run, its actions are unavailable. The agent runs `docker ps` and `podman ps` only if the tool already runs, at most every 15 s, and only for the list in the vitals. Asking a stopped Docker can start it, and the first `podman ps` creates a process. Never tell the user to give the agent's account more access.
 - **Never touch the VS Code Server binary.** Do not download, bundle, pre-stage, pin, patch or fake the version of Microsoft's VS Code Server. Its licence forbids working around its limits and using it with other clients. Reading which server builds are installed on the host is fine.
 - **Observe, do not change** the user's network: no route, DNS or VPN changes.
-- **Nothing leaves the user's devices and tailnet.** No Flatlock server, no telemetry, no accounts. There are two outside requests: the check against VS Code's own update endpoint, and the download of the relay's and host agent's releases from GitHub, by `install.sh` only. Ask Giuseppe before adding another.
+- **Nothing leaves the user's devices and tailnet.** No Flatlock server, no telemetry, no accounts. There are three outside requests: the check against VS Code's own update endpoint, the check against Cursor's (`api2.cursor.sh`), and the download of the relay's and host agent's releases from GitHub, by `install.sh` only. Ask Giuseppe before adding another.
 - **Releases of the relay and host agent.** `install.sh` installs nothing without a valid signature, never an older version, and never changes a config that exists. It changes no firewall. Only these two use GitHub Releases, because `install.sh` takes the latest one.
 - **Protocol of the host agent.** Hosts update themselves, so the app must support the current and the previous protocol, and must be released before a host agent with a new one.
 - **Licence:** all code is MIT. Do not add dependencies whose licences conflict with it; prefer the standard library.

@@ -1,37 +1,48 @@
-//! VS Code on the Mac against the server builds on the hosts: what the next connection needs, and
-//! whether updating now is a bad moment. Only reads: never changes VS Code or its settings.
+//! The editors on the Mac against their server builds on the hosts: what the next connection needs,
+//! and whether updating now is a bad moment. Only reads: never changes an editor or its settings.
 
+use crate::editors::{self, EditorKind, EDITORS};
+use crate::quick_actions::AppChoice;
 use crate::reminders::Reminders;
-use crate::server_builds::{is_commit, Builds, EditorBuilds, EditorKind, EDITORS};
+use crate::server_builds::{is_commit, Builds, EditorBuilds};
 use crate::CoreError;
 use serde::Deserialize;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
-/// After a network change or a VS Code update.
+/// After a network change or an editor update.
 const CHECK_AT_MOST_EVERY: Duration = Duration::from_secs(60 * 60);
 /// After a failed check, unless the network changes first.
 const TRY_AGAIN: Duration = Duration::from_secs(10 * 60);
 const NOT_REACHABLE: &str = "unknown: host agent not reachable";
 
-/// A VS Code on this Mac.
+/// An editor on this Mac.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Editor {
     /// For the user.
     pub name: String,
-    /// `stable` or `insider`, as in `EditorBuilds`.
-    pub quality: String,
+    /// `EditorKind::id`, as in `EditorBuilds`.
+    pub id: String,
     pub version: String,
     pub commit: String,
+}
+
+/// Where the app found an editor, by its bundle id.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EditorApp {
+    pub bundle_id: String,
+    /// Of the `.app`.
+    pub path: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Update {
     pub version: String,
-    pub commit: String,
+    /// None = its update check does not say: Cursor's.
+    pub commit: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -52,8 +63,8 @@ pub struct HostBuilds {
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct UpdateWarning {
-    /// `Editor::quality`
-    pub quality: String,
+    /// `Editor::id`
+    pub editor_id: String,
     pub text: String,
     pub advice: String,
 }
@@ -103,7 +114,7 @@ pub struct Look {
 /// Keeps the reminders to update at home.
 #[derive(Default, uniffi::Object)]
 pub struct EditorWatch {
-    /// By `Editor::quality`.
+    /// By `Editor::id`.
     checks: Mutex<HashMap<String, Check>>,
     reminders: Reminders,
 }
@@ -146,20 +157,28 @@ impl EditorWatch {
     }
 
     /// Cheap unless a check is due, so call it often, but off the main thread. `is_home`: proved,
-    /// not assumed.
-    pub fn look(&self, network_changed: bool, is_home: bool) -> Look {
+    /// not assumed. `apps`: where the editors are on this Mac. `choice`: as in Settings. Asks only
+    /// about the editors whose servers the app shows.
+    pub fn look(
+        &self,
+        network_changed: bool,
+        is_home: bool,
+        apps: Vec<EditorApp>,
+        choice: Option<AppChoice>,
+    ) -> Look {
         let now = SystemTime::now();
-        self.look_at(editors(), network_changed, is_home, now, fetch_update)
+        let editors = shown(installed(&apps), &choice);
+        self.look_at(editors, network_changed, is_home, now, fetch_update)
     }
 
-    /// `Editor::quality` of each editor with a reminder.
+    /// `Editor::id` of each editor with a reminder.
     pub fn reminders(&self) -> Vec<String> {
         self.reminders.all()
     }
 
     /// One notification the next time the Mac is home, if there is still an update then.
-    pub fn set_reminder(&self, quality: String, on: bool) -> Result<(), CoreError> {
-        Ok(self.reminders.set(&quality, on)?)
+    pub fn set_reminder(&self, editor_id: String, on: bool) -> Result<(), CoreError> {
+        Ok(self.reminders.set(&editor_id, on)?)
     }
 }
 
@@ -178,29 +197,32 @@ impl EditorWatch {
             check.network_changed |= network_changed;
         }
         let state = |editor: Editor| {
-            let remind = is_home && self.reminders.has(&editor.quality);
+            let remind = is_home && self.reminders.has(&editor.id);
             let is_due = |c: &Check| {
                 // The last answer may be hours old. A failed check waits as usual.
                 c.is_due(&editor.commit, now) || (remind && c.result.is_ok())
             };
-            if checks.get(&editor.quality).is_none_or(is_due) {
+            if checks.get(&editor.id).is_none_or(is_due) {
                 let check = Check {
                     at: now,
                     commit: editor.commit.clone(),
                     result: fetch(&editor),
                     network_changed: false,
                 };
-                checks.insert(editor.quality.clone(), check);
+                checks.insert(editor.id.clone(), check);
             }
-            let (update, error) = match &checks[&editor.quality].result {
+            let (update, error) = match &checks[&editor.id].result {
                 Ok(update) => (update.clone(), None),
                 Err(e) => (None, Some(e.clone())),
             };
             // Installed since the check.
-            let update = update.filter(|u| u.commit != editor.commit);
+            let update = update.filter(|u| match &u.commit {
+                Some(commit) => *commit != editor.commit,
+                None => u.version != editor.version,
+            });
             // Without an answer, the reminder stays. It goes before the notification shows, so
             // that it cannot show twice. False = cancelled in the meantime.
-            if remind && error.is_none() && self.reminders.take(&editor.quality) {
+            if remind && error.is_none() && self.reminders.take(&editor.id) {
                 notices.extend(update.as_ref().map(|u| Notice {
                     title: format!("{} {} is available", editor.name, u.version),
                     text: "You are home, so this is a good time to update.".into(),
@@ -217,47 +239,91 @@ impl EditorWatch {
     }
 }
 
-/// Each supported editor in its usual place.
-fn editors() -> Vec<Editor> {
+/// The editors in `apps`, in the order of `EDITORS`. An editor may be in several places: the
+/// first one that can be read counts.
+fn installed(apps: &[EditorApp]) -> Vec<Editor> {
     let found = |kind: &EditorKind| {
-        let folder = PathBuf::from(if cfg!(target_os = "macos") {
-            format!("/Applications/{}.app/Contents/Resources/app", kind.mac_app)
-        } else {
-            // For the command line on Linux.
-            format!("/usr/share/{}/resources/app", kind.linux_folder)
-        });
-        let read = |file| std::fs::read_to_string(folder.join(file)).ok();
-        parse_editor(kind, &read("product.json")?, &read("package.json")?)
+        let places = apps.iter().filter(|a| a.bundle_id == kind.bundle_id);
+        places.into_iter().find_map(|app| {
+            let path = Path::new(&app.path);
+            let folder = match path.extension().is_some_and(|e| e == "app") {
+                true => path.join("Contents/Resources/app"),
+                // For the command line on Linux.
+                false => path.join("resources/app"),
+            };
+            let read = |file| std::fs::read_to_string(folder.join(file)).ok();
+            parse_editor(
+                kind,
+                &read("product.json")?,
+                read("package.json").as_deref(),
+            )
+        })
     };
     EDITORS.iter().filter_map(found).collect()
 }
 
-fn parse_editor(kind: &EditorKind, product: &str, package: &str) -> Option<Editor> {
+/// The usual places of the editors, for the command line. The app finds them by bundle id.
+pub fn usual_apps() -> Vec<EditorApp> {
+    let mut apps = Vec::new();
+    for kind in &EDITORS {
+        let mut add = |path: String| {
+            let bundle_id = kind.bundle_id.into();
+            apps.push(EditorApp { bundle_id, path });
+        };
+        if cfg!(target_os = "macos") {
+            kind.mac_apps
+                .iter()
+                .for_each(|name| add(format!("/Applications/{name}.app")));
+        } else {
+            add(format!("/usr/share/{}", kind.linux_folder));
+        }
+    }
+    apps
+}
+
+/// The editors whose servers the app shows, from those installed: the one chosen in Settings, and
+/// all of them if the user turned the editor off.
+fn shown(installed: Vec<Editor>, choice: &Option<AppChoice>) -> Vec<Editor> {
+    match editors::chosen(choice) {
+        None => installed,
+        Some(None) => installed.into_iter().take(1).collect(),
+        Some(Some(kind)) => installed.into_iter().filter(|e| e.id == kind.id).collect(),
+    }
+}
+
+/// `package`: VS Code keeps its version there. Cursor keeps its own in `product`, and VS Code's,
+/// on which it is built, in `package`.
+fn parse_editor(kind: &EditorKind, product: &str, package: Option<&str>) -> Option<Editor> {
     #[derive(Deserialize)]
     struct Product {
         commit: String,
+        version: Option<String>,
     }
     #[derive(Deserialize)]
     struct Package {
         version: String,
     }
-    let Product { commit } = serde_json::from_str(product).ok()?;
-    let Package { version } = serde_json::from_str(package).ok()?;
+    let Product { commit, version } = serde_json::from_str(product).ok()?;
+    let version = match version {
+        Some(version) => version,
+        None => serde_json::from_str::<Package>(package?).ok()?.version,
+    };
     is_commit(&commit).then(|| Editor {
         name: kind.name.into(),
-        quality: kind.quality.into(),
+        id: kind.id.into(),
         version,
         commit,
     })
 }
 
-/// Asks VS Code's own update endpoint. Ok(None) = up to date.
+/// Asks the editor's own update endpoint. Ok(None) = up to date.
 #[cfg(all(target_os = "macos", feature = "update-check"))]
 fn fetch_update(editor: &Editor) -> Result<Option<Update>, String> {
     use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
     const LIMIT: Duration = Duration::from_secs(10);
     const MAX_REPLY: u64 = 64 * 1024;
 
+    let kind = editors::by_id(&editor.id).ok_or("Pilotlight does not know this editor")?;
     // Apple's own TLS: project.yml declares that the app brings no other encryption.
     let tls = TlsConfig::builder()
         .provider(TlsProvider::NativeTls)
@@ -270,14 +336,11 @@ fn fetch_update(editor: &Editor) -> Result<Option<Update>, String> {
         .timeout_global(Some(LIMIT))
         .build()
         .new_agent();
-    let url = format!(
-        "https://update.code.visualstudio.com/api/update/darwin-universal/{}/{}",
-        editor.quality, editor.commit
-    );
+    let url = (kind.update_url)(editor);
     let mut reply = agent.get(&url).call().map_err(|e| e.to_string())?;
     let body = reply.body_mut().with_config().limit(MAX_REPLY);
     let body = body.read_to_string().map_err(|e| e.to_string())?;
-    parse_reply(reply.status().as_u16(), &body)
+    (kind.update_reply)(reply.status().as_u16(), &body)
 }
 
 /// The app exists only on the Mac, so the other programs stay free of HTTP and TLS code.
@@ -286,11 +349,15 @@ fn fetch_update(_: &Editor) -> Result<Option<Update>, String> {
     Err("the update check works only on a Mac".into())
 }
 
-#[cfg_attr(
-    not(all(target_os = "macos", feature = "update-check")),
-    allow(dead_code)
-)]
-fn parse_reply(status: u16, body: &str) -> Result<Option<Update>, String> {
+/// VS Code's own update endpoint. `id` is the `quality` of VS Code and VS Code Insiders.
+pub(crate) fn vs_code_update_url(editor: &Editor) -> String {
+    format!(
+        "https://update.code.visualstudio.com/api/update/darwin-universal/{}/{}",
+        editor.id, editor.commit
+    )
+}
+
+pub(crate) fn vs_code_update_reply(status: u16, body: &str) -> Result<Option<Update>, String> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Reply {
@@ -303,7 +370,7 @@ fn parse_reply(status: u16, body: &str) -> Result<Option<Update>, String> {
         200 => match serde_json::from_str::<Reply>(body) {
             Ok(r) if is_commit(&r.version) => Ok(Some(Update {
                 version: r.product_version,
-                commit: r.version,
+                commit: Some(r.version),
             })),
             _ => Err("the update server sent an unexpected answer".into()),
         },
@@ -311,8 +378,41 @@ fn parse_reply(status: u16, body: &str) -> Result<Option<Update>, String> {
     }
 }
 
-fn builds_of<'a>(builds: &'a [EditorBuilds], quality: &str) -> Option<&'a EditorBuilds> {
-    builds.iter().find(|b| b.editor == quality)
+/// Cursor's own update endpoint. It is not documented, and it goes by the version, not the commit.
+pub(crate) fn cursor_update_url(editor: &Editor) -> String {
+    let platform = match cfg!(target_arch = "aarch64") {
+        true => "darwin-arm64",
+        false => "darwin-x64",
+    };
+    format!(
+        "https://api2.cursor.sh/updates/api/update/{platform}/cursor/{}/stable",
+        editor.version
+    )
+}
+
+/// Its reply has no commit. Another of its endpoints has one, but not that of the server.
+pub(crate) fn cursor_update_reply(status: u16, body: &str) -> Result<Option<Update>, String> {
+    #[derive(Deserialize)]
+    struct Reply {
+        /// The version.
+        name: String,
+    }
+    let is_version = |v: &str| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit() || b == b'.');
+    match status {
+        204 => Ok(None),
+        200 => match serde_json::from_str::<Reply>(body) {
+            Ok(r) if is_version(&r.name) => Ok(Some(Update {
+                version: r.name,
+                commit: None,
+            })),
+            _ => Err("the update server sent an unexpected answer".into()),
+        },
+        _ => Err(format!("the update server answered with status {status}")),
+    }
+}
+
+fn builds_of<'a>(builds: &'a [EditorBuilds], id: &str) -> Option<&'a EditorBuilds> {
+    builds.iter().find(|b| b.editor == id)
 }
 
 /// Most likely, Dev Containers are not used on this host.
@@ -320,17 +420,27 @@ fn no_containers(builds: &EditorBuilds) -> bool {
     matches!(&builds.containers, Builds::Known(commits) if commits.is_empty())
 }
 
-/// What to show for one host. `builds`: None = its agent is not connected.
+/// What to show for one host. `editors`: those of `Look`. `builds`: None = its agent is not
+/// connected. `choice`: as in Settings, to name the chosen editor if it is not installed.
 #[uniffi::export]
-pub fn server_lines(editors: Vec<Editor>, builds: Option<Vec<EditorBuilds>>) -> Vec<ServerLine> {
+pub fn server_lines(
+    editors: Vec<Editor>,
+    builds: Option<Vec<EditorBuilds>>,
+    choice: Option<AppChoice>,
+) -> Vec<ServerLine> {
     if editors.is_empty() {
-        return vec![ServerLine::unknown(
-            "VS Code".into(),
-            "not found in Applications",
-        )];
+        let name = match editors::chosen(&choice) {
+            Some(Some(kind)) => kind.name,
+            _ => EDITORS[0].name,
+        };
+        return vec![ServerLine::unknown(name.into(), "not installed")];
     }
     let Some(builds) = builds else {
-        return vec![ServerLine::unknown("VS Code Server".into(), NOT_REACHABLE)];
+        let label = match editors.as_slice() {
+            [one] => format!("{} Server", one.name),
+            _ => "Editor servers".into(),
+        };
+        return vec![ServerLine::unknown(label, NOT_REACHABLE)];
     };
     let several = editors.len() > 1;
     let mut lines = Vec::new();
@@ -339,7 +449,7 @@ pub fn server_lines(editors: Vec<Editor>, builds: Option<Vec<EditorBuilds>>) -> 
             true => format!("{}, ", editor.name),
             false => String::new(),
         };
-        let Some(found) = builds_of(&builds, &editor.quality) else {
+        let Some(found) = builds_of(&builds, &editor.id) else {
             let label = format!("{} Server", editor.name);
             let text = "unknown: update the host agent";
             lines.push(ServerLine::unknown(label, text));
@@ -376,15 +486,19 @@ pub fn update_warnings(editors: Vec<EditorState>, hosts: Vec<HostBuilds>) -> Vec
         let (mut will, mut may) = (Vec::new(), Vec::new());
         for host in &hosts {
             let builds = host.builds.as_ref();
-            match builds.and_then(|b| builds_of(b, &editor.quality)) {
+            match builds.and_then(|b| builds_of(b, &editor.id)) {
                 None => may.push(host.host.as_str()),
                 Some(found) => {
                     let mut lists = vec![&found.ssh];
                     if !no_containers(found) {
                         lists.push(&found.containers);
                     }
-                    let lacks =
-                        |b: &&Builds| matches!(b, Builds::Known(c) if !c.contains(&update.commit));
+                    // Without the commit of the update, no host is known to have its server.
+                    let lacks = |b: &&Builds| match (b, &update.commit) {
+                        (Builds::Known(c), Some(commit)) => !c.contains(commit),
+                        (Builds::Known(_), None) => true,
+                        (Builds::Unknown(_), _) => false,
+                    };
                     if lists.iter().any(lacks) {
                         will.push(host.host.as_str());
                     } else if lists.iter().any(|b| matches!(b, Builds::Unknown(_))) {
@@ -405,7 +519,7 @@ pub fn update_warnings(editors: Vec<EditorState>, hosts: Vec<HostBuilds>) -> Vec
         };
         let name = &editor.name;
         Some(UpdateWarning {
-            quality: editor.quality.clone(),
+            editor_id: editor.id.clone(),
             text: format!(
                 "{name} {} is available. If you update now, the next connection {need}. Wait until you are home.",
                 update.version
@@ -437,13 +551,13 @@ mod tests {
 
     fn editor(kind: usize, commit: &str) -> Editor {
         let product = format!(r#"{{"commit": "{commit}", "quality": "x", "n": {{"commit": 1}}}}"#);
-        parse_editor(&EDITORS[kind], &product, r#"{"version": "1.144.0"}"#).unwrap()
+        parse_editor(&EDITORS[kind], &product, Some(r#"{"version": "1.144.0"}"#)).unwrap()
     }
 
     fn update(commit: &str) -> Update {
         Update {
             version: "1.151.1".into(),
-            commit: commit.into(),
+            commit: Some(commit.into()),
         }
     }
 
@@ -466,19 +580,22 @@ mod tests {
     #[test]
     fn refuses_a_product_file_without_a_commit() {
         for product in ["{}", r#"{"commit": "../x"}"#, "not json"] {
-            let editor = parse_editor(&EDITORS[0], product, r#"{"version": "1"}"#);
+            let editor = parse_editor(&EDITORS[0], product, Some(r#"{"version": "1"}"#));
             assert_eq!(editor, None, "{product}");
         }
     }
 
     #[test]
     fn reads_the_update_servers_answers() {
-        assert_eq!(parse_reply(204, ""), Ok(None));
+        assert_eq!(vs_code_update_reply(204, ""), Ok(None));
         let body =
             format!(r#"{{"url":"x","name":"1.151.1","version":"{B}","productVersion":"1.151.1"}}"#);
-        assert_eq!(parse_reply(200, &body), Ok(Some(update(B))));
+        assert_eq!(vs_code_update_reply(200, &body), Ok(Some(update(B))));
         for (status, body) in [(200, "<html>"), (200, "{}"), (500, ""), (404, "")] {
-            assert!(parse_reply(status, body).is_err(), "{status} {body}");
+            assert!(
+                vs_code_update_reply(status, body).is_err(),
+                "{status} {body}"
+            );
         }
     }
 
@@ -569,8 +686,8 @@ mod tests {
             let text = |l: &ServerLine| format!("{}: {}", l.label, l.text);
             lines.iter().map(text).collect()
         };
-        let lines = |b| texts(server_lines(one(), Some(b)));
-        let states = server_lines(one(), Some(builds(known(&[A]), known(&[B]))));
+        let lines = |b| texts(server_lines(one(), Some(b), None));
+        let states = server_lines(one(), Some(builds(known(&[A]), known(&[B]))), None);
         let states: Vec<_> = states.iter().map(|l| l.state).collect();
         assert_eq!(states, [ServerState::Ready, ServerState::WillDownload]);
         assert_eq!(
@@ -590,23 +707,150 @@ mod tests {
             "Dev Containers: unknown: no access"
         );
         assert_eq!(
-            texts(server_lines(one(), None)),
+            texts(server_lines(one(), None, None)),
             ["VS Code Server: unknown: host agent not reachable"]
         );
         assert_eq!(
-            texts(server_lines(vec![], None)),
-            ["VS Code: not found in Applications"]
+            texts(server_lines(vec![], None, None)),
+            ["VS Code: not installed"]
         );
-        // An agent that does not know Insiders.
+        let cursor = Some(AppChoice::App {
+            bundle_id: EDITORS[2].bundle_id.into(),
+        });
+        assert_eq!(
+            texts(server_lines(vec![], None, cursor.clone())),
+            ["Cursor: not installed"]
+        );
+        // An agent that does not know Insiders, with the editor off: all of them.
         assert_eq!(
             texts(server_lines(
                 vec![editor(0, A), editor(1, B)],
-                Some(builds(known(&[A]), known(&[])))
+                Some(builds(known(&[A]), known(&[]))),
+                Some(AppChoice::Off),
             )),
             [
                 "VS Code, Remote SSH: server ready",
                 "VS Code Insiders Server: unknown: update the host agent"
             ]
+        );
+        // Cursor has no Dev Containers line: its agent reports none.
+        let cursor_builds = EditorBuilds {
+            editor: "cursor".into(),
+            ssh: known(&[B]),
+            containers: known(&[]),
+        };
+        assert_eq!(
+            texts(server_lines(
+                vec![editor(2, B)],
+                Some(vec![cursor_builds]),
+                cursor
+            )),
+            ["Remote SSH: server ready"]
+        );
+    }
+
+    #[test]
+    fn shows_the_chosen_editor_or_the_first_installed() {
+        let installed = || vec![editor(1, A), editor(2, B)];
+        let ids = |choice: Option<AppChoice>| -> Vec<String> {
+            shown(installed(), &choice)
+                .into_iter()
+                .map(|e| e.id)
+                .collect()
+        };
+        let app = |kind: usize| {
+            Some(AppChoice::App {
+                bundle_id: EDITORS[kind].bundle_id.into(),
+            })
+        };
+        assert_eq!(ids(None), ["insider"], "VS Code is not installed");
+        assert_eq!(ids(app(2)), ["cursor"]);
+        assert_eq!(ids(app(0)), [""; 0], "not installed: nothing else instead");
+        assert_eq!(ids(Some(AppChoice::Off)), ["insider", "cursor"]);
+    }
+
+    #[test]
+    fn finds_an_editor_where_the_app_says() {
+        let dir = crate::test_dir::TestDir::new();
+        let resources = dir.path("Somewhere/Grok Build.app/Contents/Resources/app");
+        std::fs::create_dir_all(&resources).unwrap();
+        let product = format!(r#"{{"commit": "{A}", "version": "3.35.11"}}"#);
+        std::fs::write(format!("{resources}/product.json"), product).unwrap();
+        std::fs::write(
+            format!("{resources}/package.json"),
+            r#"{"version": "1.150.0"}"#,
+        )
+        .unwrap();
+        let app = |bundle_id: &str, path: &str| EditorApp {
+            bundle_id: bundle_id.into(),
+            path: dir.path(path),
+        };
+        let apps = [
+            app(EDITORS[2].bundle_id, "Gone/Cursor.app"),
+            app(EDITORS[2].bundle_id, "Somewhere/Grok Build.app"),
+            // Another app in its place.
+            app(EDITORS[0].bundle_id, "Somewhere/Grok Build.app"),
+        ];
+        let found = installed(&apps);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].id, "stable");
+        assert_eq!(
+            (found[1].id.as_str(), found[1].version.as_str()),
+            ("cursor", "3.35.11")
+        );
+    }
+
+    #[test]
+    fn reads_cursors_update_server() {
+        let at = |version: &str| {
+            let mut e = editor(2, A);
+            e.version = version.into();
+            cursor_update_url(&e)
+        };
+        assert!(at("3.35.10").ends_with("/cursor/3.35.10/stable"));
+        assert_eq!(cursor_update_reply(204, ""), Ok(None));
+        let body =
+            r#"{"url":"https://downloads.example/Cursor-darwin-arm64.zip","name":"3.35.11"}"#;
+        let update = Update {
+            version: "3.35.11".into(),
+            commit: None,
+        };
+        assert_eq!(cursor_update_reply(200, body), Ok(Some(update)));
+        for (status, body) in [(200, "{}"), (200, r#"{"name":"../x"}"#), (403, "")] {
+            assert!(
+                cursor_update_reply(status, body).is_err(),
+                "{status} {body}"
+            );
+        }
+    }
+
+    #[test]
+    fn warns_for_cursor_on_any_host_with_known_builds() {
+        let state = EditorState {
+            editor: editor(2, A),
+            update: Some(Update {
+                version: "3.36.0".into(),
+                commit: None,
+            }),
+            error: None,
+        };
+        let host = |name: &str, ssh: Builds| HostBuilds {
+            host: name.into(),
+            builds: Some(vec![EditorBuilds {
+                editor: "cursor".into(),
+                ssh,
+                containers: known(&[]),
+            }]),
+        };
+        let hosts = vec![host("a", known(&[A, B])), host("b", unknown())];
+        let warnings = update_warnings(vec![state], hosts);
+        assert_eq!(warnings[0].editor_id, "cursor");
+        assert!(
+            warnings[0]
+                .text
+                .contains("to a will need a server download, and to b may need one."),
+            "{}",
+            warnings[0].text
         );
     }
 

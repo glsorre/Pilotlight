@@ -55,9 +55,17 @@ final class AppModel {
     private static let keepLimit: Duration = .seconds(10)
     /// By host id: the values of `graphs`, and when the last ones came.
     @ObservationIgnored private var histories: [String: (history: VitalsHistory, last: Date)] = [:]
-    /// VS Code on this Mac. Nil = not looked yet.
+    /// The editors whose servers show: the one chosen in Settings. Nil = not looked at yet.
     private(set) var editors: [EditorState]?
-    /// `quality` of each editor with a reminder to update at home.
+    /// Where the editors that Pilotlight knows are on this Mac, by bundle id: the app may have another
+    /// name, like Cursor's `Grok Build.app`, or be outside /Applications.
+    private(set) var editorApps: [EditorApp] = AppModel.findEditorApps()
+    /// The editor in Settings, with the default worked out: the first one installed.
+    var editorChoice: AppChoice? {
+        settings.editor ?? knownEditors().first { app in editorApps.contains { $0.bundleId == app.bundleId } }
+            .map { AppChoice.app(bundleId: $0.bundleId) }
+    }
+    /// `Editor.id` of each editor with a reminder to update at home.
     private(set) var reminders: Set<String> = []
     /// Why a reminder could not be set.
     private(set) var reminderError: String?
@@ -66,12 +74,14 @@ final class AppModel {
     private(set) var routeErrors: [String: String] = [:]
     /// By host id: why a pin could not be saved.
     private(set) var pinErrors: [String: String] = [:]
+    /// Id of the host whose settings to show, set by its page before it opens Settings. Settings clears it.
+    var settingsHost: String?
     /// By host id: what quick actions offer, as read. No entry = not read yet, or no SSH route.
     private var readActions: [String: [QuickActionSection]] = [:]
     /// `readActions` without the buttons that Settings turned off.
     var quickActions: [String: [QuickActionSection]] {
         readActions.mapValues {
-            shownQuickActions(sections: $0, terminal: settings.terminalApp, editor: settings.editor)
+            shownQuickActions(sections: $0, terminal: settings.terminalApp, editor: editorChoice)
         }
     }
     /// By host id: when `quickActions` was read. It does not follow changes on the host.
@@ -97,6 +107,15 @@ final class AppModel {
         didSet { UserDefaults.standard.set(startedTasks, forKey: startedTasksKey) }
     }
     @ObservationIgnored private var taskCheck: Task<Void, Never>?
+    /// By host id: the items whose actions the user used, newest first, each as section, item and label,
+    /// like a pin. Kept, so that the overview still shows them after a restart.
+    private var recentActions =
+        UserDefaults.standard.dictionary(forKey: recentActionsKey) as? [String: [[String]]] ?? [:]
+    {
+        didSet { UserDefaults.standard.set(recentActions, forKey: recentActionsKey) }
+    }
+    /// The overview shows a few. The others step in when those are pinned or gone.
+    private static let recentKept = 10
 
     nonisolated static let folder = URL.applicationSupportDirectory.appending(path: "Pilotlight").path
     nonisolated static let sshFolder = folder + "/ssh"
@@ -145,10 +164,12 @@ final class AppModel {
         return updateWarnings(editors: editors, hosts: hosts)
     }
 
-    /// The VS Code Server on this host, compared with the editors on this Mac.
+    /// The servers on this host of the editor chosen in Settings, compared with that editor on this Mac.
     func vsCodeLines(for host: HostSettings) -> [ServerLine] {
         guard let editors, shownStatus(of: host.id) != nil else { return [] }
-        return serverLines(editors: editors.map(\.editor), builds: builds[host.id] ?? kept[host.id]?.builds)
+        return serverLines(
+            editors: editors.map(\.editor), builds: builds[host.id] ?? kept[host.id]?.builds, choice: settings.editor
+        )
     }
 
     /// For the host page: also what may be old while the host is checked again. `statuses` has only what
@@ -236,6 +257,26 @@ final class AppModel {
     /// What the menu-bar panel shows of the quick actions. Nil = not read yet, or no SSH route.
     func panelItems(of host: HostSettings) -> [PanelItem]? {
         quickActions[host.id].map { panelQuickActions(sections: $0, pinned: host.pinned) }
+    }
+
+    /// The overview's "Last used": items whose actions the user used here, without those in `shown`.
+    func recentItems(of host: HostSettings, besides shown: [PanelItem]) -> [PanelItem] {
+        guard let sections = quickActions[host.id] else { return [] }
+        let recent = (recentActions[host.id] ?? []).compactMap { kept -> PinnedItem? in
+            kept.count == 3 ? PinnedItem(section: kept[0], item: kept[1], label: kept[2]) : nil
+        }
+        return recentQuickActions(sections: sections, recent: recent, shown: shown.map(\.pin))
+    }
+
+    /// Before the action runs: its item may be gone after it.
+    private func noteUse(of action: QuickAction, on id: String) {
+        let section = (quickActions[id] ?? []).first { $0.title == action.section }
+        guard case .items(let items)? = section?.content, let item = items.first(where: { $0.id == action.item })
+        else { return }
+        let pin = pinOf(section: action.section, item: item)
+        var list = (recentActions[id] ?? []).filter { $0.count != 3 || $0[0] != pin.section || $0[1] != pin.item }
+        list.insert([pin.section, pin.item, pin.label], at: 0)
+        recentActions[id] = Array(list.prefix(Self.recentKept))
     }
 
     /// Nil = quick actions are unavailable: the host does not answer, or that is not known yet.
@@ -327,6 +368,7 @@ final class AppModel {
         }
         actionResults[id] = nil
         runningActions[id] = action
+        noteUse(of: action, on: id)
         Task {
             let result = await inBackground {
                 runQuickAction(sshFolder: Self.sshFolder, host: host, route: route, action: action)
@@ -357,6 +399,7 @@ final class AppModel {
         }
         actionResults[id] = nil
         runningActions[id] = action
+        noteUse(of: action, on: id)
         Task {
             let opening = await inBackground {
                 try openQuickAction(sshFolder: Self.sshFolder, host: host, route: route, action: action)
@@ -457,23 +500,23 @@ final class AppModel {
     }
 
     /// A reminder that macOS does not show would be lost without a word, so it needs the permission.
-    func remindAtHome(_ quality: String) {
+    func remindAtHome(_ editorId: String) {
         Task {
             let center = UNUserNotificationCenter.current()
             let allowed = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
             if allowed {
-                setReminder(quality, on: true)
+                setReminder(editorId, on: true)
             } else {
                 reminderError = "Allow notifications for Pilotlight in System Settings to get a reminder."
             }
         }
     }
 
-    func cancelReminder(_ quality: String) { setReminder(quality, on: false) }
+    func cancelReminder(_ editorId: String) { setReminder(editorId, on: false) }
 
-    private func setReminder(_ quality: String, on: Bool) {
+    private func setReminder(_ editorId: String, on: Bool) {
         do {
-            try editorWatch.setReminder(quality: quality, on: on)
+            try editorWatch.setReminder(editorId: editorId, on: on)
             reminderError = nil
         } catch {
             reminderError = message(of: error)
@@ -541,7 +584,7 @@ final class AppModel {
         }
     }
 
-    /// Notices a VS Code update within 30 seconds. The core decides when to ask the update server.
+    /// Notices an editor update within 30 seconds. The core decides when to ask the update server.
     private func restartEditorCheck(after delay: Duration) {
         editorCheck?.cancel()
         let watch = editorWatch
@@ -552,10 +595,16 @@ final class AppModel {
                 let changed = networkChanged
                 networkChanged = false
                 let atHome = self?.isHome == true
-                let look = try? await inBackground { watch.look(networkChanged: changed, isHome: atHome) }.get()
+                // Also notices an editor that was installed, moved or removed.
+                let apps = Self.findEditorApps()
+                let choice = self?.settings.editor
+                let look = try? await inBackground {
+                    watch.look(networkChanged: changed, isHome: atHome, apps: apps, choice: choice)
+                }.get()
                 // Also if this check was cancelled: their reminders are already gone.
                 look?.notices.forEach { notify($0.title, $0.text) }
                 guard !Task.isCancelled, let self else { return }
+                editorApps = apps
                 editors = look?.editors
                 reminders = Set(watch.reminders())
                 try? await Task.sleep(for: .seconds(30))
@@ -652,6 +701,7 @@ final class AppModel {
 }
 
 private let startedTasksKey = "startedTasks"
+private let recentActionsKey = "recentQuickActions"
 
 /// Tailscale may need a moment after a change, so look again soon at first.
 private let firstPauses: [Duration] = [.seconds(2), .seconds(5), .seconds(10)]
@@ -751,4 +801,18 @@ func inBackground<T: Sendable>(
 func message(of error: any Error) -> String {
     if case let CoreError.Failed(message) = error { return message }
     return error.localizedDescription
+}
+
+/// The editors that Pilotlight knows, in the order of Settings. Here, `editors` is a property of the model.
+private func knownEditors() -> [KnownApp] { editors() }
+
+extension AppModel {
+    /// Every copy of each editor that Launch Services knows, by bundle id.
+    nonisolated fileprivate static func findEditorApps() -> [EditorApp] {
+        knownEditors().flatMap { editor in
+            NSWorkspace.shared.urlsForApplications(withBundleIdentifier: editor.bundleId).map {
+                EditorApp(bundleId: editor.bundleId, path: $0.path)
+            }
+        }
+    }
 }

@@ -156,18 +156,18 @@ struct UpdateWarnings: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        ForEach(model.warnings, id: \.quality) { warning in
+        ForEach(model.warnings, id: \.editorId) { warning in
             VStack(alignment: .leading, spacing: 4) {
                 Label(warning.text, systemImage: "exclamationmark.triangle")
                 if showsAdvice { Text(warning.advice).foregroundStyle(.secondary) }
-                if model.reminders.contains(warning.quality) {
+                if model.reminders.contains(warning.editorId) {
                     HStack {
                         Text("Reminder set").foregroundStyle(.secondary)
-                        Button("Cancel") { model.cancelReminder(warning.quality) }
+                        Button("Cancel") { model.cancelReminder(warning.editorId) }
                             .accessibilityLabel("Cancel the reminder")
                     }
                 } else {
-                    Button("Remind me at home") { model.remindAtHome(warning.quality) }
+                    Button("Remind me at home") { model.remindAtHome(warning.editorId) }
                 }
                 if let error = model.reminderError { Text(error).foregroundStyle(.red) }
             }
@@ -434,7 +434,10 @@ struct HostHeader: View {
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
-                Button { openWindow(id: SettingsView.windowID) } label: {
+                Button {
+                    model.settingsHost = host.id
+                    openWindow(id: SettingsView.windowID)
+                } label: {
                     Label("Settings", systemImage: "gearshape")
                 }
                 .controlSize(.large)
@@ -752,7 +755,21 @@ struct VitalsLineView: View {
                     if !line.label.isEmpty { Text(line.label).font(.callout).foregroundStyle(.secondary) }
                 }
             } else {
-                LabelAndValue(label: line.label) { VitalsLineValue(line: line) }.font(.callout)
+                // Always one line. The value changes at each reading, such as the speed of a network, so a
+                // layout chosen by its length would move the graph up and down.
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(line.label)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(line.label)
+                    Spacer(minLength: 0)
+                    VitalsLineValue(line: line)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .layoutPriority(1)
+                }
+                .font(.callout)
             }
             VitalsLineChart(line: line, graph: graph, graphHeight: graphHeight, showsScale: showsScale)
         }
@@ -1049,21 +1066,22 @@ struct QuickActionsView: View {
     private var title: String {
         guard tab == .overview else { return tab.fullTitle }
         guard let rows = model.panelItems(of: host) else { return "Quick actions" }
+        // Without anything under "Now", the pins always show: their items, or the hint to pin one.
         return rows.contains(where: \.mattersNow) ? "Now" : "Pinned"
     }
 
-    /// The same as in the menu-bar panel: what matters now, then the pinned items.
+    /// As in the menu-bar panel, what matters now and the pinned items. After them, always, what the user
+    /// used last, only here.
     @ViewBuilder
     private var overview: some View {
         let rows = model.panelItems(of: host) ?? []
         let now = rows.filter(\.mattersNow)
         let pinned = rows.filter { !$0.mattersNow }
+        let recent = model.recentItems(of: host, besides: rows)
         if !now.isEmpty { list(now) }
         // With all pins under "Now", there is nothing to say.
         if !pinned.isEmpty || host.pinned.isEmpty {
-            if !now.isEmpty {
-                Text("Pinned").font(.headline).accessibilityAddTraits(.isHeader).padding(.top, 8)
-            }
+            if !now.isEmpty { heading("Pinned") }
             if pinned.isEmpty {
                 HStack {
                     Text("Pin a container or a task to keep it here and in the menu bar.")
@@ -1077,6 +1095,20 @@ struct QuickActionsView: View {
                 list(pinned)
             }
         }
+        heading("Last used")
+        if recent.isEmpty {
+            // Plain, so that the box of the pins above stays the one thing to do.
+            Text("Containers and tasks you use show here.")
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            list(recent)
+        }
+    }
+
+    /// The first one is the title of the whole part.
+    private func heading(_ text: String) -> some View {
+        Text(text).font(.headline).accessibilityAddTraits(.isHeader).padding(.top, 8)
     }
 
     private func list(_ rows: [PanelItem]) -> some View {
@@ -1173,8 +1205,7 @@ struct QuickActionsView: View {
         }
     }
 
-    /// One line for each group. While it is folded, only what runs shows below it, or nothing if the
-    /// section folds that too.
+    /// One line for each group. While it is folded, only what runs shows below it.
     private func groups(
         _ items: [QuickActionItem], in section: QuickActionSection, slots: [String]
     ) -> some View {
@@ -1183,16 +1214,15 @@ struct QuickActionsView: View {
             let all = items.filter { $0.group.map { "group/\($0)" } == id }
             let isOpen = openGroups.contains(id)
             let active = all.filter(\.isActive)
-            let folded = section.foldsWhatRuns ? [] : active
-            let hidesFailed = !isOpen && section.foldsWhatRuns && all.contains { $0.tone == .failed }
+            let hidesFailed = !isOpen && all.contains { !$0.isActive && $0.tone == .failed }
             Button { openGroups.formSymmetricDifference([id]) } label: {
                 HStack(spacing: 8) {
                     FoldMark(isOpen: isOpen).frame(width: 20)
                     Text(all.first?.group ?? "").fontWeight(.medium)
-                    Text(section.foldsWhatRuns ? "\(active.count) of \(all.count) running" : "\(all.count)")
+                    Text("\(active.count) of \(all.count) running")
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
-                    // Folded, nothing else shows it.
+                    // Folded, nothing else shows what does not run.
                     if hidesFailed { ToneMark(tone: .failed) }
                     // Its tasks run there, not on the host. Folded, its line is all that shows whether
                     // that runs.
@@ -1206,7 +1236,7 @@ struct QuickActionsView: View {
             .buttonStyle(.plain)
             .help(hidesFailed ? "Something in it has a problem" : "")
             .accessibilityValue((isOpen ? "Shown" : "Hidden") + (hidesFailed ? ", with a problem" : ""))
-            ForEach(isOpen ? all : folded, id: \.id) {
+            ForEach(isOpen ? all : active, id: \.id) {
                 row($0, in: section.title, slots: slots).padding(.leading, 28)
             }
         }
@@ -1804,7 +1834,7 @@ struct MainView: View {
         if !model.warnings.isEmpty || !failed.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 UpdateWarnings(showsAdvice: true)
-                ForEach(failed, id: \.editor.quality) { state in
+                ForEach(failed, id: \.editor.id) { state in
                     Text("\(state.editor.name) update check failed: \(state.error ?? "")")
                         .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
                 }
