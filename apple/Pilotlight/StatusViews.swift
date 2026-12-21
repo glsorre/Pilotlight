@@ -156,18 +156,18 @@ struct UpdateWarnings: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        ForEach(model.warnings, id: \.quality) { warning in
+        ForEach(model.warnings, id: \.editorId) { warning in
             VStack(alignment: .leading, spacing: 4) {
                 Label(warning.text, systemImage: "exclamationmark.triangle")
                 if showsAdvice { Text(warning.advice).foregroundStyle(.secondary) }
-                if model.reminders.contains(warning.quality) {
+                if model.reminders.contains(warning.editorId) {
                     HStack {
                         Text("Reminder set").foregroundStyle(.secondary)
-                        Button("Cancel") { model.cancelReminder(warning.quality) }
+                        Button("Cancel") { model.cancelReminder(warning.editorId) }
                             .accessibilityLabel("Cancel the reminder")
                     }
                 } else {
-                    Button("Remind me at home") { model.remindAtHome(warning.quality) }
+                    Button("Remind me at home") { model.remindAtHome(warning.editorId) }
                 }
                 if let error = model.reminderError { Text(error).foregroundStyle(.red) }
             }
@@ -1836,7 +1836,7 @@ struct MainView: View {
         if !model.warnings.isEmpty || !failed.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 UpdateWarnings(showsAdvice: true)
-                ForEach(failed, id: \.editor.quality) { state in
+                ForEach(failed, id: \.editor.id) { state in
                     Text("\(state.editor.name) update check failed: \(state.error ?? "")")
                         .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
                 }

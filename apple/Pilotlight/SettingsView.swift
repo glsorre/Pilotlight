@@ -478,6 +478,7 @@ private struct GeneralTab: View {
             } header: {
                 SettingsHeader(title: "Menu bar", symbol: "menubar.rectangle")
             }
+            EditorSection(draft: $draft)
             OpenWithSection(draft: $draft)
             Section {
                 TextField("Tailscale program", text: optional($draft.tailscale), prompt: Text("Found automatically"))
@@ -511,31 +512,51 @@ private struct GeneralTab: View {
     }
 }
 
-/// The apps that open a terminal in a container, and a dev container, for all hosts. Only installed
-/// apps, and the chosen one also when it is gone.
-private struct OpenWithSection: View {
+/// The editor for all hosts: the server status of each host is about it, and it opens dev containers.
+/// Only installed editors, and the chosen one also when it is gone.
+private struct EditorSection: View {
     @Binding var draft: AppSettings
 
     var body: some View {
         let knownEditors = editors()
         Section {
-            Picker("Terminal app", selection: $draft.terminalApp) {
-                Text(systemDefaultLabel).tag(AppChoice?.none)
-                ForEach(shown(terminalApps(), chosen: draft.terminalApp), id: \.bundleId) {
-                    Text(label(of: $0)).tag(AppChoice?.some(.app(bundleId: $0.bundleId)))
-                }
-                Text("Off").tag(AppChoice?.some(.off))
-            }
-            // None means the first editor: the picker shows it as chosen.
+            // None means the first installed editor: the picker shows it as chosen.
             Picker(
                 "Editor",
                 selection: Binding {
-                    draft.editor ?? knownEditors.first.map { .app(bundleId: $0.bundleId) }
+                    draft.editor ?? (knownEditors.first(where: isInstalled) ?? knownEditors.first)
+                        .map { .app(bundleId: $0.bundleId) }
                 } set: {
                     draft.editor = $0
                 }
             ) {
                 ForEach(shown(knownEditors, chosen: draft.editor), id: \.bundleId) {
+                    Text(label(of: $0)).tag(AppChoice?.some(.app(bundleId: $0.bundleId)))
+                }
+                Text("Off").tag(AppChoice?.some(.off))
+            }
+        } header: {
+            SettingsHeader(title: "Editor", symbol: "chevron.left.forwardslash.chevron.right")
+        } footer: {
+            if draft.editor == .off {
+                Text("No Open button for dev containers. The server status shows every installed editor.")
+            } else {
+                Text("For the server status of each host, and the Open button of dev containers, on all hosts.")
+            }
+        }
+    }
+}
+
+/// The app that opens a terminal in a container, for all hosts. Only installed apps, and the chosen one
+/// also when it is gone.
+private struct OpenWithSection: View {
+    @Binding var draft: AppSettings
+
+    var body: some View {
+        Section {
+            Picker("Terminal app", selection: $draft.terminalApp) {
+                Text(systemDefaultLabel).tag(AppChoice?.none)
+                ForEach(shown(terminalApps(), chosen: draft.terminalApp), id: \.bundleId) {
                     Text(label(of: $0)).tag(AppChoice?.some(.app(bundleId: $0.bundleId)))
                 }
                 Text("Off").tag(AppChoice?.some(.off))
@@ -548,7 +569,7 @@ private struct OpenWithSection: View {
                 Text("If you saved \(terminalScriptName()) for Pilotlight, it stays in \(folder.path). Delete it there to remove it.")
                     .textSelection(.enabled)
             } else {
-                Text("For the Terminal and Open buttons of running containers, on all hosts.")
+                Text("For the Terminal button of running containers, on all hosts.")
             }
         }
     }
@@ -557,18 +578,18 @@ private struct OpenWithSection: View {
         guard let app = Terminal.systemDefault else { return "System default" }
         return "System default (\(FileManager.default.displayName(atPath: app.path)))"
     }
+}
 
-    private func isInstalled(_ app: KnownApp) -> Bool {
-        NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleId) != nil
-    }
+private func isInstalled(_ app: KnownApp) -> Bool {
+    NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleId) != nil
+}
 
-    private func shown(_ apps: [KnownApp], chosen: AppChoice?) -> [KnownApp] {
-        apps.filter { isInstalled($0) || chosen == .app(bundleId: $0.bundleId) }
-    }
+private func shown(_ apps: [KnownApp], chosen: AppChoice?) -> [KnownApp] {
+    apps.filter { isInstalled($0) || chosen == .app(bundleId: $0.bundleId) }
+}
 
-    private func label(of app: KnownApp) -> String {
-        isInstalled(app) ? app.name : "\(app.name) (not installed)"
-    }
+private func label(of app: KnownApp) -> String {
+    isInstalled(app) ? app.name : "\(app.name) (not installed)"
 }
 
 /// Runs one check off the main thread and shows its result next to the button.

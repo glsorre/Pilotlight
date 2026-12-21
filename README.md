@@ -12,7 +12,7 @@ It runs entirely on your own devices and your [Tailscale](https://tailscale.com)
 
 - **Connection status:** how your Mac reaches each host right now: home LAN, Tailscale direct or relayed, another VPN, or the internet. It also shows if the host is asleep or unreachable.
 - **Wake-on-LAN, also when you are away:** at home, the Mac wakes the host itself. Away, a small relay on your home LAN does it. You get a notification when the host is up.
-- **VS Code update timing:** whether the host already has the VS Code Server that your Mac needs, for Remote SSH and Dev Containers. Away from home, it warns you before an update and can remind you when you are back.
+- **VS Code update timing:** whether the host already has the server that your editor needs, for Remote SSH and Dev Containers. It works with VS Code, VS Code Insiders and Cursor: choose yours in Settings. Away from home, it warns you before an update and can remind you when you are back.
 - **Host vitals:** CPU, memory, GPU, temperature, disk, network, uptime, containers and coding agents.
 - **Quick actions, without opening VS Code:**
   - start, stop and restart containers, read their last log lines, and open a terminal or a dev container in them
@@ -77,7 +77,7 @@ On Linux, both need systemd, start with the device, and update themselves once a
 
 ## Privacy and security
 
-- **Nothing goes to us.** There is no Pilotlight server and no telemetry. Only two requests go to anyone else: the app asks VS Code's update service whether an update exists, and the installer and the updater download releases from GitHub.
+- **Nothing goes to us.** There is no Pilotlight server and no telemetry. Only two kinds of request go to anyone else: the app asks the update service of your editor, VS Code's or Cursor's, whether an update exists, and the installer and the updater download releases from GitHub.
 - **Closed by default.** The relay and the host agent listen only on their Tailscale address and answer only the devices that you list.
 - **The relay does one thing.** It wakes only the machines in its own config.
 - **The host agent changes nothing.** It can only delay the host's sleep, by 2 seconds at most, to tell your Mac about it. Quick actions do not use it: they run over SSH, with a key that you add to the host yourself.

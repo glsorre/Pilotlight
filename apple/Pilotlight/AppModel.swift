@@ -55,9 +55,17 @@ final class AppModel {
     private static let keepLimit: Duration = .seconds(10)
     /// By host id: the values of `graphs`, and when the last ones came.
     @ObservationIgnored private var histories: [String: (history: VitalsHistory, last: Date)] = [:]
-    /// VS Code on this Mac. Nil = not looked yet.
+    /// The editors whose servers show: the one chosen in Settings. Nil = not looked at yet.
     private(set) var editors: [EditorState]?
-    /// `quality` of each editor with a reminder to update at home.
+    /// Where the editors that Pilotlight knows are on this Mac, by bundle id: the app may have another
+    /// name, like Cursor's `Grok Build.app`, or be outside /Applications.
+    private(set) var editorApps: [EditorApp] = AppModel.findEditorApps()
+    /// The editor in Settings, with the default worked out: the first one installed.
+    var editorChoice: AppChoice? {
+        settings.editor ?? knownEditors().first { app in editorApps.contains { $0.bundleId == app.bundleId } }
+            .map { AppChoice.app(bundleId: $0.bundleId) }
+    }
+    /// `Editor.id` of each editor with a reminder to update at home.
     private(set) var reminders: Set<String> = []
     /// Why a reminder could not be set.
     private(set) var reminderError: String?
@@ -73,7 +81,7 @@ final class AppModel {
     /// `readActions` without the buttons that Settings turned off.
     var quickActions: [String: [QuickActionSection]] {
         readActions.mapValues {
-            shownQuickActions(sections: $0, terminal: settings.terminalApp, editor: settings.editor)
+            shownQuickActions(sections: $0, terminal: settings.terminalApp, editor: editorChoice)
         }
     }
     /// By host id: when `quickActions` was read. It does not follow changes on the host.
@@ -156,10 +164,12 @@ final class AppModel {
         return updateWarnings(editors: editors, hosts: hosts)
     }
 
-    /// The VS Code Server on this host, compared with the editors on this Mac.
+    /// The servers on this host of the editor chosen in Settings, compared with that editor on this Mac.
     func vsCodeLines(for host: HostSettings) -> [ServerLine] {
         guard let editors, shownStatus(of: host.id) != nil else { return [] }
-        return serverLines(editors: editors.map(\.editor), builds: builds[host.id] ?? kept[host.id]?.builds)
+        return serverLines(
+            editors: editors.map(\.editor), builds: builds[host.id] ?? kept[host.id]?.builds, choice: settings.editor
+        )
     }
 
     /// For the host page: also what may be old while the host is checked again. `statuses` has only what
@@ -490,23 +500,23 @@ final class AppModel {
     }
 
     /// A reminder that macOS does not show would be lost without a word, so it needs the permission.
-    func remindAtHome(_ quality: String) {
+    func remindAtHome(_ editorId: String) {
         Task {
             let center = UNUserNotificationCenter.current()
             let allowed = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
             if allowed {
-                setReminder(quality, on: true)
+                setReminder(editorId, on: true)
             } else {
                 reminderError = "Allow notifications for Pilotlight in System Settings to get a reminder."
             }
         }
     }
 
-    func cancelReminder(_ quality: String) { setReminder(quality, on: false) }
+    func cancelReminder(_ editorId: String) { setReminder(editorId, on: false) }
 
-    private func setReminder(_ quality: String, on: Bool) {
+    private func setReminder(_ editorId: String, on: Bool) {
         do {
-            try editorWatch.setReminder(quality: quality, on: on)
+            try editorWatch.setReminder(editorId: editorId, on: on)
             reminderError = nil
         } catch {
             reminderError = message(of: error)
@@ -574,7 +584,7 @@ final class AppModel {
         }
     }
 
-    /// Notices a VS Code update within 30 seconds. The core decides when to ask the update server.
+    /// Notices an editor update within 30 seconds. The core decides when to ask the update server.
     private func restartEditorCheck(after delay: Duration) {
         editorCheck?.cancel()
         let watch = editorWatch
@@ -585,10 +595,16 @@ final class AppModel {
                 let changed = networkChanged
                 networkChanged = false
                 let atHome = self?.isHome == true
-                let look = try? await inBackground { watch.look(networkChanged: changed, isHome: atHome) }.get()
+                // Also notices an editor that was installed, moved or removed.
+                let apps = Self.findEditorApps()
+                let choice = self?.settings.editor
+                let look = try? await inBackground {
+                    watch.look(networkChanged: changed, isHome: atHome, apps: apps, choice: choice)
+                }.get()
                 // Also if this check was cancelled: their reminders are already gone.
                 look?.notices.forEach { notify($0.title, $0.text) }
                 guard !Task.isCancelled, let self else { return }
+                editorApps = apps
                 editors = look?.editors
                 reminders = Set(watch.reminders())
                 try? await Task.sleep(for: .seconds(30))
@@ -785,4 +801,18 @@ func inBackground<T: Sendable>(
 func message(of error: any Error) -> String {
     if case let CoreError.Failed(message) = error { return message }
     return error.localizedDescription
+}
+
+/// The editors that Pilotlight knows, in the order of Settings. Here, `editors` is a property of the model.
+private func knownEditors() -> [KnownApp] { editors() }
+
+extension AppModel {
+    /// Every copy of each editor that Launch Services knows, by bundle id.
+    nonisolated fileprivate static func findEditorApps() -> [EditorApp] {
+        knownEditors().flatMap { editor in
+            NSWorkspace.shared.urlsForApplications(withBundleIdentifier: editor.bundleId).map {
+                EditorApp(bundleId: editor.bundleId, path: $0.path)
+            }
+        }
+    }
 }

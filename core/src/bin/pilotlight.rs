@@ -3,7 +3,7 @@ use pilotlight_core::host_agent::{agent_address, follow, server_builds, Message}
 use pilotlight_core::settings::{load_settings, AppSettings, HostSettings};
 use pilotlight_core::status::{check_host, on_home_lan, probe_relay, CheckListener, Status};
 use pilotlight_core::vitals::{vitals_text, VitalsContent, VitalsSection};
-use pilotlight_core::vscode::{server_lines, update_warnings, EditorWatch, HostBuilds};
+use pilotlight_core::vscode::{server_lines, update_warnings, usual_apps, EditorWatch, HostBuilds};
 use pilotlight_core::wake_host::{WakeListener, WakeOutcome, WakeRun};
 use std::sync::Arc;
 use std::time::Instant;
@@ -139,12 +139,18 @@ fn vscode(settings: &AppSettings, host: &HostSettings) {
     let home = is_home(&check_all(settings));
     println!("home LAN: {}", if home { "yes" } else { "not confirmed" });
 
-    let editors = EditorWatch::new(None).look(true, home).editors;
+    let editors = EditorWatch::new(None)
+        .look(true, home, usual_apps(), settings.editor.clone())
+        .editors;
     for state in &editors {
         let e = &state.editor;
         println!("{} {} ({})", e.name, e.version, e.commit);
         match (&state.update, &state.error) {
-            (Some(u), _) => println!("  update: {} available ({})", u.version, u.commit),
+            (Some(u), _) => println!(
+                "  update: {} available ({})",
+                u.version,
+                u.commit.as_deref().unwrap_or("commit not given")
+            ),
             (None, Some(e)) => println!("  update: unknown: {e}"),
             (None, None) => println!("  update: none, up to date"),
         }
@@ -153,7 +159,7 @@ fn vscode(settings: &AppSettings, host: &HostSettings) {
         .inspect_err(|e| println!("host agent: {e}"))
         .ok();
     let installed = editors.iter().map(|s| s.editor.clone()).collect();
-    for line in server_lines(installed, builds.clone()) {
+    for line in server_lines(installed, builds.clone(), settings.editor.clone()) {
         println!("{}: {}", line.label, line.text);
     }
     // The app looks at all hosts.

@@ -970,6 +970,7 @@ mod tests {
                 "Log",
                 "Terminal",
                 "Open in VS Code",
+                "Open in VS Code Insiders",
                 "Open in Cursor"
             ]
         );

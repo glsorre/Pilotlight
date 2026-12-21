@@ -1,49 +1,15 @@
-//! The VS Code Server builds installed on a host, read from the folder names. Never opens or
+//! The server builds of each editor installed on a host, read from the folder names. Never opens or
 //! changes the builds themselves.
 
+use crate::editors::{EditorKind, EDITORS};
 use serde::{Deserialize, Serialize};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
-/// An editor that Pilotlight supports.
-pub(crate) struct EditorKind {
-    /// For the user.
-    pub name: &'static str,
-    /// Without `.app`.
-    pub mac_app: &'static str,
-    /// In `/usr/share`.
-    pub linux_folder: &'static str,
-    /// `quality` in the editor's product.json.
-    pub quality: &'static str,
-    /// In the home folder. Without the dot, also in the Dev Containers volume.
-    folder: &'static str,
-    /// Remote SSH puts it before the commit.
-    prefix: &'static str,
-}
-
-pub(crate) const EDITORS: [EditorKind; 2] = [
-    EditorKind {
-        name: "VS Code",
-        mac_app: "Visual Studio Code",
-        linux_folder: "code",
-        quality: "stable",
-        folder: ".vscode-server",
-        prefix: "Stable-",
-    },
-    EditorKind {
-        name: "VS Code Insiders",
-        mac_app: "Visual Studio Code - Insiders",
-        linux_folder: "code-insiders",
-        quality: "insider",
-        folder: ".vscode-server-insiders",
-        prefix: "Insiders-",
-    },
-];
-
 /// The builds of one editor.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
 pub struct EditorBuilds {
-    /// `quality` in the editor's product.json.
+    /// `EditorKind::id`. An app that does not know it ignores it.
     pub editor: String,
     pub ssh: Builds,
     pub containers: Builds,
@@ -148,7 +114,7 @@ impl Folders {
 
     pub fn read(&self) -> Vec<EditorBuilds> {
         let builds = |e: &EditorKind| EditorBuilds {
-            editor: e.quality.into(),
+            editor: e.id.into(),
             ssh: self.ssh(e),
             containers: self.containers(e),
         };
@@ -156,10 +122,25 @@ impl Folders {
     }
 
     fn ssh(&self, editor: &EditorKind) -> Builds {
-        let server = self.home.join(editor.folder);
+        let server = self.home.join(editor.server_folder);
+        let bin = server.join("bin");
         let mut found = Vec::new();
         // The newer layout, then the older one.
-        for folder in [server.join("cli/servers"), server.join("bin")] {
+        for folder in [server.join("cli/servers"), bin.clone()] {
+            match names(&folder) {
+                Ok(names) => found.extend(names),
+                Err(e) => return Builds::Unknown(format!("{}: {e}", folder.display())),
+            }
+        }
+        // Cursor's newest layout is `bin/<platform>/<commit>`. Not its `bin/.stale-builds-trash`,
+        // which holds old builds until they are deleted.
+        let platforms: Vec<_> = found
+            .iter()
+            .filter(|n| !n.starts_with('.') && !is_commit(n))
+            .map(|n| bin.join(n))
+            .filter(|f| f.is_dir())
+            .collect();
+        for folder in platforms {
             match names(&folder) {
                 Ok(names) => found.extend(names),
                 Err(e) => return Builds::Unknown(format!("{}: {e}", folder.display())),
@@ -169,6 +150,10 @@ impl Folders {
     }
 
     fn containers(&self, editor: &EditorKind) -> Builds {
+        // As if there were none: the app shows no Dev Containers line.
+        let Some(server) = editor.volume_folder else {
+            return Builds::Known(Vec::new());
+        };
         let mut found = None;
         let mut problem = None;
         for product in &PRODUCTS {
@@ -180,7 +165,7 @@ impl Folders {
                 }
                 Volume::At(folder) => folder,
             };
-            match volume_names(&volume, editor.folder.trim_start_matches('.')) {
+            match volume_names(&volume, server) {
                 Ok(Some(names)) => found.get_or_insert_with(Vec::new).extend(names),
                 Ok(None) => {}
                 Err(e) if e.kind() == ErrorKind::PermissionDenied => {
@@ -276,7 +261,7 @@ pub(crate) mod tests {
         let dir = TestDir::new();
         let all = host(&dir, &[]).read();
         let editors: Vec<_> = all.iter().map(|b| b.editor.as_str()).collect();
-        assert_eq!(editors, ["stable", "insider"]);
+        assert_eq!(editors, ["stable", "insider", "cursor"]);
         for builds in all {
             assert_eq!((builds.ssh, builds.containers), (known(&[]), known(&[])));
         }
@@ -298,6 +283,35 @@ pub(crate) mod tests {
         let all = folders.read();
         assert_eq!(all[0].ssh, known(&[A]));
         assert_eq!(all[1].ssh, known(&[B]));
+    }
+
+    #[test]
+    fn finds_cursors_builds_in_its_three_layouts() {
+        const C: &str = "cccccccccccccccccccccccccccccccccccccccc";
+        const D: &str = "dddddddddddddddddddddddddddddddddddddddd";
+        const OLD: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+        let dir = TestDir::new();
+        let folders = host(
+            &dir,
+            &[
+                &format!("home/.cursor-server/bin/linux-x64/{A}"),
+                &format!("home/.cursor-server/bin/linux-arm64/{B}"),
+                &format!("home/.cursor-server/bin/{C}"),
+                &format!("home/.cursor-server/cli/servers/Stable-{D}/server"),
+                &format!("home/.cursor-server/bin/.stale-builds-trash/{OLD}"),
+                &format!("{DOCKER}/vscode-server/bin/linux-x64/{A}"),
+            ],
+        );
+        std::fs::write(
+            dir.path("home/.cursor-server/bin/cursor-server-1.tar.gz"),
+            "",
+        )
+        .unwrap();
+        let cursor = folders.read().pop().unwrap();
+        assert_eq!(cursor.editor, "cursor");
+        assert_eq!(cursor.ssh, known(&[A, B, C, D]));
+        // It keeps its server in each container.
+        assert_eq!(cursor.containers, known(&[]));
     }
 
     #[test]

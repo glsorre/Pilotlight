@@ -14,7 +14,7 @@ required-features = ["cli"]
 [features]
 default = ["temperature", "update-check"]
 cli = ["uniffi/cli"]
-# Asks for VS Code updates over HTTPS, in Mac builds only. A Mac's host agent is built without it.
+# Asks for VS Code and Cursor updates over HTTPS, in Mac builds only. A Mac's host agent is built without it.
 update-check = ["dep:ureq"]
 # For the host agent only: on a Mac it needs private functions, which the App Store refuses.
 temperature = ["sysinfo/component"]
