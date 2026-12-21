@@ -86,9 +86,10 @@ Starts after the core prototype works.
 | `apple/` | SwiftUI app: menu-bar panel, main window, Settings; `HostPage.swift` has the tabs of the host page; `Terminal.swift` runs the terminal script. XcodeGen makes the Xcode project |
 | `relay/` | Relay setup steps, example config, service file |
 | `host-agent/` | Host agent setup steps, example config, service file |
+| `install/` | `install.sh`: installs, updates and removes the relay and host agent on Linux. The timer that runs it once a day |
 | `spike/` | Example client config, sandbox check, VS Code Server watcher |
 
-The host agent runs on Linux and macOS. It sends the sleep notice, the server builds and the vitals. The update check is in Mac builds only, through Apple's own TLS, behind the `update-check` feature. The host agent for a Mac is built with `--no-default-features --features temperature`, so the relay and host agent contain no HTTP code. The app is built without `temperature`, which needs private macOS functions that the App Store refuses. The devcontainer has no Apple SDK: it can type-check for macOS, but only a Mac or CI can link.
+The host agent runs on Linux and macOS. It sends the sleep notice, the server builds and the vitals. The update check is in Mac builds only, through Apple's own TLS, behind the `update-check` feature. The host agent for a Mac is built with `--no-default-features --features temperature`, so the relay and host agent contain no HTTP code. On Linux, a systemd timer updates them with `install.sh`, as root and apart from them. The design is in #65. The app is built without `temperature`, which needs private macOS functions that the App Store refuses. The devcontainer has no Apple SDK: it can type-check for macOS, but only a Mac or CI can link.
 
 Checks, as in CI:
 
@@ -115,13 +116,15 @@ The app builds only on macOS: see `README.md`. Cross-compile tasks are in `mise.
 - **Never start a container tool.** This is also true for quick actions: if the tool does not run, its actions are unavailable. The agent runs `docker ps` and `podman ps` only if the tool already runs, at most every 15 s, and only for the list in the vitals. Asking a stopped Docker can start it, and the first `podman ps` creates a process. Never tell the user to give the agent's account more access.
 - **Never touch the VS Code Server binary.** Do not download, bundle, pre-stage, pin, patch or fake the version of Microsoft's VS Code Server. Its licence forbids working around its limits and using it with other clients. Reading which server builds are installed on the host is fine.
 - **Observe, do not change** the user's network: no route, DNS or VPN changes.
-- **Nothing leaves the user's devices and tailnet.** No Flatlock server, no telemetry, no accounts. The one outside request is the check against VS Code's own update endpoint. Ask Giuseppe before adding another.
+- **Nothing leaves the user's devices and tailnet.** No Flatlock server, no telemetry, no accounts. There are two outside requests: the check against VS Code's own update endpoint, and the download of the relay's and host agent's releases from GitHub, by `install.sh` only. Ask Giuseppe before adding another.
+- **Releases of the relay and host agent.** `install.sh` installs nothing without a valid signature, never an older version, and never changes a config that exists. It changes no firewall. Only these two use GitHub Releases, because `install.sh` takes the latest one.
+- **Protocol of the host agent.** Hosts update themselves, so the app must support the current and the previous protocol, and must be released before a host agent with a new one.
 - **Licence:** all code is MIT. Do not add dependencies whose licences conflict with it; prefer the standard library.
 - **No secrets in the repo.** MAC addresses, hostnames and Tailscale names go in a local config file that is git-ignored, with an example file committed.
 
 ## 6. Do not build yet
 
-Putting a host to sleep or keeping it awake during a task, actions on a whole Compose stack, a terminal inside Pilotlight, live logs, opening notebooks in the Mac's browser, prompts to coding agents, hosts on different LANs, mesh networks other than Tailscale and NetBird, VPS providers, automatic route switching, Docker updates, installers, auto-update.
+Putting a host to sleep or keeping it awake during a task, actions on a whole Compose stack, a terminal inside Pilotlight, live logs, opening notebooks in the Mac's browser, prompts to coding agents, hosts on different LANs, mesh networks other than Tailscale and NetBird, VPS providers, automatic route switching, Docker updates, installers and auto-update for the Mac app or for hosts that are Macs.
 
 ## 7. What the spikes found
 

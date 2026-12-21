@@ -802,3 +802,17 @@ With the app built from this change, and a Linux host with Docker or rootless Po
 | Order | make one container again: `up -d --force-recreate a` | the groups keep their places | not tested |
 | Dev container in a stack | open a dev container that uses `dockerComposeFile` | it is in the group of its stack, with Terminal and Open in VS Code, and not under "Dev containers" | not tested |
 | Pin | pin a container of the stack, then make it again | the panel still shows it, with its full name | not tested |
+
+## Installing and updating the relay and the host agent (issue #65)
+
+CI runs `scripts/check-install.sh` with systemd on Ubuntu, a stand-in for Tailscale and a folder instead of GitHub. The rows below need real devices and a published release. Commands are in `relay/README.md` and `host-agent/README.md`.
+
+| Case | How | Expected | Result |
+|---|---|---|---|
+| Relay, installed by hand before | run the install command on the relay | it keeps the config, and **Test** in the app's settings works | not tested |
+| Relay, new | the same on a device without a config | it asks, then runs. A wake from away works | not tested |
+| Host agent, installed by hand before | run the install command on a Linux host | it keeps the config and the account, and the app shows "connected" | not tested |
+| SELinux | the same on Fedora | the service and `sudo systemctl start pilotlight-update@host-agent` work, with no denials in `sudo ausearch -m avc -ts recent` | not tested |
+| aarch64 and armv7 | the install command on such a device | it runs | not tested |
+| Update | publish a second release, then wait a day | `--version` shows it, and the app connects again without help | not tested |
+| Update after sleep | suspend the host over midnight, then wake it | the update runs, even if the network comes up late | not tested |

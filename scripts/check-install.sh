@@ -10,7 +10,12 @@ IP=100.64.0.1
 ARCH=$(uname -m)
 CONF=/etc/pilotlight/relay.conf
 UPDATE=pilotlight-update@relay
-trap 'status=$?; [ $status = 0 ] || sudo journalctl -n 80 --no-pager -u "pilotlight-*"; exit $status' EXIT
+finish() {
+  local status=$?
+  [ $status = 0 ] || sudo journalctl -n 80 --no-pager -u "pilotlight-*"
+  exit $status
+}
+trap finish EXIT
 
 step() { echo "== $*"; }
 fail() { echo "FAILED: $*" >&2; exit 1; }
@@ -31,6 +36,7 @@ sudo install -d -o "$USER" $T
 # A stand-in for Tailscale.
 sudo ip address add $IP/32 dev lo
 mkdir $T/bin
+# shellcheck disable=SC2016
 printf '#!/bin/sh\n[ "$1" != ip ] || echo %s\n' $IP > $T/bin/tailscale
 chmod +x $T/bin/tailscale
 export PATH=$T/bin:$PATH
@@ -41,6 +47,7 @@ ssh-keygen -q -t ed25519 -N '' -C other -f $T/other-key
 mkdir $T/repo
 cp -r install relay host-agent scripts LICENSE $T/repo/
 sed -i -e "s|^RELEASES=.*|RELEASES=file://$T/releases|" -e "s|^PROTOCOLS=.*|PROTOCOLS='=file'|" \
+  -e "s|sleep 10|sleep 3|" \
   -e "s|^RELEASE_KEY=.*|RELEASE_KEY='$(cut -d' ' -f1,2 $T/key.pub)'|" $T/repo/install/install.sh
 install -m 755 target/debug/pilotlight-relay target/debug/pilotlight-host-agent $T/
 
@@ -59,7 +66,7 @@ release() {
   ln -sfn "$out" $T/releases/latest/download
 }
 installer() { sh -s -- "$@" < $T/releases/latest/download/install.sh; }
-RELAY=(relay --allow $IP --host laptop=aa:bb:cc:dd:ee:01)
+RELAY=(relay --allow "$IP" --host laptop=aa:bb:cc:dd:ee:01)
 
 step "a copy that is not from a release installs nothing"
 has "is not from a release" sh install/install.sh "${RELAY[@]}"
@@ -83,7 +90,7 @@ has "no terminal to ask in" setsid sh $T/releases/latest/download/install.sh rel
 [ ! -e /usr/local/bin/pilotlight-relay ] && [ ! -e $CONF ] || fail "something was installed"
 
 step "install the relay with questions, the first MAC address is wrong"
-(printf '%s\n' $IP laptop nonsense '' $IP laptop aa:bb:cc:dd:ee:01 ''; sleep 25) |
+(printf '%s\n' $IP laptop nonsense '' $IP laptop aa:bb:cc:dd:ee:01 ''; sleep 12) |
   script -qec "cat $T/releases/latest/download/install.sh | sh -s -- relay" /dev/null | tee $T/out
 has "That does not work: line" cat $T/out
 has "Address for the app: $IP:7777" cat $T/out
