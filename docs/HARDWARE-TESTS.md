@@ -668,6 +668,19 @@ On the Mac, in the main window. The layout was written without a Mac.
 | Small window | the smallest size of the window, in light and dark | no text is cut off or overlaps | tested, reported by Giuseppe (20 December 2026) for the list as a whole. Result of this case not recorded |
 | VoiceOver | move through the page | each vitals row is read with its value, each button with its container | tested, reported by Giuseppe (20 December 2026) for the list as a whole. Result of this case not recorded |
 
+## Host page: keeps its content while a host is checked again
+
+On the Mac, with the main window open on a host with a host agent, SSH and containers.
+
+| Case | How | Expected | Result |
+|---|---|---|---|
+| Small network change | `tailscale down`, then `tailscale up` within 2 s; or switch between two Wi-Fi networks at home | the page stays: only the line below the state says "Checking again…" and the buttons of the quick actions are off for a moment. The graphs go on | not tested |
+| Host gone | Wi-Fi off on the Mac, and no other network | at most 10 s later the vitals and quick actions are gone, and the state is not the old one | not tested |
+| Host asleep | put the host to sleep | "Asleep" as before, without old vitals | not tested |
+| Mac wakes | let the Mac sleep for 10 minutes, wake it at another place | the old state shows with "Checking again…" for at most 10 s, then the right one. The graphs start again | not tested |
+| Agent restarts | restart the host agent | the vitals stay, or are back within seconds | not tested |
+| Other machine | in Settings, change the Tailscale name of the host | nothing of the old machine stays on the page | not tested |
+
 ## Quick actions: read again while open (issue #54)
 
 On the Mac, with the app built from this change and a Linux host with an SSH name in Settings and a container. To see each read, on the host: `journalctl -f -u ssh -u sshd | grep Accepted`.

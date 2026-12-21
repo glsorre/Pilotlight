@@ -15,6 +15,17 @@ struct AgentNote {
     let text: String
 }
 
+/// What was known of a host before it is checked again. The host page still shows it, marked as such, so
+/// that it does not go empty at each small network change. Nothing else counts on it.
+private struct KeptState {
+    let key = UUID()
+    let status: Status
+    let agent: AgentNote?
+    let builds: [EditorBuilds]?
+    let vitals: [VitalsSection]?
+    let graphs: [VitalsGraph]?
+}
+
 struct ActionResult {
     let action: QuickAction
     let result: QuickActionResult
@@ -37,8 +48,13 @@ final class AppModel {
     /// By host id. No entry = its host agent is not connected, or has not sent any yet. Empty = the agent
     /// is too old.
     private(set) var vitals: [String: [VitalsSection]] = [:]
-    /// By host id: the last minutes of `vitals`, since its host agent connected.
+    /// By host id: the last minutes of `vitals`.
     private(set) var graphs: [String: [VitalsGraph]] = [:]
+    /// By host id, until the new state is known, but at most `keepLimit`.
+    private var kept: [String: KeptState] = [:]
+    private static let keepLimit: Duration = .seconds(10)
+    /// By host id: the values of `graphs`, and when the last ones came.
+    @ObservationIgnored private var histories: [String: (history: VitalsHistory, last: Date)] = [:]
     /// VS Code on this Mac. Nil = not looked yet.
     private(set) var editors: [EditorState]?
     /// `quality` of each editor with a reminder to update at home.
@@ -131,9 +147,16 @@ final class AppModel {
 
     /// The VS Code Server on this host, compared with the editors on this Mac.
     func vsCodeLines(for host: HostSettings) -> [ServerLine] {
-        guard let editors, statuses[host.id] != nil else { return [] }
-        return serverLines(editors: editors.map(\.editor), builds: builds[host.id])
+        guard let editors, shownStatus(of: host.id) != nil else { return [] }
+        return serverLines(editors: editors.map(\.editor), builds: builds[host.id] ?? kept[host.id]?.builds)
     }
+
+    /// For the host page: also what may be old while the host is checked again. `statuses` has only what
+    /// is known now.
+    func shownStatus(of id: String) -> Status? { statuses[id] ?? kept[id]?.status }
+    func shownAgent(of id: String) -> AgentNote? { agents[id] ?? kept[id]?.agent }
+    func shownVitals(of id: String) -> [VitalsSection]? { vitals[id] ?? kept[id]?.vitals }
+    func shownGraphs(of id: String) -> [VitalsGraph] { graphs[id] ?? kept[id]?.graphs ?? [] }
 
     init() {
         do {
@@ -160,13 +183,21 @@ final class AppModel {
 
     func save(_ new: AppSettings) throws {
         try saveSettings(path: Self.settingsFile, settings: new)
+        let before = settings.hosts
         // A notice belongs to the machine it came from.
         for old in settings.hosts where !new.hosts.contains(where: { $0.id == old.id && $0.sameAgent(as: old) }) {
             watches.removeValue(forKey: old.id)?.stop()
         }
         settings = new
+        let changed = before.filter { !new.hosts.contains($0) }.map(\.id)
         for id in wakes.keys where !new.hosts.contains(where: { $0.id == id }) { endWake(id) }
         restartChecks(after: .zero)
+        // It may be another machine now.
+        for id in changed {
+            kept[id] = nil
+            histories[id] = nil
+            forgetActions(of: id)
+        }
     }
 
     /// Nil = automatic. Only quick actions use the route, so the checks and connections go on.
@@ -214,14 +245,19 @@ final class AppModel {
         }
     }
 
+    private func forgetActions(of id: String) {
+        readActions[id] = nil
+        actionsReadAt[id] = nil
+        actionReads[id] = nil
+        currentReads[id] = nil
+    }
+
     /// Over SSH, so only when the user looks and after an action. A timed read shows no progress, and
     /// if it fails, the last list stays with the time it was read.
     func refreshActions(of host: HostSettings, timed: Bool = false) async {
         guard host.sshName != nil, let route = actionRoute(of: host) else {
-            readActions[host.id] = nil
-            actionsReadAt[host.id] = nil
-            actionReads[host.id] = nil
-            currentReads[host.id] = nil
+            // While the host is checked again, the last list stays, without its buttons.
+            if host.sshName == nil || statuses[host.id] != nil { forgetActions(of: host.id) }
             return
         }
         let read = UUID()
@@ -234,8 +270,13 @@ final class AppModel {
         currentReads[host.id] = nil
         actionReads[host.id] = nil
         lastReads[host.id] = .now
-        if timed, case .failure = result { return }
-        readActions[host.id] = try? result.get()
+        let sections = try? result.get()
+        // Without a connection, each section says so.
+        let failed = (sections ?? []).allSatisfy {
+            if case .unavailable = $0.content { true } else { false }
+        }
+        if timed, failed, readActions[host.id] != nil { return }
+        readActions[host.id] = sections
         actionsReadAt[host.id] = .now
     }
 
@@ -275,7 +316,7 @@ final class AppModel {
         // Its settings and its route may have changed while the question was open.
         guard runningActions[id] == nil, let host = settings.hosts.first(where: { $0.id == id }) else { return }
         guard let route = actionRoute(of: host) else {
-            actionResults[id] = ActionResult(action: action, result: .failed("The host does not answer."))
+            actionResults[id] = ActionResult(action: action, result: .failed(noRoute(id)))
             return
         }
         actionResults[id] = nil
@@ -305,7 +346,7 @@ final class AppModel {
     func open(_ action: QuickAction, on id: String) {
         guard runningActions[id] == nil, let host = settings.hosts.first(where: { $0.id == id }) else { return }
         guard let route = actionRoute(of: host) else {
-            actionResults[id] = ActionResult(action: action, result: .failed("The host does not answer."))
+            actionResults[id] = ActionResult(action: action, result: .failed(noRoute(id)))
             return
         }
         actionResults[id] = nil
@@ -332,6 +373,10 @@ final class AppModel {
                 actionResults[id] = ActionResult(action: action, result: .failed(problem))
             }
         }
+    }
+
+    private func noRoute(_ id: String) -> String {
+        statuses[id] == nil ? "The host is being checked. Try again in a moment." : "The host does not answer."
     }
 
     private func isActive(_ item: String, on id: String) -> Bool {
@@ -397,6 +442,8 @@ final class AppModel {
                 if !mainWindowInFront { notify(host.name, result.message) }
                 // Its settings may have changed during the wake.
                 if let host = settings.hosts.first(where: { $0.id == host.id }) {
+                    // It is most likely wrong after a wake.
+                    kept[host.id] = nil
                     restartCheck(of: host, after: .zero)
                 }
             }
@@ -434,10 +481,28 @@ final class AppModel {
         wakes[id] = nil
     }
 
+    /// Before the state of a host is cleared. If it is not known now, what was kept earlier stays, with
+    /// its own limit: several changes in a row must not keep it longer.
+    private func keep(_ id: String) {
+        guard let status = statuses[id] else { return }
+        let old = kept[id]
+        let state = KeptState(
+            status: status, agent: agents[id] ?? old?.agent, builds: builds[id] ?? old?.builds,
+            vitals: vitals[id] ?? old?.vitals, graphs: graphs[id] ?? old?.graphs)
+        kept[id] = state
+        Task {
+            try? await Task.sleep(for: Self.keepLimit)
+            guard kept[id]?.key == state.key else { return }
+            kept[id] = nil
+            if statuses[id] == nil { forgetActions(of: id) }
+        }
+    }
+
     /// The delay joins several network changes in a row into one check.
     private func restartChecks(after delay: Duration) {
         checks.values.forEach { $0.cancel() }
         checks = [:]
+        settings.hosts.forEach { keep($0.id) }
         statuses = [:]
         checkedHosts = []
         // The connections may be dead now, without a sign of it.
@@ -514,6 +579,14 @@ final class AppModel {
                     if isFinal {
                         checkedHosts.insert(host.id)
                         dropOldResult(host.id, status)
+                        // Its agent will not send anything new.
+                        if !status.path.isTailscale || host.agentPort == nil { kept[host.id] = nil }
+                        // Its settings may have changed since the check began.
+                        if readActions[host.id] != nil,
+                            let now = settings.hosts.first(where: { $0.id == host.id }), actionRoute(of: now) == nil
+                        {
+                            forgetActions(of: host.id)
+                        }
                         if status.path.isTailscale { followAgent(of: host, watch) }
                     }
                 }
@@ -528,7 +601,6 @@ final class AppModel {
         let link = UUID()
         links[host.id] = link
         Task {
-            let history = VitalsHistory()
             for await state in agentStates(of: host, watch: watch) {
                 guard links[host.id] == link else { return }
                 switch state {
@@ -538,9 +610,13 @@ final class AppModel {
                     builds[host.id] = found
                 case .vitals(let sections):
                     vitals[host.id] = sections
-                    graphs[host.id] = history.add(sections: sections)
+                    graphs[host.id] = history(of: host.id).add(sections: sections)
+                    // The builds can come a moment later.
+                    if builds[host.id] != nil { kept[host.id] = nil }
                 case .ended(let end):
                     links[host.id] = nil
+                    // It may be back in a moment. If it sent nothing this time, it is not.
+                    if end.checkNow, vitals[host.id] != nil { keep(host.id) } else { kept[host.id] = nil }
                     builds[host.id] = nil
                     vitals[host.id] = nil
                     graphs[host.id] = nil
@@ -550,6 +626,15 @@ final class AppModel {
                 }
             }
         }
+    }
+
+    /// The graphs go on after a short gap. After a longer one, a line across it would be wrong.
+    private func history(of id: String) -> VitalsHistory {
+        var current = histories[id] ?? (history: VitalsHistory(), last: Date.now)
+        if current.last.distance(to: .now) > 20 { current.history = VitalsHistory() }
+        current.last = .now
+        histories[id] = current
+        return current.history
     }
 
     /// A wake result that no longer matches the host's state would mislead.
