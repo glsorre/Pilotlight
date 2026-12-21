@@ -51,6 +51,7 @@ Starts after the core prototype works.
    - **Containers:** start, stop, restart, last log lines; open a terminal, and open a dev container in an editor. The user picks the terminal app and the editor in Settings, or turns them off. The design is in #56.
    - **Coding agents:** the state of each Claude Code and Codex session, and what it waits for; stop background sessions of Claude Code.
    - **Tasks:** run and stop the builds and dev servers that a project defines itself, in mise, `package.json` or `tasks.json`.
+   - **Dev servers:** see what listens on a port from inside a project folder, whoever started it, and stop it. The design is in #58.
    - **Notebooks:** see, start and stop Jupyter servers.
 
 ## 4. Stack and layout
@@ -62,7 +63,7 @@ Starts after the core prototype works.
 | `core/src/settings.rs` | The client's settings: hosts and relay, one JSON file |
 | `core/src/ssh.rs` | Pilotlight's own SSH key, the login check, keeping a Mac awake, and running a script on a host once |
 | `core/src/ssh_route.rs` | The SSH route of a host: automatic or the user's override, and the address it stands for |
-| `core/src/quick_actions.rs` | The quick actions: the plugin interface, `PLUGINS`, reading them, running one, and what the menu-bar panel shows of them. One file for each area in `core/src/quick_actions/`, so far containers, coding agents, tasks and notebooks. `containers.rs` also lists the dev containers and runs a script in one. Each coding agent has its own file in `core/src/quick_actions/coding_agents/`, each task runner in `core/src/quick_actions/tasks/` |
+| `core/src/quick_actions.rs` | The quick actions: the plugin interface, `PLUGINS`, reading them, running one, and what the menu-bar panel shows of them. One file for each area in `core/src/quick_actions/`, so far containers, coding agents, tasks, dev servers and notebooks. `containers.rs` also lists the dev containers and runs a script in one. Each coding agent has its own file in `core/src/quick_actions/coding_agents/`, each task runner in `core/src/quick_actions/tasks/` |
 | `core/src/quick_actions/project_folders.rs` | The project folders of a host: the check of their globs, and the suggestions |
 | `core/src/quick_actions/open.rs` | What opens on the Mac: a terminal in a container, or a dev container in an editor. `TERMINALS`, `EDITORS`, the choice of each in Settings, and the script that the user saves once so that the sandboxed app can open a terminal app |
 | `core/src/config.rs` | What the relay and host agent configs share: `listen`, `allow`, and their checks |
@@ -110,7 +111,7 @@ The app builds only on macOS: see `README.md`. Cross-compile tasks are in `mise.
 - **What vitals never contain:** command lines (they can contain prompts and passwords), environment variables, ports, connections, a list of top processes, and the sessions or output of coding agents. Coding agents are matched only by the name or the folder of their program. Containers show only name, image, state and time. `sysinfo` must not list processes: on a Mac it reads their command lines.
 - **Quick actions run only known commands.** They come from a fixed list in the code, or from the tasks of a project folder that the user approved. Never accept a typed command, use `sudo`, delete anything, run `mise trust`, or repeat an action whose result is unknown. Ask first for every stop and restart, and for a task that is new or has changed. No shell built from names or paths that a host reports without quoting them.
 - **Quick actions and dev containers.** Pilotlight's own scripts use `docker exec` and `podman exec` only in running dev containers, as the container's own user. The terminal action may open an interactive shell in any running container, as its default user (a dev container's `remoteUser`), and runs nothing in it but the shell. The tasks of a project with a dev container never run on the host.
-- **What quick actions write and show.** On the host, they write only to `~/.local/state/pilotlight`. Never show or keep the prompts or output of coding agents, or Jupyter's access tokens.
+- **What quick actions write and show.** On the host, they write only to `~/.local/state/pilotlight`. Never show or keep the prompts or output of coding agents, or Jupyter's access tokens. The arguments of dev servers never leave the host: only a short name does.
 - **Never start a container tool.** This is also true for quick actions: if the tool does not run, its actions are unavailable. The agent runs `docker ps` and `podman ps` only if the tool already runs, at most every 15 s, and only for the list in the vitals. Asking a stopped Docker can start it, and the first `podman ps` creates a process. Never tell the user to give the agent's account more access.
 - **Never touch the VS Code Server binary.** Do not download, bundle, pre-stage, pin, patch or fake the version of Microsoft's VS Code Server. Its licence forbids working around its limits and using it with other clients. Reading which server builds are installed on the host is fine.
 - **Observe, do not change** the user's network: no route, DNS or VPN changes.

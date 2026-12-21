@@ -620,6 +620,36 @@ Prepare, with the app built from this change:
 
 Not done: Jupyter in a dev container. A Mac as the host is not tested, see issue #19.
 
+## Quick actions: dev servers (issue #58)
+
+### On Linux, without a Mac
+
+The list script that the app sends, run by `sh` in the devcontainer, without SSH, 21 December 2026:
+
+| Case | Result |
+|---|---|
+| Node server on `0.0.0.0`, started with `node web.js --token SECRET` | one server, "web", with its port and "network". `SECRET` was not in the output |
+| This repository, open in VS Code | 6 processes of Claude Code listened on `localhost`, all with the path of their program, by which the app leaves them out |
+
+The tests in `core/src/quick_actions/dev_servers.rs` run the same scripts with real processes: also Stop, a server that ignores it, a task with its port, and a dev container with a fake Docker.
+
+### On the Mac
+
+With the app built from this change and a Linux host. In Settings, add the project folder of each case.
+
+| Case | How | Expected | Result |
+|---|---|---|---|
+| VS Code terminal | start a dev server in a terminal of VS Code, close VS Code, look under "Dev servers" | its short name, port and time | not tested |
+| Coding agent | let Claude Code start a dev server in a project | a row for the server, none for Claude Code or VS Code | not tested |
+| Dev container | start one in a running dev container | a row with "dev container …" | not tested |
+| Stop | press Stop, on the host and in the dev container | it asks first, then the row goes. `ss -ltn` no longer shows the port | not tested |
+| Watcher | stop a server that `nodemon` runs | the server ends or, if the port is used again, a message names the port | not tested |
+| Task | run a dev server from "Tasks" | its row there says "on port …", and "Dev servers" does not have it | not tested |
+| Notebook | run Jupyter in a project | only under "Notebooks", also with an open notebook | not tested |
+| Pin | pin a server, stop it, start it again on the same port | "Not on the host now", then the row again | not tested |
+
+A Mac as the host is not tested, see issue #19.
+
 ## Host page: the new layout
 
 On the Mac, in the main window. The layout was written without a Mac.

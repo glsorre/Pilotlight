@@ -46,10 +46,17 @@ impl Plugin for CodingAgents {
 
 impl CodingAgent {
     fn is_run_by(&self, process: &Process) -> bool {
-        let path = &process.program;
+        self.is(&process.program)
+    }
+
+    fn is(&self, path: &str) -> bool {
         path.rsplit('/').next() == Some(self.program)
             || self.folder.is_some_and(|folder| path.contains(folder))
     }
+}
+
+pub fn is_coding_agent(program: &str) -> bool {
+    CODING_AGENTS.iter().any(|agent| agent.is(program))
 }
 
 /// "Running", never "working": an idle session looks the same.

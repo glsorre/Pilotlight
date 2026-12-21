@@ -96,6 +96,11 @@ fn bytes(n: u64) -> String {
     }
 }
 
+/// `program`: its path, or only its name.
+pub(crate) fn is_coding_agent(program: &str) -> bool {
+    coding_agents::is_coding_agent(program)
+}
+
 pub(crate) fn duration(seconds: u64) -> String {
     let (minutes, hours, days) = (seconds / 60, seconds / 3600, seconds / 86400);
     match (days, hours, minutes) {

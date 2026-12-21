@@ -423,7 +423,7 @@ fn on_ports(servers: &[Server], folder: &str) -> String {
 /// `sh`: `runtime_files`, which prints the runtime file of each server, and `is_server PID`. A file is
 /// left when a server was killed or the host lost power, and its number can belong to another process
 /// by now, also to a kernel, whose command line names its own runtime file.
-const SERVERS: &str = r#"runtime_files() {
+pub(super) const SERVERS: &str = r#"runtime_files() {
   # The places of `jupyter --runtime-dir`.
   for runtime in "$JUPYTER_RUNTIME_DIR" "${XDG_DATA_HOME:-$HOME/.local/share}/jupyter/runtime" \
     "$HOME/Library/Jupyter/runtime"; do

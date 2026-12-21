@@ -22,6 +22,7 @@ mod tasks_json;
 use super::containers::{
     self, in_item, in_place, place_of, Container, DevContainer, ANSWER, ANSWERED,
 };
+use super::dev_servers::{on_ports, LISTENING};
 use super::{
     find_program, plain_text, project_folders, quote, Plugin, QuickAction, QuickActionItem,
     QuickActionResult, QuickActionTone, ACCOUNT, NOT_FOUND, READ_LIMIT,
@@ -31,7 +32,7 @@ use crate::ssh::{run_script, Script};
 use crate::ssh_route::SshRoute;
 use crate::vitals::{duration, problem};
 use crate::CoreError;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// What defines the tasks of a project. To support another one, add it to `TASK_RUNNERS`.
 trait TaskRunner: Sync {
@@ -316,6 +317,8 @@ pub(super) struct LastRun {
     pub(super) group: String,
     pub(super) label: String,
     pub(super) command: String,
+    /// On which it listens now. Only for tasks.
+    ports: BTreeSet<u16>,
 }
 
 /// A row of the list.
@@ -402,6 +405,11 @@ fn read(output: &str) -> Listing<'_> {
             ["run", key, started, state] => {
                 if let Some(run) = last_run(started, state, &text) {
                     runs.insert(in_item(key, place.as_ref()), run);
+                }
+            }
+            ["ports", key, ports] => {
+                if let Some(run) = runs.get_mut(&in_item(key, place.as_ref())) {
+                    run.ports = ports.split(' ').filter_map(|p| p.parse().ok()).collect();
                 }
             }
             ["project", path, real] => {
@@ -501,17 +509,17 @@ fn read(output: &str) -> Listing<'_> {
 
 // Hard rules: the tasks of a project with a dev container never run on the host, and Pilotlight never
 // creates a dev container.
-const NO_DEV_CONTAINER: &str =
+pub(super) const NO_DEV_CONTAINER: &str =
     "not available: the project has a dev container, but Docker or Podman \
      has none for it. Pilotlight never creates one: open the project in VS Code";
 const DEV_CONTAINER_STOPPED: &str = "its dev container is stopped. Start it to see the tasks";
-const NO_ANSWER: &str = "not available: its dev container did not answer";
+pub(super) const NO_ANSWER: &str = "not available: its dev container did not answer";
 const NOT_MOUNTED: &str = "not available: the project is not in its dev container";
 const UNKNOWN_USER: &str =
     "not available: Pilotlight cannot tell which user VS Code uses in its dev container";
 
 /// Where the tasks of a project with a dev container are.
-enum Inside<'a> {
+pub(super) enum Inside<'a> {
     /// With the folder of the project in it.
     Runs(&'a DevContainer, String),
     Stopped(&'a DevContainer),
@@ -521,13 +529,13 @@ enum Inside<'a> {
 
 /// A project of the host with a dev container.
 #[derive(Clone, Copy)]
-struct DevProject<'a> {
+pub(super) struct DevProject<'a> {
     /// As from the project folders in the settings.
-    folder: &'a str,
+    pub(super) folder: &'a str,
     /// The same folder without links.
-    real: &'a str,
+    pub(super) real: &'a str,
     /// The folder that has the dev container, without links: the project or one above it.
-    config: &'a str,
+    pub(super) config: &'a str,
 }
 
 impl DevProject<'_> {
@@ -543,7 +551,7 @@ impl DevProject<'_> {
     }
 }
 
-fn inside<'a>(project: DevProject, all: &'a [DevContainer]) -> Inside<'a> {
+pub(super) fn inside<'a>(project: DevProject, all: &'a [DevContainer]) -> Inside<'a> {
     let paths = project.paths();
     let own = all
         .iter()
@@ -614,6 +622,7 @@ pub(super) fn last_run(started: &str, state: &str, about: &str) -> Option<LastRu
         group: about.next()?.into(),
         label: about.next()?.into(),
         command: about.next()?.into(),
+        ports: BTreeSet::new(),
     })
 }
 
@@ -647,12 +656,20 @@ fn item(found: &Found, last: Option<&LastRun>, now: u64, host: &str) -> QuickAct
     };
     let ago = |at| format!("{} ago", duration(now.saturating_sub(at)));
     let state = last.map(|run| match run.state {
+        State::Running if !run.ports.is_empty() => format!(
+            "running for {} {}",
+            duration(now.saturating_sub(run.started)),
+            on_ports(&run.ports)
+        ),
         State::Running => format!("running for {}", duration(now.saturating_sub(run.started))),
         State::Leftover { code, at } => format!(
-            "{}, {}, but something that it started still runs",
+            "{}, {}, but something that it started still runs {}",
             how_it_ended(code),
-            ago(at)
-        ),
+            ago(at),
+            on_ports(&run.ports)
+        )
+        .trim_end()
+        .into(),
         State::Stopped => format!("stopped, started {}", ago(run.started)),
         State::Ended { code, at } => format!("{}, {}", how_it_ended(code), ago(at)),
         State::Lost => LOST.into(),
@@ -729,7 +746,7 @@ pub(super) fn is_key(key: &str) -> bool {
 }
 
 /// `sh`: `state_of FOLDER`, and `list_runs`. They only read.
-fn state_functions() -> String {
+pub(super) fn state_functions() -> String {
     state_functions_in(STATE)
 }
 
@@ -748,6 +765,25 @@ is_running() {{
   {{
     2>/dev/null tr '\0' ' ' <"/proc/$pid/cmdline" || ps -ww -o args= -p "$pid" 2>/dev/null
   }} | grep -qF "$(cat "$1/id")"
+}}
+
+# All that a run started. mise gives its tasks their own process groups.
+processes() {{
+  {{
+    ps -A -o pid= -o ppid= -o pgid= -o sid= || ps -A -o pid= -o ppid= -o pgid=
+  }} 2>/dev/null | awk -v top="$(cat "$1/pid")" '
+    {{ pid[NR] = $1; parent[NR] = $2; group[NR] = $3; session[NR] = $4 }}
+    END {{
+      all[top]
+      do {{
+        found = 0
+        for (i = 1; i <= NR; i++) {{
+          if (pid[i] in all) continue
+          if ((parent[i] in all) || (group[i] in all) || (session[i] in all)) {{ all[pid[i]]; found = 1 }}
+        }}
+      }} while (found)
+      for (p in all) print p
+    }}'
 }}
 
 state_of() {{
@@ -824,6 +860,19 @@ tab=$(printf '\t')
 report() {{ printf 'tasks\t%s\t%s\n' "$runner" "$1"; indented; }}
 
 {HAS_DEV_CONTAINER}
+{LISTENING}
+
+# The ports on which each running task listens.
+list_ports() {{
+  ports=
+  for dir in "$state"/*; do
+    is_running "$dir" || continue
+    [ -n "$ports" ] || ports=$(listening)
+    own=$({{ processes "$dir"; printf '%s\n' "$ports"; }} |
+      awk 'NF == 1 {{ own[$1] }} NF > 1 && ($1 in own) {{ print $2 }}' | sort -un | tr '\n' ' ')
+    printf 'ports\t%s\t%s\n' "${{dir##*/}}" "$own"
+  done
+}}
 
 project() {{ (
   cd "$1" 2>/dev/null || exit
@@ -839,6 +888,7 @@ for name in {programs}; do
   if find_program "$name" >/dev/null; then printf 'program\t%s\n' "$name"; fi
 done
 list_runs
+list_ports
 "#,
         find = find_program(PROGRAMS),
         state = state_functions(),
@@ -972,24 +1022,6 @@ pub(super) fn stop_script_in(state: &str, key: &str) -> String {
 dir=$state/{key}
 if ! is_running "$dir"; then echo 'it no longer runs'; return 1; fi
 
-processes() {{
-  {{
-    ps -A -o pid= -o ppid= -o pgid= -o sid= || ps -A -o pid= -o ppid= -o pgid=
-  }} 2>/dev/null | awk -v top="$(cat "$dir/pid")" '
-    {{ pid[NR] = $1; parent[NR] = $2; group[NR] = $3; session[NR] = $4 }}
-    END {{
-      all[top]
-      do {{
-        found = 0
-        for (i = 1; i <= NR; i++) {{
-          if (pid[i] in all) continue
-          if ((parent[i] in all) || (group[i] in all) || (session[i] in all)) {{ all[pid[i]]; found = 1 }}
-        }}
-      }} while (found)
-      for (p in all) print p
-    }}'
-}}
-
 # Also what has closed the log. One that has ended can stay in the list as "Z".
 is_left() {{
   is_running "$dir" || ps -o stat= -p "$list" 2>/dev/null | grep -qv '^ *Z'
@@ -1001,7 +1033,7 @@ wait_for_end() {{
 }}
 
 (umask 077; : >"$dir/stopped") || return 1
-all=$(processes)
+all=$(processes "$dir")
 list=$(echo $all | tr ' ' ,)
 kill -TERM $all 2>/dev/null
 wait_for_end 50
@@ -1378,7 +1410,8 @@ mod tests {
                     .args(["-A", "-o", "stat=,args="])
                     .output();
                 let text = String::from_utf8(ps.unwrap().stdout).unwrap();
-                let is_left = |l: &&str| l.contains("sleep 30") && !l.starts_with('Z');
+                let own = ["sleep 301", "sleep 302", "sleep 303"];
+                let is_left = |l: &&str| own.iter().any(|o| l.ends_with(o)) && !l.starts_with('Z');
                 text.lines().filter(is_left).count()
             };
             wait_for(|| (left() == 0).then_some(()));
