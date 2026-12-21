@@ -1582,7 +1582,8 @@ mod tests {
                 std::fs::create_dir_all(host.dir.path("run")).unwrap();
                 host.dir.script(
                     "bin/docker",
-                    r#"echo "docker $*" >> "$HOME/calls"
+                    r#"case "$*" in *"//$XDG_RUNTIME_DIR/docker.sock "*) ;; *) echo "not this daemon"; exit 1 ;; esac
+echo "docker $*" >> "$HOME/calls"
 while [ "${1#--}" != "$1" ]; do shift 2; done
 case "$1" in
   ps) cat "$HOME/ids" ;;
@@ -1595,6 +1596,8 @@ case "$1" in
 esac"#,
                 );
                 host.dir.script("bin/dockerd", "read -r line");
+                // Before a real Docker of this computer, as on the runners of GitHub.
+                std::fs::write(host.dir.path(".profile"), "PATH=\"$HOME/bin:$PATH\"\n").unwrap();
                 host.container(true);
                 host
             }

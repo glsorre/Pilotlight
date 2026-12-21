@@ -918,7 +918,8 @@ sleep 1 for 1 .. 60;
             }
             std::fs::write(host.dir.path("mnt/api/serve.pl"), LISTEN).unwrap();
             // As in the tests of tasks: "in the container" is only another folder.
-            let docker = r#"while [ "${1#--}" != "$1" ]; do shift 2; done
+            let docker = r#"case "$*" in *"//$XDG_RUNTIME_DIR/docker.sock "*) ;; *) echo "not this daemon"; exit 1 ;; esac
+while [ "${1#--}" != "$1" ]; do shift 2; done
 case "$1" in
   ps) echo ID ;;
   container) case "$*" in
@@ -930,6 +931,8 @@ case "$1" in
 esac"#;
             host.dir.script("bin/docker", &docker.replace("ID", ID));
             host.dir.script("bin/dockerd", "read -r line");
+            // Before a real Docker of this computer, as on the runners of GitHub.
+            std::fs::write(host.dir.path(".profile"), "PATH=\"$HOME/bin:$PATH\"\n").unwrap();
             let folder = host.dir.path("code/api");
             let inspect = format!(
                 "dev container\t{ID}\ttrue\t/api_1\t{folder}\nmount\t{folder}\t{}\n\
