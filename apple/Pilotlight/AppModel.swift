@@ -97,6 +97,15 @@ final class AppModel {
         didSet { UserDefaults.standard.set(startedTasks, forKey: startedTasksKey) }
     }
     @ObservationIgnored private var taskCheck: Task<Void, Never>?
+    /// By host id: the items whose actions the user used, newest first, each as section, item and label,
+    /// like a pin. Kept, so that the overview still shows them after a restart.
+    private var recentActions =
+        UserDefaults.standard.dictionary(forKey: recentActionsKey) as? [String: [[String]]] ?? [:]
+    {
+        didSet { UserDefaults.standard.set(recentActions, forKey: recentActionsKey) }
+    }
+    /// The overview shows a few. The others step in when those are pinned or gone.
+    private static let recentKept = 10
 
     nonisolated static let folder = URL.applicationSupportDirectory.appending(path: "Pilotlight").path
     nonisolated static let sshFolder = folder + "/ssh"
@@ -238,6 +247,26 @@ final class AppModel {
         quickActions[host.id].map { panelQuickActions(sections: $0, pinned: host.pinned) }
     }
 
+    /// The overview's "Last used": items whose actions the user used here, without those in `shown`.
+    func recentItems(of host: HostSettings, besides shown: [PanelItem]) -> [PanelItem] {
+        guard let sections = quickActions[host.id] else { return [] }
+        let recent = (recentActions[host.id] ?? []).compactMap { kept -> PinnedItem? in
+            kept.count == 3 ? PinnedItem(section: kept[0], item: kept[1], label: kept[2]) : nil
+        }
+        return recentQuickActions(sections: sections, recent: recent, shown: shown.map(\.pin))
+    }
+
+    /// Before the action runs: its item may be gone after it.
+    private func noteUse(of action: QuickAction, on id: String) {
+        let section = (quickActions[id] ?? []).first { $0.title == action.section }
+        guard case .items(let items)? = section?.content, let item = items.first(where: { $0.id == action.item })
+        else { return }
+        let pin = pinOf(section: action.section, item: item)
+        var list = (recentActions[id] ?? []).filter { $0.count != 3 || $0[0] != pin.section || $0[1] != pin.item }
+        list.insert([pin.section, pin.item, pin.label], at: 0)
+        recentActions[id] = Array(list.prefix(Self.recentKept))
+    }
+
     /// Nil = quick actions are unavailable: the host does not answer, or that is not known yet.
     func actionRoute(of host: HostSettings) -> SshRoute? {
         quickActionRoute(host: host, path: statuses[host.id]?.path)
@@ -327,6 +356,7 @@ final class AppModel {
         }
         actionResults[id] = nil
         runningActions[id] = action
+        noteUse(of: action, on: id)
         Task {
             let result = await inBackground {
                 runQuickAction(sshFolder: Self.sshFolder, host: host, route: route, action: action)
@@ -357,6 +387,7 @@ final class AppModel {
         }
         actionResults[id] = nil
         runningActions[id] = action
+        noteUse(of: action, on: id)
         Task {
             let opening = await inBackground {
                 try openQuickAction(sshFolder: Self.sshFolder, host: host, route: route, action: action)
@@ -652,6 +683,7 @@ final class AppModel {
 }
 
 private let startedTasksKey = "startedTasks"
+private let recentActionsKey = "recentQuickActions"
 
 /// Tailscale may need a moment after a change, so look again soon at first.
 private let firstPauses: [Duration] = [.seconds(2), .seconds(5), .seconds(10)]

@@ -296,7 +296,8 @@ private struct VitalsGlance: View {
                 HStack(spacing: 8) {
                     SectionTitle(title: summary.title)
                     Spacer(minLength: 0)
-                    VitalsLineValue(line: line).fontWeight(.semibold)
+                    // One line, so that a longer value does not move the graph below.
+                    VitalsLineValue(line: line).fontWeight(.semibold).lineLimit(1).minimumScaleFactor(0.75)
                 }
                 .accessibilityElement(children: .combine)
                 VitalsLineChart(line: line, graph: graph(of: line, in: summary), graphHeight: 28, showsScale: false)

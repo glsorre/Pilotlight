@@ -752,7 +752,21 @@ struct VitalsLineView: View {
                     if !line.label.isEmpty { Text(line.label).font(.callout).foregroundStyle(.secondary) }
                 }
             } else {
-                LabelAndValue(label: line.label) { VitalsLineValue(line: line) }.font(.callout)
+                // Always one line. The value changes at each reading, such as the speed of a network, so a
+                // layout chosen by its length would move the graph up and down.
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(line.label)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(line.label)
+                    Spacer(minLength: 0)
+                    VitalsLineValue(line: line)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .layoutPriority(1)
+                }
+                .font(.callout)
             }
             VitalsLineChart(line: line, graph: graph, graphHeight: graphHeight, showsScale: showsScale)
         }
@@ -1049,21 +1063,26 @@ struct QuickActionsView: View {
     private var title: String {
         guard tab == .overview else { return tab.fullTitle }
         guard let rows = model.panelItems(of: host) else { return "Quick actions" }
-        return rows.contains(where: \.mattersNow) ? "Now" : "Pinned"
+        if rows.contains(where: \.mattersNow) { return "Now" }
+        return model.recentItems(of: host, besides: rows).isEmpty ? "Pinned" : "Last used"
     }
 
-    /// The same as in the menu-bar panel: what matters now, then the pinned items.
+    /// As in the menu-bar panel, what matters now and the pinned items. Between them, what the user used
+    /// last, only here.
     @ViewBuilder
     private var overview: some View {
         let rows = model.panelItems(of: host) ?? []
         let now = rows.filter(\.mattersNow)
         let pinned = rows.filter { !$0.mattersNow }
+        let recent = model.recentItems(of: host, besides: rows)
         if !now.isEmpty { list(now) }
+        if !recent.isEmpty {
+            if !now.isEmpty { heading("Last used") }
+            list(recent)
+        }
         // With all pins under "Now", there is nothing to say.
         if !pinned.isEmpty || host.pinned.isEmpty {
-            if !now.isEmpty {
-                Text("Pinned").font(.headline).accessibilityAddTraits(.isHeader).padding(.top, 8)
-            }
+            if !now.isEmpty || !recent.isEmpty { heading("Pinned") }
             if pinned.isEmpty {
                 HStack {
                     Text("Pin a container or a task to keep it here and in the menu bar.")
@@ -1077,6 +1096,11 @@ struct QuickActionsView: View {
                 list(pinned)
             }
         }
+    }
+
+    /// The first one is the title of the whole part.
+    private func heading(_ text: String) -> some View {
+        Text(text).font(.headline).accessibilityAddTraits(.isHeader).padding(.top, 8)
     }
 
     private func list(_ rows: [PanelItem]) -> some View {
