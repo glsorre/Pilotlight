@@ -46,6 +46,29 @@ impl Access {
     }
 }
 
+/// What the command line of the relay or the host agent asks for.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Start<'a> {
+    Run(&'a str),
+    /// Only reads the config, and says what is wrong with it. For the installer.
+    Check(&'a str),
+    Version,
+}
+
+impl Start<'_> {
+    pub fn parse(args: &[String]) -> Option<Start<'_>> {
+        match args {
+            [flag, path] if flag == "--config" => Some(Start::Run(path)),
+            [flag, path] if flag == "--check" => Some(Start::Check(path)),
+            [flag] if flag == "--version" => Some(Start::Version),
+            _ => None,
+        }
+    }
+}
+
+/// The updater compares this with the version of a release.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 pub(crate) fn unknown_key(key: &[&str]) -> String {
     format!("unknown key {:?}", key.join(" "))
 }
@@ -85,4 +108,23 @@ fn tailscale_only(ip: IpAddr) -> Result<(), String> {
         return Ok(());
     }
     Err(format!("{ip} is not a Tailscale address"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn command_line() {
+        let parse = |line: &str| {
+            let args: Vec<String> = line.split_whitespace().map(String::from).collect();
+            format!("{:?}", Start::parse(&args))
+        };
+        assert_eq!(parse("--config a.conf"), r#"Some(Run("a.conf"))"#);
+        assert_eq!(parse("--check a.conf"), r#"Some(Check("a.conf"))"#);
+        assert_eq!(parse("--version"), "Some(Version)");
+        for wrong in ["", "--config", "a.conf", "--version a.conf", "--config a b"] {
+            assert_eq!(parse(wrong), "None", "{wrong:?}");
+        }
+    }
 }

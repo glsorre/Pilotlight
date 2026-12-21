@@ -1,0 +1,16 @@
+# Updates the program after the @: relay or host-agent. By hand: systemctl start pilotlight-update@relay
+[Unit]
+Description=Update of the Pilotlight %i
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=2h
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /usr/local/lib/pilotlight/install.sh update %i
+# After a wake from sleep, the network may need a moment.
+Restart=on-failure
+RestartSec=10min
+PrivateTmp=yes
+ProtectHome=yes

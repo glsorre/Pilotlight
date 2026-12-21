@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily update of the Pilotlight %i
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=12h
+# Also after a day when the device was off or asleep.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

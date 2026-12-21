@@ -20,6 +20,14 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
 
+  # The relay and host agent with install.sh, under the real systemd.
+  install:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck install/install.sh scripts/package-services.sh scripts/sign-services.sh scripts/check-install.sh
+      - run: scripts/check-install.sh
+
   # Off for now: Giuseppe builds the app by hand. To turn it on again, delete the "if" line.
   macos:
     if: false

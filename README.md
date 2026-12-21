@@ -6,7 +6,26 @@ A native Mac app: Rust core, SwiftUI front end, joined by [UniFFI](https://mozil
 - `apple/`: SwiftUI app. `project.yml` (XcodeGen) makes the Xcode project.
 - `relay/`: [how to set up the relay](relay/README.md), which wakes hosts while the Mac is away.
 - `host-agent/`: how to set up the host agent [on Linux](host-agent/README.md) and [on a Mac](host-agent/README-macos.md), which tells the Mac when a host goes to sleep and which VS Code Server builds it has.
+- `install/`: the script that installs and updates the relay and the host agent on Linux, and its systemd timer.
 - `scripts/build-apple.sh`: builds Rust + Swift bindings into `apple/Generated` (macOS only).
+
+## Install the relay and the host agent
+
+On Linux with systemd and Tailscale. Both start with the device and update themselves once a day.
+
+On an always-on device on the home LAN, to wake hosts while the Mac is away:
+
+```sh
+curl -fsSL https://github.com/glsorre/Pilotlight/releases/latest/download/install.sh | sh -s -- relay
+```
+
+On each host:
+
+```sh
+curl -fsSL https://github.com/glsorre/Pilotlight/releases/latest/download/install.sh | sh -s -- host-agent
+```
+
+All steps, and how to remove them: [relay](relay/README.md), [host agent](host-agent/README.md). For a host that is a Mac: [host agent on a Mac](host-agent/README-macos.md).
 
 ## Work on Linux
 
@@ -32,7 +51,7 @@ open apple/Pilotlight.xcodeproj
 
 ## CI
 
-- `ci.yml`: Rust checks on Linux; on macOS, an unsigned app build and the host agent as a service. The macOS job is off for now. No secrets.
+- `ci.yml`: Rust checks on Linux, and `install.sh` under systemd; on macOS, an unsigned app build and the host agent as a service. The macOS job is off for now. No secrets.
 - `release.yml`: on a `v*` tag (or run by hand), signs and uploads to App Store Connect. The build then shows up in TestFlight.
 
 ### Setup for releases (once)
