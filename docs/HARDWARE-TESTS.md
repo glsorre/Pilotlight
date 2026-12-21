@@ -847,3 +847,22 @@ This changes two rows of the VS Code update timing tests: with VS Code and Insid
 | Older host agent | keep the previous release on a host, open the host page with this app | no "Coding agents" section either, and no error | not tested |
 | Dev servers | let Claude Code start a dev server in a project | a row for the server, none for Claude Code, as before | not tested |
 | Containers | start and stop Docker on the Linux host | the "Containers" vitals follow, as before | not tested |
+
+## Quick actions: opencode, with Approve and Deny (issue #69)
+
+Tested only against opencode's source (2.6.6) and a fake `opencode` in the unit tests. On the Linux host, install opencode for the SSH account with `curl -fsSL https://opencode.ai/v2/install | bash`, start it once in a project so that its background server runs, and check that `~/.local/state/opencode/service.json` exists. In opencode's config, leave `shell` and `edit` on "ask".
+
+| Case | How | Expected | Result |
+|---|---|---|---|
+| No server | `opencode service stop`, then look under "Coding agent sessions" | "opencode: not available: its background server does not run", and no server starts: `opencode service status` still says stopped | not tested |
+| Busy | ask opencode for a long task that needs no permission | a row "busy" with the folder and a short id, never the session's title | not tested |
+| Command | ask it to run `ls` | a row "waiting for permission to run a command" with `ls`, in the menu-bar panel under "Now" too | not tested |
+| Approve | Approve, then confirm | the question shows `ls`. opencode runs it once, and asks again for the next `ls` | not tested |
+| Deny | ask for another command, then Deny | no question. opencode gets a plain denial, with no message | not tested |
+| Edit | ask it to change a file | "waiting for permission to edit files" with the path, never the diff | not tested |
+| Other kind | ask it to read a folder outside the project | only Deny | not tested |
+| Answered in the TUI | answer in opencode first, then Approve in Pilotlight | "This request was already answered, or is gone.", and nothing runs | not tested |
+| Changed | wait for a second command in the same session, with Pilotlight showing the first | Approve answers only the request that the question showed | not tested |
+| Away | the same Approve over Tailscale | as at home | not tested |
+| Dev container | the same in a dev container with opencode | the row says "dev container" and its name | not tested |
+| Dev servers | with opencode's background server running | no row for it under dev servers | not tested |

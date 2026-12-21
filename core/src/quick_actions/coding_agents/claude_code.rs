@@ -65,6 +65,7 @@ fn session(listed: Listed) -> Session {
         state: state(&listed).into(),
         is_active: listed.status.is_some(),
         can_stop: is_background && listed.id.is_some() && !has_ended,
+        requests: vec![],
         kind: is_background.then_some("background"),
         name: name(&listed, is_background),
         id: listed.id.or(listed.session_id).or(pid).unwrap_or_default(),

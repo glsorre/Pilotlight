@@ -16,7 +16,7 @@ It runs entirely on your own devices and your [Tailscale](https://tailscale.com)
 - **Host vitals:** CPU, memory, GPU, temperature, disk, network, uptime and containers.
 - **Quick actions, without opening VS Code:**
   - start, stop and restart containers, read their last log lines, and open a terminal or a dev container in them
-  - see what your Claude Code and Codex sessions are doing, and which ones wait for you
+  - see what your Claude Code, Codex and opencode sessions are doing, and which ones wait for you; allow or deny a command or an edit of opencode, once
   - run the tasks of your projects, from mise, `package.json` or `tasks.json`
   - see and stop dev servers and Jupyter servers
 
