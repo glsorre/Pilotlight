@@ -27,9 +27,6 @@ const RUN_LIMIT: Duration = Duration::from_secs(300);
 pub struct QuickActionSection {
     /// For the user.
     pub title: String,
-    /// A folded group is one line, which says how many of its items run. Otherwise what runs still shows
-    /// below it.
-    pub folds_what_runs: bool,
     pub content: QuickActionContent,
 }
 
@@ -143,11 +140,6 @@ pub enum PanelContent {
 trait Plugin: Sync {
     /// For the user.
     fn title(&self) -> &'static str;
-    /// `folds_what_runs` of its section. For groups in which mostly everything runs: folding only the
-    /// rest would change nothing.
-    fn folds_what_runs(&self) -> bool {
-        false
-    }
     /// Only reads, and starts nothing. Err = there is nothing to ask the host, with the reason.
     fn list(&self, host: &HostSettings) -> Result<String, String>;
     /// A second script, run right after `list` if its output found something to look into, such as
@@ -418,7 +410,6 @@ pub fn read_quick_actions(
             .and_then(|output| plugin.items(&output, &host.name));
         QuickActionSection {
             title: plugin.title().into(),
-            folds_what_runs: plugin.folds_what_runs(),
             content: match items {
                 Ok(items) => QuickActionContent::Items(items),
                 Err(e) => QuickActionContent::Unavailable(e),
@@ -543,7 +534,6 @@ mod tests {
     fn section(title: &str, items: Vec<QuickActionItem>) -> QuickActionSection {
         QuickActionSection {
             title: title.into(),
-            folds_what_runs: false,
             content: QuickActionContent::Items(items),
         }
     }
@@ -632,7 +622,6 @@ mod tests {
             section("Tasks", vec![item("build", Working, true)]),
             QuickActionSection {
                 title: "Notebooks".into(),
-                folds_what_runs: false,
                 content: QuickActionContent::Unavailable("no Jupyter".into()),
             },
         ];

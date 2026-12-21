@@ -468,7 +468,6 @@ mod tests {
         };
         let sections = vec![QuickActionSection {
             title: "Containers".into(),
-            folds_what_runs: true,
             content: QuickActionContent::Items(vec![item]),
         }];
         let shown = |terminal, editor| {

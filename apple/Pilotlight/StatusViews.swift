@@ -1205,8 +1205,7 @@ struct QuickActionsView: View {
         }
     }
 
-    /// One line for each group. While it is folded, only what runs shows below it, or nothing if the
-    /// section folds that too.
+    /// One line for each group. While it is folded, only what runs shows below it.
     private func groups(
         _ items: [QuickActionItem], in section: QuickActionSection, slots: [String]
     ) -> some View {
@@ -1215,16 +1214,15 @@ struct QuickActionsView: View {
             let all = items.filter { $0.group.map { "group/\($0)" } == id }
             let isOpen = openGroups.contains(id)
             let active = all.filter(\.isActive)
-            let folded = section.foldsWhatRuns ? [] : active
-            let hidesFailed = !isOpen && section.foldsWhatRuns && all.contains { $0.tone == .failed }
+            let hidesFailed = !isOpen && all.contains { !$0.isActive && $0.tone == .failed }
             Button { openGroups.formSymmetricDifference([id]) } label: {
                 HStack(spacing: 8) {
                     FoldMark(isOpen: isOpen).frame(width: 20)
                     Text(all.first?.group ?? "").fontWeight(.medium)
-                    Text(section.foldsWhatRuns ? "\(active.count) of \(all.count) running" : "\(all.count)")
+                    Text("\(active.count) of \(all.count) running")
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
-                    // Folded, nothing else shows it.
+                    // Folded, nothing else shows what does not run.
                     if hidesFailed { ToneMark(tone: .failed) }
                     // Its tasks run there, not on the host. Folded, its line is all that shows whether
                     // that runs.
@@ -1238,7 +1236,7 @@ struct QuickActionsView: View {
             .buttonStyle(.plain)
             .help(hidesFailed ? "Something in it has a problem" : "")
             .accessibilityValue((isOpen ? "Shown" : "Hidden") + (hidesFailed ? ", with a problem" : ""))
-            ForEach(isOpen ? all : folded, id: \.id) {
+            ForEach(isOpen ? all : active, id: \.id) {
                 row($0, in: section.title, slots: slots).padding(.leading, 28)
             }
         }
