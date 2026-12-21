@@ -14,7 +14,7 @@ use crate::ssh::{run_script, Script};
 use crate::ssh_route::{active_ssh_route, SshRoute};
 use crate::status::Path;
 use crate::CoreError;
-pub use open::Opening;
+pub use open::{AppChoice, Opening};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 

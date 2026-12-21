@@ -2,7 +2,7 @@
 //! already run: asking a stopped one can start it. So each script looks at files and processes first,
 //! like the vitals do.
 
-use super::open::{base64, open_label, DevContainerTarget, Opening, IDES};
+use super::open::{base64, DevContainerTarget, Opening, EDITORS, TERMINAL};
 use super::{
     find_program, plain_text, project_folders, quote, Plugin, QuickAction, QuickActionItem,
     QuickActionResult, QuickActionTone, ACCOUNT, NOT_FOUND,
@@ -218,7 +218,7 @@ impl Plugin for Containers {
     }
 
     fn opens(&self, action: &QuickAction) -> bool {
-        action.label == TERMINAL || IDES.iter().any(|ide| open_label(*ide) == action.label)
+        action.label == TERMINAL || EDITORS.iter().any(|e| e.open_label() == action.label)
     }
 
     fn open(
@@ -249,8 +249,8 @@ impl Plugin for Containers {
             let command = terminal_line(ssh_folder, host, route, &remote)?;
             return Ok(Opening::Terminal { command });
         }
-        let ide = IDES.iter().find(|ide| open_label(**ide) == action.label);
-        let ide = ide.ok_or("This is not a quick action.")?;
+        let editor = EDITORS.iter().find(|e| e.open_label() == action.label);
+        let editor = editor.ok_or("This is not a quick action.")?;
         let dev = dev.ok_or("Not a dev container.")?;
         let folder = dev
             .folder_inside()
@@ -262,7 +262,7 @@ impl Plugin for Containers {
             ssh: &address_of(host, route)?,
         };
         Ok(Opening::Link {
-            url: ide.dev_container_link(&target),
+            url: editor.dev_container_link(&target),
         })
     }
 
@@ -403,11 +403,11 @@ fn mark_dev_containers(items: &mut [QuickActionItem], devs: &[DevContainer], hom
             item.actions.retain(|a| a.label != TERMINAL);
         }
         if dev.is_running && dev.folder_inside().is_some() {
-            for ide in IDES {
+            for editor in EDITORS {
                 item.actions.push(QuickAction {
                     section: Containers.title().into(),
                     item: item.id.clone(),
-                    label: open_label(*ide),
+                    label: editor.open_label(),
                     title: item.label.clone(),
                     question: None,
                     command: None,
@@ -416,9 +416,6 @@ fn mark_dev_containers(items: &mut [QuickActionItem], devs: &[DevContainer], hom
         }
     }
 }
-
-/// For the user: the action that opens a terminal in a running container.
-const TERMINAL: &str = "Terminal";
 
 /// `sh` for the host's login shell: it runs `script`, which can be long, with no quoting that some
 /// shell would read differently.
@@ -906,7 +903,14 @@ mod tests {
         let labels: Vec<_> = items[0].actions.iter().map(|a| a.label.as_str()).collect();
         assert_eq!(
             labels,
-            ["Stop", "Restart", "Log", "Terminal", "Open in VS Code"]
+            [
+                "Stop",
+                "Restart",
+                "Log",
+                "Terminal",
+                "Open in VS Code",
+                "Open in Cursor"
+            ]
         );
     }
 

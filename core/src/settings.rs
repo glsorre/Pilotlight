@@ -1,6 +1,6 @@
 //! The client's settings: several hosts and one relay on one home LAN, saved to one JSON file.
 
-use crate::quick_actions::{project_folders, PinnedItem};
+use crate::quick_actions::{project_folders, AppChoice, PinnedItem};
 use crate::ssh_route::SshRoute;
 use crate::wake::parse_mac;
 use crate::CoreError;
@@ -16,6 +16,12 @@ pub struct AppSettings {
     /// `id` of the host shown in the menu bar. None = the first host.
     pub primary_host: Option<String>,
     pub relay: Option<RelaySettings>,
+    /// For the Terminal quick action, for all hosts. None = the Mac's default terminal app.
+    #[uniffi(default = None)]
+    pub terminal_app: Option<AppChoice>,
+    /// For opening a dev container, for all hosts. None = the first of the editors Pilotlight knows.
+    #[uniffi(default = None)]
+    pub editor: Option<AppChoice>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]

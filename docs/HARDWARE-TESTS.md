@@ -694,8 +694,24 @@ On the Mac, with the app built from this change, a Linux host with rootless Podm
 | iTerm2 | as default terminal app | an iTerm2 window, and no second empty one | not tested |
 | Not supported | another app as default for `ssh://`, such as Ghostty | a message that names it, and the apps that work | not tested |
 | Stopped meanwhile | stop the container on the host, then at once click Terminal | "… no longer runs." | not tested |
-| Long command | Terminal, with the build of `3621570` | a shell in the container | the ssh command hangs, reported by Giuseppe (21 December 2026). Likely cause: the terminal types the command, several KB, and macOS takes at most 1024 characters on a typed line until the shell has started. Since then the script writes the command to a file and the terminal types only `/bin/sh <file>`: not tested |
+| Long command | Terminal, with the build of `3621570` | a shell in the container | the ssh command hangs, reported by Giuseppe (21 December 2026). Likely cause: the terminal types the command, several KB, and macOS takes at most 1024 characters on a typed line until the shell has started. Since `642d595` the script writes the command to a file and the terminal types only `/bin/sh <file>`: works, a shell opens in the container, reported by Giuseppe (21 December 2026) |
 | Exit | `exit` in the shell | the connection ends; the window keeps the shell of the Mac | not tested |
 | VS Code, mesh | Open in VS Code | VS Code opens the dev container, with no alias in `~/.ssh/config` and without `settings.host` in the link | "works properly", reported by Giuseppe (21 December 2026) |
 | VS Code, outside | with the SSH route on Outside, Open in VS Code | VS Code connects to the outside address and port | not tested |
 | Panel | the same from the menu-bar panel, with the container pinned | the same | not tested |
+
+### Settings: terminal app and editor
+
+On the Mac, with the app built from the change that added them. Each new app needs to be installed for its row. The script changed, so the first Terminal asks to save it again.
+
+| Case | How | Expected | Result |
+|---|---|---|---|
+| Lists | Settings > General > Containers | Terminal app: "System default (<app>)", the installed ones of Terminal, iTerm2, Ghostty, WezTerm, kitty and Alacritty, and Off. Editor: the installed ones of VS Code and Cursor, and Off. VS Code is chosen at first | not tested |
+| Off | Terminal app and Editor on Off, Save | the buttons go from the panel and the main window. Under Terminal app, the path of the saved script | not tested |
+| Removed | choose an app, then remove it from /Applications | Settings shows it as "(not installed)". The button says it is not installed, and opens no other app | not tested |
+| Ghostty | Terminal app: Ghostty, 1.3 or later | a Ghostty window with a shell in the container, which stays after `exit` | not tested |
+| Ghostty, old | Ghostty before 1.3 | "Ghostty 1.3 or later is needed." | not tested |
+| WezTerm | Terminal app: WezTerm, running and not running | a WezTerm window with a shell in the container | not tested |
+| kitty | Terminal app: kitty, running and not running | a kitty window with a shell in the container | not tested |
+| Alacritty | Terminal app: Alacritty, running and not running | an Alacritty window with a shell in the container | not tested |
+| Cursor | Editor: Cursor, Open in Cursor on a dev container | Cursor opens the dev container over SSH | not tested |

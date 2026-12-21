@@ -1443,7 +1443,7 @@ extension QuickAction {
         case "Restart": "arrow.triangle.2.circlepath"
         case "Log": "doc.plaintext"
         case "Terminal": "terminal"
-        case "Open in VS Code": "chevron.left.forwardslash.chevron.right"
+        case let label where label.hasPrefix("Open in "): "chevron.left.forwardslash.chevron.right"
         default: nil
         }
     }

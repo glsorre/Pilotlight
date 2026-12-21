@@ -48,7 +48,7 @@ Starts after the core prototype works.
 1. **Mesh networks and the SSH route.** Tailscale becomes one plugin in the Mac app, and NetBird the second: one choice for the whole setup. The SSH route of a host is Automatic, Mesh or Outside, for quick actions only. Automatic uses the mesh address if the mesh network reaches the host, otherwise the outside address. It never changes routes, DNS or VPN settings. The design is in #11.
 2. **Host vitals.** CPU, memory, network, disk, GPU, temperature, uptime, containers and coding agents, reported by the host agent. The design is in #10.
 3. **Quick actions** on the host, for use with VS Code closed. They run over SSH, not through the host agent, which stays read-only. The list, the rules and the order of the steps are in #12:
-   - **Containers:** start, stop, restart, last log lines; open a terminal in the Mac's default terminal app, and open a dev container in VS Code. The design is in #56.
+   - **Containers:** start, stop, restart, last log lines; open a terminal, and open a dev container in an editor. The user picks the terminal app and the editor in Settings, or turns them off. The design is in #56.
    - **Coding agents:** the state of each Claude Code and Codex session, and what it waits for; stop background sessions of Claude Code.
    - **Tasks:** run and stop the builds and dev servers that a project defines itself, in mise, `package.json` or `tasks.json`.
    - **Notebooks:** see, start and stop Jupyter servers.
@@ -64,7 +64,7 @@ Starts after the core prototype works.
 | `core/src/ssh_route.rs` | The SSH route of a host: automatic or the user's override, and the address it stands for |
 | `core/src/quick_actions.rs` | The quick actions: the plugin interface, `PLUGINS`, reading them, running one, and what the menu-bar panel shows of them. One file for each area in `core/src/quick_actions/`, so far containers, coding agents, tasks and notebooks. `containers.rs` also lists the dev containers and runs a script in one. Each coding agent has its own file in `core/src/quick_actions/coding_agents/`, each task runner in `core/src/quick_actions/tasks/` |
 | `core/src/quick_actions/project_folders.rs` | The project folders of a host: the check of their globs, and the suggestions |
-| `core/src/quick_actions/open.rs` | What opens on the Mac: a terminal in a container, or a dev container in an IDE. `TERMINALS`, `IDES`, and the script that the user saves once so that the sandboxed app can open a terminal app |
+| `core/src/quick_actions/open.rs` | What opens on the Mac: a terminal in a container, or a dev container in an editor. `TERMINALS`, `EDITORS`, the choice of each in Settings, and the script that the user saves once so that the sandboxed app can open a terminal app |
 | `core/src/config.rs` | What the relay and host agent configs share: `listen`, `allow`, and their checks |
 | `core/src/relay.rs` | The relay: its config, who may ask, and answering wake requests |
 | `core/src/host_agent.rs` | The host agent: its messages, who may connect, the sleep notice; also the Mac's side of the connection |
