@@ -9,8 +9,8 @@ set -eu
 
 RELEASES=https://github.com/glsorre/Pilotlight/releases
 PROTOCOLS='=https'
-# The public half of the key that signs every release. Empty until the first release is prepared.
-RELEASE_KEY=''
+# The public half of the key that signs every release.
+RELEASE_KEY='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILuNMPD580UxeiRgNmt4K3OJwqNmuwNVKycawO/23Xcw'
 
 BIN=/usr/local/bin
 LIB=/usr/local/lib/pilotlight

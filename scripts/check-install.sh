@@ -69,8 +69,13 @@ release() {
 installer() { sh -s -- "$@" < $T/releases/latest/download/install.sh; }
 RELAY=(relay --allow "$IP" --host laptop=aa:bb:cc:dd:ee:01)
 
-step "a copy that is not from a release installs nothing"
-has "is not from a release" sh install/install.sh "${RELAY[@]}"
+step "the release key in install.sh is a valid public key"
+grep -q '(ED25519)$' <<< "$(sed -n "s/^RELEASE_KEY='\(.*\)'$/\1/p" install/install.sh | ssh-keygen -lf -)" ||
+  fail "RELEASE_KEY in install/install.sh is not an ed25519 public key"
+
+step "a copy without a release key installs nothing"
+sed "s|^RELEASE_KEY=.*|RELEASE_KEY=''|" install/install.sh > $T/no-key.sh
+has "is not from a release" sh $T/no-key.sh "${RELAY[@]}"
 
 step "a signature with another key"
 release 0.9.1
