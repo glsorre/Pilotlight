@@ -888,9 +888,9 @@ A failure blocks the beta, except on the Mac host: that one goes into #19.
 
 | Case | How | Expected | Result |
 |---|---|---|---|
-| Install | install from TestFlight, open it | the menu-bar icon, no warning about a damaged app | not tested |
-| Settings kept | open Settings | the hosts and the relay of the app built by hand. If they are gone, the new signature got a new folder: write that down, and enter them again | not tested |
-| Own SSH key | Settings → Pilotlight's public key | the same public key as before. If it is new, add it to each host | not tested |
+| Install | install from TestFlight, open it | the menu-bar icon, no warning about a damaged app | works: installed from TestFlight and opened, reported by Giuseppe (22 December 2026), build 13 |
+| Settings kept | open Settings | the hosts and the relay of the app built by hand. If they are gone, the new signature got a new folder: write that down, and enter them again | works: the hosts and the relay are kept, reported by Giuseppe (22 December 2026), build 13 |
+| Own SSH key | Settings → Pilotlight's public key | the same public key as before. If it is new, add it to each host | works: the same key, reported by Giuseppe (22 December 2026), build 13 |
 | Status, home | Mac and hosts at home | LAN for each host, the host agent "connected" | not tested |
 | Status, away | the Mac on a phone hotspot | Tailscale direct or relayed, within seconds of the change | not tested |
 | Wake the Linux host, home | suspend it, then wake from the app | "This Mac sent the wake packet", then "is up" and a notification | not tested |
