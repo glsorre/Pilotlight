@@ -129,6 +129,41 @@ The repository must be public: before that, devices cannot download a release, a
 
 4. Move `~/pilotlight-release` to a safe place, such as a password manager. Without it, installed devices accept no more updates, and each one needs the install command again.
 
+### Setup for the host agent on Macs (once)
+
+The Mac agent is signed with a Developer ID certificate, so that the firewall of a Mac can know the program again after an update. Only the account holder of the Apple Developer team can make one.
+
+1. On the Mac: Xcode → Settings → Accounts → your team → Manage Certificates → **+** → **Developer ID Application**.
+2. In Keychain Access, under **My Certificates**, export "Developer ID Application: …" as `~/developer-id.p12`, with a password.
+3. Add both to the environment that only `services-v*` tags can use. The second command asks for the password:
+
+   ```sh
+   base64 -i ~/developer-id.p12 | gh secret set DEVELOPER_ID_P12 --repo glsorre/Pilotlight --env services-release
+   gh secret set DEVELOPER_ID_PASSWORD --repo glsorre/Pilotlight --env services-release
+   ```
+
+4. Move the file to a safe place, such as a password manager.
+5. Only after the tests in #85 have passed. From then on, every release has the Mac agent, and Macs update themselves:
+
+   ```sh
+   gh variable set MAC_HOST_AGENT --repo glsorre/Pilotlight --body yes
+   ```
+
+### Test the Mac installer without a release
+
+On a Mac with Apple silicon and Rust, in the root of the repository. The release stays in a folder on that Mac, with its own key. `security find-identity -v -p codesigning` shows the name of the certificate:
+
+```sh
+ID="Developer ID Application: YOUR NAME (TEAMID)"
+scripts/mac-test-release.sh 0.1.1 ~/pilotlight-test "$ID"
+sh -s -- host-agent < ~/pilotlight-test/releases/latest/download/install.sh
+# An update:
+scripts/mac-test-release.sh 0.1.2 ~/pilotlight-test "$ID"
+sudo sh /usr/local/lib/pilotlight/install.sh update host-agent
+# At the end, before the folder goes. The config stays:
+sh /usr/local/lib/pilotlight/install.sh host-agent --uninstall
+```
+
 ### Release the relay and the host agent
 
 1. Set `version` in `core/Cargo.toml`, run `cargo build`, and merge both changed files. If the host agent's protocol changed, release the app first.

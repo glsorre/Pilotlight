@@ -30,7 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: shellcheck install/install.sh scripts/package-services.sh scripts/sign-services.sh scripts/check-install.sh
+      - run: shellcheck install/install.sh scripts/package-services.sh scripts/sign-services.sh scripts/check-install.sh scripts/check-install-mac.sh scripts/mac-test-release.sh
       - run: scripts/check-install.sh
 
   macos:
@@ -39,6 +39,8 @@ jobs:
       - uses: actions/checkout@v7
       - run: cargo test
       - run: scripts/check-mac-agent.sh
+      # Takes over the agent that the step before installed by hand.
+      - run: scripts/check-install-mac.sh
       - run: brew install xcodegen
       - run: scripts/build-apple.sh
       - run: xcodegen --spec apple/project.yml

@@ -44,10 +44,28 @@ jobs:
           path: dist
           if-no-files-found: error
 
-  # Waits for Giuseppe's approval. Only this job can read the key.
+  # For hosts that are Macs. Off until the variable is set, which publishes it to everyone: see #85.
+  build-mac:
+    if: vars.MAC_HOST_AGENT == 'yes'
+    runs-on: macos-15
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
+    steps:
+      - uses: actions/checkout@v7
+      - run: >
+          cargo build --locked --release --target aarch64-apple-darwin
+          --no-default-features --features temperature --bin pilotlight-host-agent
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mac-host-agent
+          path: target/aarch64-apple-darwin/release/pilotlight-host-agent
+          if-no-files-found: error
+
+  # Waits for Giuseppe's approval. Only this job can read the keys. On a Mac, for codesign.
   publish:
-    needs: build
-    runs-on: ubuntu-latest
+    needs: [build, build-mac]
+    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.build-mac.result == 'success' || needs.build-mac.result == 'skipped') }}
+    runs-on: macos-15
     environment: services-release
     permissions:
       contents: write
@@ -57,6 +75,31 @@ jobs:
         with:
           name: archives
           path: dist
+      - uses: actions/download-artifact@v8
+        if: vars.MAC_HOST_AGENT == 'yes'
+        with:
+          name: mac-host-agent
+          path: mac
+      # The firewall knows the program again after an update by this signature. Not notarised: curl
+      # does not quarantine what it downloads. The timestamp keeps it valid when the certificate ends.
+      - name: Sign and pack the host agent for Macs
+        if: vars.MAC_HOST_AGENT == 'yes'
+        env:
+          CERTIFICATE: ${{ secrets.DEVELOPER_ID_P12 }}
+          PASSWORD: ${{ secrets.DEVELOPER_ID_PASSWORD }}
+        run: |
+          keychain=$RUNNER_TEMP/sign.keychain-db
+          keychain_password=$(uuidgen)
+          (umask 077 && printf '%s' "$CERTIFICATE" | base64 -D > "$RUNNER_TEMP/certificate.p12")
+          security create-keychain -p "$keychain_password" "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          codesign --sign "Developer ID Application" --keychain "$keychain" --timestamp \
+            --identifier studio.flatlock.pilotlight.host-agent mac/pilotlight-host-agent
+          codesign --verify --strict --verbose=2 mac/pilotlight-host-agent
+          scripts/package-services.sh host-agent macos-aarch64 mac/pilotlight-host-agent dist
       # The key file goes away with the runner.
       - name: Sign
         env:

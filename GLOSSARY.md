@@ -108,5 +108,5 @@ A Jupyter server on the host, of JupyterLab or Notebook. Pilotlight starts one i
 _Avoid_: Kernel (a kernel runs the code of one notebook, inside or next to a server)
 
 **Updater**:
-The daily job on a Linux host or on the relay that installs new releases of the host agent or the relay. It is not part of either program.
+The job on a host or on the relay that looks for new releases once a day and installs those of the host agent or the relay. It is not part of either program.
 _Avoid_: Auto-update service, installer

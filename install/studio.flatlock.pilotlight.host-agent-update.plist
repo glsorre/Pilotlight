@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- For macOS: updates the host agent, as root. install.sh installs it and fills in the minute. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>studio.flatlock.pilotlight.host-agent-update</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>/usr/local/lib/pilotlight/install.sh</string>
+		<string>scheduled</string>
+		<string>host-agent</string>
+	</array>
+	<!-- Every hour, but install.sh looks for an update only once a day, and not in a dark wake. -->
+	<key>StartCalendarInterval</key>
+	<dict>
+		<key>Minute</key>
+		<integer>UPDATE_MINUTE</integer>
+	</dict>
+	<key>StandardOutPath</key>
+	<string>/Library/Logs/pilotlight-update.log</string>
+	<key>StandardErrorPath</key>
+	<string>/Library/Logs/pilotlight-update.log</string>
+</dict>
+</plist>
