@@ -11,7 +11,7 @@ A native Mac app: Rust core, SwiftUI front end, joined by [UniFFI](https://mozil
 
 ## Install the relay and the host agent
 
-On Linux with systemd and Tailscale. Both start with the device and update themselves once a day.
+On Linux with systemd and Tailscale. Both start with the device and update themselves once a day from signed releases. To turn that off, add `--no-auto-update`. You can read [the install script](../install/install.sh) first.
 
 On an always-on device on the home LAN, to wake hosts while the Mac is away:
 
@@ -55,12 +55,16 @@ To build and install the relay and the host agent by hand: [BUILD-SERVICES.md](B
 
 ## Build on a Mac
 
+You need Xcode, [Rust](https://rustup.rs) and [Homebrew](https://brew.sh). In a copy of this repository:
+
 ```sh
 brew install xcodegen
 scripts/build-apple.sh
 xcodegen --spec apple/project.yml
 open apple/Pilotlight.xcodeproj
 ```
+
+In Xcode, choose your team under **Signing & Capabilities**, then run the app. Add your hosts in its Settings.
 
 ## CI
 
