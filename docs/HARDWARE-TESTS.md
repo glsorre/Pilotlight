@@ -809,9 +809,9 @@ CI runs `scripts/check-install.sh` with systemd on Ubuntu, a stand-in for Tailsc
 
 | Case | How | Expected | Result |
 |---|---|---|---|
-| Relay, installed by hand before | run the install command on the relay | it keeps the config, and **Test** in the app's settings works | not tested |
+| Relay, installed by hand before | run the install command on the relay | it keeps the config, and **Test** in the app's settings works | works, reported by Giuseppe (22 December 2026), with `services-v0.1.0`. The update timer is active |
 | Relay, new | the same on a device without a config | it asks, then runs. A wake from away works | not tested |
-| Host agent, installed by hand before | run the install command on a Linux host | it keeps the config and the account, and the app shows "connected" | not tested |
+| Host agent, installed by hand before | run the install command on a Linux host | it keeps the config and the account, and the app shows "connected" | works, reported by Giuseppe (22 December 2026), with `services-v0.1.0`. The update timer is active |
 | SELinux | the same on Fedora | the service and `sudo systemctl start pilotlight-update@host-agent` work, with no denials in `sudo ausearch -m avc -ts recent` | not tested |
 | aarch64 and armv7 | the install command on such a device | it runs | not tested |
 | Update | publish a second release, then wait a day | `--version` shows it, and the app connects again without help | not tested |
