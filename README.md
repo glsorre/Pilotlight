@@ -5,7 +5,7 @@
 <h1 align="center">Pilotlight</h1>
 
 <p align="center">
-  <b>Your powerful dev machine at home, one click away.</b><br>
+  <b>Your powerful dev machines at home, one click away.</b><br>
   See it, wake it and manage it from the Mac menu bar, at home or on the road.
 </p>
 
