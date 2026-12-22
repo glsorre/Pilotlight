@@ -892,11 +892,11 @@ A failure blocks the beta, except on the Mac host: that one goes into #19.
 | Settings kept | open Settings | the hosts and the relay of the app built by hand. If they are gone, the new signature got a new folder: write that down, and enter them again | works: the hosts and the relay are kept, reported by Giuseppe (22 December 2026), build 13 |
 | Own SSH key | Settings → Pilotlight's public key | the same public key as before. If it is new, add it to each host | works: the same key, reported by Giuseppe (22 December 2026), build 13 |
 | Status, home | Mac and hosts at home | LAN for each host, the host agent "connected" | works, reported by Giuseppe (22 December 2026), build 13 |
-| Status, away | the Mac on a phone hotspot | Tailscale direct or relayed, within seconds of the change | not tested |
+| Status, away | the Mac on a phone hotspot | Tailscale direct or relayed, within seconds of the change | works: Tailscale direct, reported by Giuseppe (22 December 2026), build 13 |
 | Wake the Linux host, home | suspend it, then wake from the app | "This Mac sent the wake packet", then "is up" and a notification | works, reported by Giuseppe (22 December 2026), build 13 |
-| Wake the Linux host, away | the same on the hotspot | "The relay sent the wake packet", then "is up" | not tested |
+| Wake the Linux host, away | the same on the hotspot | "The relay sent the wake packet", then "is up" | works, reported by Giuseppe (22 December 2026), build 13 |
 | Wake the Mac host, home | on AC power, let it sleep, then wake from the app | "is up", and it stays awake | works, reported by Giuseppe (22 December 2026), build 13 |
-| Wake the Mac host, away | the same on the hotspot | the same | not tested |
+| Wake the Mac host, away | the same on the hotspot | the same | works, reported by Giuseppe (22 December 2026), build 13 |
 | SSH | a quick action that reads, such as the containers of a host | the list shows, with no SSH error | works, reported by Giuseppe (22 December 2026), build 13 |
 | VS Code | the host page | "server ready" or "server will download at the next connection" for the chosen editor | works, reported by Giuseppe (22 December 2026), build 13 |
 | Quick action | stop and start one container, or run one task | asks first, then works | works, reported by Giuseppe (22 December 2026), build 13 |
