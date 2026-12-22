@@ -84,6 +84,22 @@ open apple/Pilotlight.xcodeproj
 
 4. Add a real app icon to `apple/Pilotlight/Assets.xcassets/AppIcon.appiconset` before the first upload.
 
+### Release the app on TestFlight
+
+1. Once: App Store Connect → the app → TestFlight → an internal group, with automatic distribution on. Every uploaded build then reaches its testers without a click.
+2. Check `MARKETING_VERSION` in `apple/project.yml`, then tag it with the same version:
+
+   ```sh
+   git tag v0.1.0
+   git push origin v0.1.0
+   ```
+
+3. `release.yml` builds, signs and uploads. The build number is the run number of the workflow, so it always increases. When App Store Connect has processed the build, add its **What to Test** text.
+4. A fix for the same version: merge it, then **Actions** → **Release to TestFlight** → **Run workflow** on `main`. It uploads the same version with a higher build number. A new tag only for a new version.
+5. Run the TestFlight checks in `docs/HARDWARE-TESTS.md` on the build before it goes to anyone else.
+
+If the host agent's protocol changed, release the app before the relay and the host agent: hosts update themselves within a day.
+
 ### Setup for releases of the relay and the host agent (once)
 
 The repository must be public: before that, devices cannot download a release, and GitHub does not offer the approval step.

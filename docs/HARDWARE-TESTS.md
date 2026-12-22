@@ -879,3 +879,24 @@ Tested only against Grok Build's source and a fake `grok` in the unit tests. On 
 | Crashed | `kill -9` one | its row goes too, although the file still lists it | not tested |
 | Never run | on the host, `ls -l ~/.grok` before and after a refresh in Pilotlight | no new files from a run of `grok` | not tested |
 | Dev servers | with a session open | no row for Grok Build under dev servers | not tested |
+
+## First TestFlight build (issue #79)
+
+The first build signed for distribution, installed from TestFlight, and the first run of the app since `uniffi` 0.33 (#77). Before, the app was built by hand and signed for development. The relay and the Linux host run `services-v0.1.0`. Remove the app built by hand first, so that only the TestFlight copy is installed.
+
+A failure blocks the beta, except on the Mac host: that one goes into #19.
+
+| Case | How | Expected | Result |
+|---|---|---|---|
+| Install | install from TestFlight, open it | the menu-bar icon, no warning about a damaged app | not tested |
+| Settings kept | open Settings | the hosts and the relay of the app built by hand. If they are gone, the new signature got a new folder: write that down, and enter them again | not tested |
+| Own SSH key | Settings → Pilotlight's public key | the same public key as before. If it is new, add it to each host | not tested |
+| Status, home | Mac and hosts at home | LAN for each host, the host agent "connected" | not tested |
+| Status, away | the Mac on a phone hotspot | Tailscale direct or relayed, within seconds of the change | not tested |
+| Wake the Linux host, home | suspend it, then wake from the app | "This Mac sent the wake packet", then "is up" and a notification | not tested |
+| Wake the Linux host, away | the same on the hotspot | "The relay sent the wake packet", then "is up" | not tested |
+| Wake the Mac host, home | on AC power, let it sleep, then wake from the app | "is up", and it stays awake | not tested |
+| Wake the Mac host, away | the same on the hotspot | the same | not tested |
+| SSH | a quick action that reads, such as the containers of a host | the list shows, with no SSH error | not tested |
+| VS Code | the host page | "server ready" or "server will download at the next connection" for the chosen editor | not tested |
+| Quick action | stop and start one container, or run one task | asks first, then works | not tested |
