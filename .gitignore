@@ -17,3 +17,5 @@ SPIKE-RESULTS.md
 
 # xerj data
 .data/
+
+*.DS_Store
