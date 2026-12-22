@@ -244,6 +244,7 @@ struct PanelView: View {
     @Environment(\.controlActiveState) private var activeState
     /// Its own window. Unlike a menu, it does not close by itself after a click.
     @State private var panelWindow: NSWindow?
+    @State private var contentHeight: CGFloat = 0
     /// Waits for the answer to its question.
     @State private var asked: AskedAction?
 
@@ -259,6 +260,14 @@ struct PanelView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            // Without a Dock icon the app is not active, and its windows would open behind others.
+            VStack(spacing: 0) {
+                PanelCommand(title: "Open Pilotlight", symbol: "macwindow", key: "o") { open(MainView.windowID) }
+                PanelCommand(title: "Settings…", symbol: "gearshape", key: ",") { open(SettingsView.windowID) }
+                PanelCommand(title: "Quit Pilotlight", symbol: "power", key: "q") { NSApp.terminate(nil) }
+            }
+            .padding(6)
+            Divider()
             VStack(alignment: .leading, spacing: 12) {
                 if let error = model.loadError {
                     Label {
@@ -289,19 +298,17 @@ struct PanelView: View {
             }
             .buttonStyle(.borderless)
             .padding(12)
-            Divider()
-            // Without a Dock icon the app is not active, and its windows would open behind others.
-            VStack(spacing: 0) {
-                PanelCommand(title: "Open Pilotlight", symbol: "macwindow", key: "o") { open(MainView.windowID) }
-                PanelCommand(title: "Settings…", symbol: "gearshape", key: ",") { open(SettingsView.windowID) }
-                PanelCommand(title: "Quit Pilotlight", symbol: "power", key: "q") { NSApp.terminate(nil) }
-            }
-            .padding(6)
         }
         .frame(width: 340)
+        // Its own height, not the one that the window offers.
+        .fixedSize(horizontal: false, vertical: true)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
         .background(WindowReader { panelWindow = $0 })
+        .onChange(of: contentHeight) { fitWindow() }
+        .onChange(of: panelWindow) { fitWindow() }
         .onChange(of: isOpen, initial: true) {
             model.panelIsOpen = isOpen
+            if isOpen { fitWindow() }
             if !isOpen { asked = nil }
         }
         // Over SSH only while the panel is open: each time it opens, when a route changes, and then again.
@@ -321,6 +328,22 @@ struct PanelView: View {
     private var readKey: PanelReadKey {
         let hosts = model.settings.hosts
         return PanelReadKey(isOpen: isOpen, hosts: hosts.map(\.forActions), routes: hosts.map { model.actionRoute(of: $0) })
+    }
+
+    /// The window of a `MenuBarExtra` can keep its old height when its content changes.
+    /// Its top edge stays where it is, under the menu bar.
+    private func fitWindow() {
+        // After SwiftUI's own layout, which may already have resized the window.
+        DispatchQueue.main.async {
+            guard contentHeight > 0, let window = panelWindow, let view = window.contentView else { return }
+            let insets = view.safeAreaInsets
+            let change = contentHeight + insets.top + insets.bottom - view.frame.height
+            guard abs(change) >= 1 else { return }
+            var frame = window.frame
+            frame.origin.y -= change
+            frame.size.height += change
+            window.setFrame(frame, display: true)
+        }
     }
 
     /// The panel closes first, as a menu would.
