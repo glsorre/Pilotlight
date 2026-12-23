@@ -30,6 +30,7 @@ All steps, and how to remove them: [relay](../relay/README.md), [host agent](../
 ## Work on Linux
 
 Open the folder in the devcontainer (VS Code: "Reopen in Container"; with podman, set `dev.containers.dockerPath` to `podman`).
+Tools and variables only for the devcontainer go in `mise.devcontainer.toml`: mise loads it when `MISE_ENV` is `devcontainer`, which `devcontainer.json` sets.
 
 ```sh
 cargo test

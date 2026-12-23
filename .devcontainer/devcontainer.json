@@ -17,7 +17,8 @@
   "containerUser": "vscode",
   "containerEnv": {
     "MISE_DATA_DIR": "/home/vscode/.mise",
-    "GH_CONFIG_DIR": "/home/vscode/.gh"
+    "GH_CONFIG_DIR": "/home/vscode/.gh",
+    "MISE_ENV": "devcontainer"
   },
   "remoteEnv": {
     "PATH": "${containerEnv:PATH}:/home/vscode/.mise/shims:/home/vscode/.local/bin"

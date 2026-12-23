@@ -1,0 +1,7 @@
+# Loaded only in the dev container, which sets MISE_ENV=devcontainer
+[env]
+CLAUDE_CONFIG_DIR = "/home/vscode/.claude"
+
+[tools]
+claude = { version = "latest", auto_update = true }
+gh = { version = "latest", auto_update = true }
