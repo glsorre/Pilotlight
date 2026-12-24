@@ -87,6 +87,10 @@ _Avoid_: Favourite, bookmark, shortcut
 The containers on a host that one Compose file started together. Pilotlight only groups them under the name of the stack: each action is for one container.
 _Avoid_: Compose project, app, service (a service is one part of a stack)
 
+**Inner container** / **Outer container**:
+A container that runs inside another container, by a container tool in there, and the container of the host around it. Pilotlight looks one level deep.
+_Avoid_: Nested container, child, parent
+
 **Project folder**:
 A folder on a host that the user approved in Settings, directly or with a glob, so that Pilotlight can run its tasks.
 _Avoid_: Workspace, repository

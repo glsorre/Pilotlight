@@ -147,6 +147,11 @@ trait Plugin: Sync {
     fn list_inside(&self, _: &str) -> Option<String> {
         None
     }
+    /// True = `items` can read the output of `list` alone, and says what is missing. So the list stays if
+    /// the second script fails.
+    fn shows_without_inside(&self) -> bool {
+        false
+    }
     /// Reads the output of `list`. The error is the reason why there is nothing, for the user.
     /// `host`: its name, for the questions.
     fn items(&self, output: &str, host: &str) -> Result<Vec<QuickActionItem>, String>;
@@ -395,7 +400,11 @@ fn read_list(
     let output = read(&plugin.list(host)?)?;
     match plugin.list_inside(&output) {
         None => Ok(output),
-        Some(script) => Ok(format!("{output}\n{}", read(&script)?)),
+        Some(script) => match read(&script) {
+            Ok(inside) => Ok(format!("{output}\n{inside}")),
+            Err(_) if plugin.shows_without_inside() => Ok(output),
+            Err(e) => Err(e),
+        },
     }
 }
 

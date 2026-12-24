@@ -960,3 +960,32 @@ Results with rootless Podman 6.2.1 as the outer tool, 24 December 2026:
 | Processes after `podman ps` | the same as before it | the same, in both containers with Podman | not tested |
 | Time of each `top` | short enough for a read every 15 s | 37 to 50 ms for each of 6 containers, in three runs. Way 1 took 734 to 818 ms for the whole host, with one `cat` for each process | not tested |
 | All of it through SSH | the same | as expected, from an SSH login and with `ssh` from the Mac with the script as its command, as the app does. Not tested: a terminal on the host itself | not tested |
+
+## Quick actions: containers inside containers (issue #87)
+
+### On Linux, without a Mac
+
+The tests in `core/src/quick_actions/containers/inside.rs` run the scripts that the app sends, with fake tools, 24 December 2026. The outer tool was a fake Podman, with Docker and Podman inside. No real Docker or Podman was used.
+
+### On the Mac
+
+Prepare, with the app built from this change:
+
+1. The host needs an SSH name in Settings, and Pilotlight's public key.
+2. On the host, make the test containers and the dev container of the spike above, each with its container `inner`. Do it once with Podman as the outer tool, and once with Docker.
+
+| Case | How | Expected | Outer Podman | Outer Docker |
+|---|---|---|---|---|
+| List | select the host, look under "Containers" | the groups "Inside pl-dind", "Inside pl-podman", "Inside pl-podman-user" and "Inside" with the name of the dev container, each with `inner` | not tested | not tested |
+| No tool inside | look for `pl-init` | the container itself, and no "Inside pl-init" | not tested | not tested |
+| Log, Stop, Start, Restart | on `inner` in each group | Stop and Restart ask first, and name `inner`, the outer container and the host. The state changes after each action | not tested | not tested |
+| Stopped container | `podman stop inner` in `pl-podman-user`, then Refresh | `inner` as "Exited". In `pl-podman`, where Podman runs as root, the group goes away: no process is left to see | not tested | not tested |
+| No access | `chmod 600 /run/docker.sock` as root in the dev container, then Refresh | "Docker inside …: not available: the container's user has no access to it". The other containers stay | not tested | not tested |
+| Tool stopped after the list | end `dockerd` in the dev container without Refresh, then press Stop on `inner` | "Docker no longer runs in the container", and `dockerd` stays stopped | not tested | not tested |
+| Outer container stopped | stop `pl-dind`, then Refresh | its group goes away | not tested | not tested |
+| Pin | pin `inner` of `pl-dind`, make it again with the same name, then Refresh | the panel still shows it | not tested | not tested |
+| Connection lost | as for issue #39, with Stop on an `inner` | "Result unknown", and it ran once | not tested | not tested |
+| Time | compare Refresh with and without the test containers | still a few seconds | not tested | not tested |
+| Phone hotspot | List, Log and Stop | as at home | not tested | not tested |
+
+A Mac as the host is not tested, see issue #19.
