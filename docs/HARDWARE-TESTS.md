@@ -900,3 +900,54 @@ A failure blocks the beta, except on the Mac host: that one goes into #19.
 | SSH | a quick action that reads, such as the containers of a host | the list shows, with no SSH error | works, reported by Giuseppe (22 December 2026), build 13 |
 | VS Code | the host page | "server ready" or "server will download at the next connection" for the chosen editor | works, reported by Giuseppe (22 December 2026), build 13 |
 | Quick action | stop and start one container, or run one task | asks first, then works | works, reported by Giuseppe (22 December 2026), build 13 |
+
+## Quick actions: containers inside containers, spike (issue #87)
+
+`spike/inner-containers.sh` looks for Docker and Podman inside the running containers of a Linux host. It was run in the devcontainer only with a fake `podman` (24 December 2026), so everything about real containers is not tested.
+
+### On the Linux host
+
+Use an account that can use Docker or Podman without `sudo`. `T` is the outer tool: `podman` or `docker`. The test containers with a tool inside run with `--privileged`, so remove them after the test.
+
+```sh
+T=podman
+$T run -d --name pl-dind --privileged docker.io/library/docker:dind
+$T run -d --name pl-podman --privileged quay.io/podman/stable sleep infinity
+$T run -d --name pl-podman-user --user podman --privileged quay.io/podman/stable sleep infinity
+$T run -d --name pl-init --init docker.io/library/alpine sleep infinity
+sleep 15
+$T exec pl-dind docker run -d --name inner alpine sleep infinity
+$T exec pl-podman podman run -d --name inner docker.io/library/alpine sleep infinity
+$T exec pl-podman-user podman run -d --name inner docker.io/library/alpine sleep infinity
+```
+
+For the dev container, make a folder with this `.devcontainer/devcontainer.json` and open it with "Dev Containers: Reopen in Container". In its terminal, run `docker run -d --name inner alpine sleep infinity`:
+
+```json
+{
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+  "remoteUser": "vscode",
+  "features": { "ghcr.io/devcontainers/features/docker-in-docker:2": {} }
+}
+```
+
+Then, in the folder of this repository on the host, once from a terminal and once through SSH, as the app does:
+
+```sh
+sh spike/inner-containers.sh
+ssh localhost "sh '$PWD/spike/inner-containers.sh'"
+```
+
+Remove the test containers: `$T rm -f -v pl-dind pl-podman pl-podman-user pl-init`. Remove the dev container by its own name.
+
+| Case | Expected | Outer Podman | Outer Docker |
+|---|---|---|---|
+| `pl-dind`, way 1 and way 2 | `dockerd` seen, and both ways name the same container | not tested | not tested |
+| `pl-dind`, list as the default user | `inner`, exit 0 | not tested | not tested |
+| `pl-podman`, Podman as root | `conmon` seen, `inner` listed | not tested | not tested |
+| `pl-podman-user`, Podman without root | `conmon` or the pause process seen, `inner` listed | not tested | not tested |
+| `pl-init`, no tool inside | "not entered". With Podman, `catatonit` may show because of `--init`: then `podman ps` is not run | not tested | not tested |
+| Dev container, as `vscode` | `dockerd` seen, `inner` listed without `sudo` | not tested | not tested |
+| Processes after `podman ps` | the same as before it | not tested | not tested |
+| Time of each `top` | short enough for a read every 15 s | not tested | not tested |
+| All of it through SSH | the same | not tested | not tested |
