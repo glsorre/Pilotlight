@@ -903,7 +903,7 @@ A failure blocks the beta, except on the Mac host: that one goes into #19.
 
 ## Quick actions: containers inside containers, spike (issue #87)
 
-`spike/inner-containers.sh` looks for Docker and Podman inside the running containers of a Linux host. It was run in the devcontainer only with a fake `podman` (24 December 2026), so everything about real containers is not tested.
+`spike/inner-containers.sh` looks for Docker and Podman inside the running containers of a Linux host. It was run in the devcontainer only with a fake `podman` (24 December 2026), so everything about real containers is from the host below.
 
 ### On the Linux host
 
@@ -925,29 +925,38 @@ For the dev container, make a folder with this `.devcontainer/devcontainer.json`
 
 ```json
 {
-  "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
   "remoteUser": "vscode",
-  "features": { "ghcr.io/devcontainers/features/docker-in-docker:2": {} }
+  "features": { "ghcr.io/devcontainers/features/docker-in-docker:2": { "moby": false } }
 }
 ```
 
-Then, in the folder of this repository on the host, once from a terminal and once through SSH, as the app does:
+With `base:ubuntu` and without `"moby": false`, Giuseppe reported a Moby error (24 December 2026). Its text is not recorded.
+
+Then run it twice. First in a terminal on the host, in the folder of this repository:
 
 ```sh
 sh spike/inner-containers.sh
-ssh localhost "sh '$PWD/spike/inner-containers.sh'"
+```
+
+Then through SSH from the Mac, as the app does, with the host's SSH name and the full path of the repository on the host:
+
+```sh
+ssh <host> "sh '<repository>/spike/inner-containers.sh'"
 ```
 
 Remove the test containers: `$T rm -f -v pl-dind pl-podman pl-podman-user pl-init`. Remove the dev container by its own name.
 
+Results with rootless Podman 6.2.1 as the outer tool, 24 December 2026:
+
 | Case | Expected | Outer Podman | Outer Docker |
 |---|---|---|---|
-| `pl-dind`, way 1 and way 2 | `dockerd` seen, and both ways name the same container | not tested | not tested |
-| `pl-dind`, list as the default user | `inner`, exit 0 | not tested | not tested |
-| `pl-podman`, Podman as root | `conmon` seen, `inner` listed | not tested | not tested |
-| `pl-podman-user`, Podman without root | `conmon` or the pause process seen, `inner` listed | not tested | not tested |
-| `pl-init`, no tool inside | "not entered". With Podman, `catatonit` may show because of `--init`: then `podman ps` is not run | not tested | not tested |
-| Dev container, as `vscode` | `dockerd` seen, `inner` listed without `sudo` | not tested | not tested |
-| Processes after `podman ps` | the same as before it | not tested | not tested |
-| Time of each `top` | short enough for a read every 15 s | not tested | not tested |
-| All of it through SSH | the same | not tested | not tested |
+| `pl-dind`, way 1 and way 2 | `dockerd` seen, and both ways name the same container | as expected | not tested |
+| `pl-dind`, list as the default user | `inner`, exit 0 | as expected, as `root` | not tested |
+| `pl-podman`, Podman as root | `conmon` seen, `inner` listed | as expected | not tested |
+| `pl-podman-user`, Podman without root | `conmon` or the pause process seen, `inner` listed | as expected, both seen. The pause process is `catatonit`, and `pause.pid` is in `/run/user/1000/libpod/tmp`, although `XDG_RUNTIME_DIR` is not set | not tested |
+| `pl-init`, no tool inside | "not entered". With Podman, `catatonit` may show because of `--init`: then `podman ps` is not run | "not entered". No `catatonit` seen | not tested |
+| Dev container, as `vscode` | `dockerd` seen, `inner` listed without `sudo` | as expected. `vscode` is in the `docker` group, and `dockerd` runs as `root` | not tested |
+| Processes after `podman ps` | the same as before it | the same, in both containers with Podman | not tested |
+| Time of each `top` | short enough for a read every 15 s | 37 to 50 ms for each of 6 containers, in three runs. Way 1 took 734 to 818 ms for the whole host, with one `cat` for each process | not tested |
+| All of it through SSH | the same | as expected, from an SSH login and with `ssh` from the Mac with the script as its command, as the app does. Not tested: a terminal on the host itself | not tested |
