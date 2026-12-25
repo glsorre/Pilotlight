@@ -24,8 +24,8 @@ use super::containers::{
 };
 use super::dev_servers::{on_ports, LISTENING};
 use super::{
-    find_program, plain_text, project_folders, quote, Plugin, QuickAction, QuickActionItem,
-    QuickActionResult, QuickActionTone, ACCOUNT, NOT_FOUND, READ_LIMIT,
+    find_program, plain_text, project_folders, quote, ItemFolders, Plugin, QuickAction,
+    QuickActionItem, QuickActionResult, QuickActionTone, ACCOUNT, NOT_FOUND, READ_LIMIT,
 };
 use crate::settings::HostSettings;
 use crate::ssh::{run_script, Script};
@@ -118,6 +118,7 @@ impl Plugin for Tasks {
                 let found = Found {
                     id: key.clone(),
                     group: run.group.clone(),
+                    folder: project_folders::long(&run.group, listing.home),
                     label: run.label.clone(),
                     task: Err("no longer in this project".into()),
                     place: place_of(key).and_then(|(_, place)| place),
@@ -326,6 +327,8 @@ struct Found<'a> {
     /// `key`, with the dev container where it runs, as from `in_item`.
     id: String,
     group: String,
+    /// The project folder on the host.
+    folder: String,
     label: String,
     /// The folder and the task. Err = why there is none, for the user.
     task: Result<(&'a str, Task), String>,
@@ -339,6 +342,7 @@ struct Found<'a> {
 
 struct Listing<'a> {
     now: u64,
+    home: &'a str,
     /// By `id` of the row.
     runs: HashMap<String, LastRun>,
     found: Vec<Found<'a>>,
@@ -448,6 +452,7 @@ fn read(output: &str) -> Listing<'_> {
                         Found {
                             id: in_item(&key, place.as_ref()),
                             group: group.clone(),
+                            folder: shown.unwrap_or(folder).into(),
                             label: format!("{}: {}", task.tool, plain_text(&task.name)),
                             task: Ok((folder, task)),
                             place: place.clone(),
@@ -458,6 +463,7 @@ fn read(output: &str) -> Listing<'_> {
                     Err(e) => found.push(Found {
                         id: format!("{}/{real_folder}", runner.name()),
                         group,
+                        folder: shown.unwrap_or(folder).into(),
                         label: runner.name().into(),
                         task: Err(e),
                         place: None,
@@ -484,6 +490,7 @@ fn read(output: &str) -> Listing<'_> {
         found.push(Found {
             id: in_item(&key("dev container", project.real, ""), place.as_ref()),
             group: project_folders::short(project.folder, home),
+            folder: project.folder.into(),
             label: "Dev container".into(),
             task: Err(reason),
             can_start,
@@ -499,6 +506,7 @@ fn read(output: &str) -> Listing<'_> {
     });
     Listing {
         now,
+        home,
         runs,
         found,
         in_dev_containers,
@@ -726,6 +734,8 @@ fn item(found: &Found, last: Option<&LastRun>, now: u64, host: &str) -> QuickAct
         group: Some(found.group.clone()),
         place,
         inside_of: None,
+        folders: ItemFolders::First(vec![found.folder.clone()]),
+        project: None,
         is_active: is_running,
         actions,
     }
@@ -1151,6 +1161,8 @@ mod tests {
             .map(|i| (i.label.as_str(), i.group.as_deref(), i.actions.len()))
             .collect();
         assert_eq!(rows, [("mise: build", Some("~/repo/Pilotlight"), 1)]);
+        let folders = ItemFolders::First(vec!["/var/home/me/repo/Pilotlight".into()]);
+        assert_eq!(items[0].folders, folders);
         assert!(items[0].id.ends_with(&format!("@Podman/{running}/vscode")));
         // A pin outlasts a rebuild: it is only the task's key, without the container.
         let pin = super::super::pin_of("Tasks".into(), items[0].clone());
@@ -1175,6 +1187,18 @@ mod tests {
         assert_eq!(
             (items[0].label.as_str(), items[0].state.as_str()),
             ("Dev container", why)
+        );
+        assert_eq!(items[0].folders, folders);
+    }
+
+    #[test]
+    fn a_run_without_its_task_still_has_its_folder() {
+        let key = key("mise", "/home/me/a", "x");
+        let text = format!("now\t9\nhome\t/home/me\nrun\t{key}\t1\trunning\n ~/a\n mise: x\n x\n");
+        let items = Tasks.items(&text, "host").unwrap();
+        assert_eq!(
+            items[0].folders,
+            ItemFolders::First(vec!["/home/me/a".into()])
         );
     }
 

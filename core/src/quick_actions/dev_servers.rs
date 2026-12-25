@@ -13,8 +13,8 @@ use super::tasks::{
     NO_DEV_CONTAINER,
 };
 use super::{
-    plain_text, project_folders, quote, Plugin, QuickAction, QuickActionItem, QuickActionResult,
-    QuickActionTone, ACCOUNT,
+    plain_text, project_folders, quote, ItemFolders, Plugin, QuickAction, QuickActionItem,
+    QuickActionResult, QuickActionTone, ACCOUNT,
 };
 use crate::settings::HostSettings;
 use crate::vitals::{duration, problem};
@@ -134,6 +134,8 @@ struct Server {
     is_open: bool,
     /// The project folder, for the user.
     group: String,
+    /// On the host: the one it runs in, then the project folder. Not without links.
+    folders: Vec<String>,
     /// The dev container where it runs, with its name for the user. None = on the host.
     place: Option<Container>,
     place_name: String,
@@ -157,6 +159,7 @@ impl Server {
             self.top = other.top;
             self.name = other.name;
             self.group = other.group;
+            self.folders = other.folders;
             self.seconds = other.seconds;
         } else {
             self.top.extend(other.top);
@@ -229,9 +232,21 @@ fn read(output: &str) -> Listing<'_> {
                     name: String::new(),
                     is_open: false,
                     group: project_folders::short(shown, listing.home),
+                    folders: vec![shown.into()],
                     place: place.clone(),
                     place_name: place_name.into(),
                 });
+            }
+            ["folder", folder] => {
+                if let Some(server) = &mut current {
+                    let dev =
+                        |c: &Container| listing.dev_containers.iter().find(|d| d.container == *c);
+                    let on_host = match &server.place {
+                        None => Some(folder.to_string()),
+                        Some(container) => dev(container).and_then(|d| d.folder_outside(folder)),
+                    };
+                    server.folders.splice(0..0, on_host);
+                }
             }
             ["port", port, reach] => {
                 if let (Some(server), Ok(port)) = (&mut current, port.parse()) {
@@ -335,6 +350,8 @@ fn item(server: &Server, host: &str) -> QuickActionItem {
         group: Some(server.group.clone()),
         place,
         inside_of: None,
+        folders: ItemFolders::First(server.folders.clone()),
+        project: None,
         is_active: true,
         actions: vec![stop],
     }
@@ -371,6 +388,8 @@ fn unread<'a>(listing: &'a Listing) -> impl Iterator<Item = QuickActionItem> + '
             group: Some(project_folders::short(project.folder, listing.home)),
             place,
             inside_of: None,
+            folders: ItemFolders::First(vec![project.folder.into()]),
+            project: None,
             is_active: false,
             actions: vec![],
         })
@@ -534,6 +553,7 @@ server() {{ (
   if is_other "$1"; then exit; fi
   look "$1" || exit
   printf 'server\t%s\t%s\t%s\t%s\t%s\n' "$1" "$parent" "$start" "$seconds" "$shown"
+  case "$folder" in *"$newline"* | *"$tab"*) ;; *) printf 'folder\t%s\n' "$folder" ;; esac
   printf '%s\n' "$ports" | awk -v pid="$1" '$1 == pid {{ print "port\t" $2 "\t" $3 }}'
   echo program
   # In a shell of its own: it has a `program` too.
@@ -855,6 +875,14 @@ sleep 1 for 1 .. 60;
         }
 
         #[test]
+        fn a_server_belongs_to_the_folder_that_it_runs_in() {
+            let host = Host::new();
+            let _server = host.start("code/app/web/src", &[]);
+            let folders = ["code/app/web/src", "code/app/web"].map(|f| host.dir.path(f));
+            assert_eq!(host.items()[0].folders, ItemFolders::First(folders.into()));
+        }
+
+        #[test]
         fn stops_only_the_server_that_the_user_saw() {
             let host = Host::new();
             let (mut api, _) = host.start("code/api", &[]);
@@ -954,6 +982,11 @@ esac"#;
             let mut item = host.items().remove(0);
             assert_eq!(item.place.as_deref(), Some("dev container api_1"));
             assert_eq!(item.group.as_deref(), Some("~/code/api"));
+            // The same folder of the host twice: from its working folder, and the project folder.
+            assert_eq!(
+                item.folders,
+                ItemFolders::First(vec![folder.clone(), folder.clone()])
+            );
             assert_eq!(item.pin_key, Some(format!("~/code/api:{port}")));
             assert_eq!(host.stop(&item.actions.remove(0)), QuickActionResult::Done);
             server.0.wait().unwrap();

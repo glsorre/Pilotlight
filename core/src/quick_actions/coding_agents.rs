@@ -9,8 +9,8 @@ mod opencode;
 
 use super::containers::{self, in_item, in_place, place_of, Container, DevContainer, ANSWER};
 use super::{
-    find_program, Plugin, QuickAction, QuickActionItem, QuickActionResult, QuickActionTone,
-    ACCOUNT, NOT_FOUND,
+    find_program, ItemFolders, Plugin, QuickAction, QuickActionItem, QuickActionResult,
+    QuickActionTone, ACCOUNT, NOT_FOUND,
 };
 use crate::settings::HostSettings;
 use crate::vitals::{duration, problem};
@@ -131,6 +131,7 @@ impl Plugin for CodingAgents {
         let now = output.lines().find_map(|l| l.strip_prefix("now\t"));
         let now = now.and_then(|n| n.parse().ok());
         let mut items = Vec::new();
+        let devs = dev_containers_of(output);
         for (place, output) in places(output) {
             for part in output.split("\nagent\t").skip(1) {
                 let (name, text) = part.split_once('\n').unwrap_or((part, ""));
@@ -148,6 +149,8 @@ impl Plugin for CodingAgents {
                     group: None,
                     place: None,
                     inside_of: None,
+                    folders: ItemFolders::NONE,
+                    project: None,
                     is_active: false,
                     actions: vec![],
                 };
@@ -155,7 +158,13 @@ impl Plugin for CodingAgents {
                 let place = place.as_ref();
                 match sessions {
                     Ok(sessions) if !sessions.is_empty() => {
-                        let session = |s| rows(name, s, place, now, host);
+                        let session = |s: &Session| {
+                            let mut rows = rows(name, s, place, now, host);
+                            for row in &mut rows {
+                                row.folders = folders_of(s, place, &devs);
+                            }
+                            rows
+                        };
                         items.extend(sessions.iter().flat_map(session))
                     }
                     // Only the host says that it has none, or why not.
@@ -167,7 +176,7 @@ impl Plugin for CodingAgents {
         }
         // Running dev containers whose sessions are missing.
         let places = places(output);
-        for dev in dev_containers_of(output).iter().filter(|c| c.is_running) {
+        for dev in devs.iter().filter(|c| c.is_running) {
             let answer = places.iter().find_map(|(place, text)| match place {
                 Some((container, _)) if *container == dev.container => Some(*text),
                 _ => None,
@@ -189,6 +198,8 @@ impl Plugin for CodingAgents {
                 group: None,
                 place: None,
                 inside_of: None,
+                folders: ItemFolders::NONE,
+                project: None,
                 is_active: false,
                 actions: vec![],
             });
@@ -351,6 +362,22 @@ fn tone(state: &str) -> QuickActionTone {
     }
 }
 
+/// On the host, also for a session in a dev container.
+fn folders_of(
+    session: &Session,
+    place: Option<&(Container, String)>,
+    devs: &[DevContainer],
+) -> ItemFolders {
+    let folder = &session.folder;
+    ItemFolders::First(match place {
+        None => vec![folder.clone()],
+        Some((container, _)) => {
+            let dev = devs.iter().find(|d| d.container == *container);
+            dev.map(|d| d.folders_of(folder)).unwrap_or_default()
+        }
+    })
+}
+
 /// The session, or one row for each of its requests.
 fn rows(
     agent: &str,
@@ -476,6 +503,8 @@ fn item(
         group: None,
         place,
         inside_of: None,
+        folders: ItemFolders::NONE,
+        project: None,
         is_active: session.is_active,
         actions: can_stop.then(stop).into_iter().collect(),
         id,
@@ -708,6 +737,40 @@ mod tests {
         );
         // Settings suggest folders of the host only.
         assert_eq!(folders(&output), ["/home/me/app"]);
+    }
+
+    #[test]
+    fn a_session_in_a_dev_container_has_its_folder_on_the_host() {
+        let session = |cwd: &str, id: &str| {
+            format!(
+                r#"{{"cwd":"{cwd}","kind":"background","startedAt":1000,"id":"{id}","status":"idle"}}"#
+            )
+        };
+        let inside = [
+            session("/workspaces/web/.claude/worktrees/x", "7c5dcf51"),
+            session("/workspaces/web/node_modules/y", "7c5dcf52"),
+            session("/workspaces/website", "7c5dcf53"),
+        ];
+        let output = format!(
+            "now\t1\ncontainers\n \n tool\tDocker\truns\n \
+             dev container\t{ID}\ttrue\t/web\t/home/me/web\n \
+             mount\t/home/me/web\t/workspaces/web\n \
+             mount\t/var/lib/volumes/n\t/workspaces/web/node_modules\n metadata\t\"\"\n \n end\t0\n\
+             \nagent\tClaude Code\n[{}]\nend\t0\n\
+             \nin dev container\tDocker/{ID}/\tweb\nanswered\n\nagent\tClaude Code\n[{}]\nend\t0\n",
+            session("/home/me/app", "7c5dcf50"),
+            inside.join(",")
+        );
+        let items = CodingAgents.items(&output, "laptop").unwrap();
+        let folders: Vec<_> = items.into_iter().map(|i| i.folders).collect();
+        let first = |all: &[&str]| ItemFolders::First(all.iter().map(|f| f.to_string()).collect());
+        let expected = [
+            first(&["/home/me/app"]),
+            first(&["/home/me/web/.claude/worktrees/x", "/home/me/web"]),
+            first(&["/var/lib/volumes/n/y", "/home/me/web"]),
+            first(&["/home/me/web"]),
+        ];
+        assert_eq!(folders, expected);
     }
 
     #[test]

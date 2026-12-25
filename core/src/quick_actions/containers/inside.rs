@@ -2,7 +2,7 @@
 //! is seen running in it from the outside. Then only that tool is asked, with fixed commands, as the
 //! container's own user, and only if it already runs for that user.
 
-use super::super::{plain_text, quote, QuickActionItem, QuickActionTone, ACCOUNT};
+use super::super::{plain_text, quote, ItemFolders, QuickActionItem, QuickActionTone, ACCOUNT};
 use super::{
     call_verb, container, in_item, is_id, tool_start, verb, Container, DevContainer, Verb, EXEC,
     FORMAT, PRELUDE,
@@ -283,6 +283,8 @@ pub(super) fn items(
                     group: None,
                     place: None,
                     inside_of: Some(outer.item.id.clone()),
+                    folders: ItemFolders::NONE,
+                    project: None,
                     is_active: false,
                     actions: vec![],
                 }),
@@ -333,6 +335,7 @@ fn nested(
     item.group = None;
     item.place = Some(format!("{kind} {place}"));
     item.inside_of = Some(outer.item.id.clone());
+    item.folders = outer.item.folders.clone();
     item.actions.retain(|a| verb(a).is_some());
     for action in &mut item.actions {
         action.item = item.id.clone();
@@ -456,6 +459,10 @@ mod tests {
         assert_eq!(db.id, format!("Docker/{DB}@Podman/{WEB}/me"));
         let web = format!("Podman/{WEB}");
         assert_eq!(db.inside_of.as_deref(), Some(web.as_str()));
+        assert_eq!(
+            db.folders,
+            ItemFolders::First(vec!["/home/me/code/web".into()])
+        );
         assert!(items.iter().any(|i| i.id == web));
         let key = "Docker/db inside dev container /home/me/code/web";
         assert_eq!(db.pin_key.as_deref(), Some(key));

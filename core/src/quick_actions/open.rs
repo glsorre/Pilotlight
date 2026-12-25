@@ -304,7 +304,7 @@ pub(super) fn base64(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::quick_actions::{QuickAction, QuickActionItem, QuickActionTone};
+    use crate::quick_actions::{ItemFolders, QuickAction, QuickActionItem, QuickActionTone};
 
     #[test]
     fn base64_is_the_standard_one() {
@@ -462,6 +462,8 @@ mod tests {
             group: None,
             place: None,
             inside_of: None,
+            folders: ItemFolders::NONE,
+            project: None,
             is_active: true,
             actions: ["Stop", "Terminal", "Open in VS Code", "Open in Cursor"]
                 .map(action)
