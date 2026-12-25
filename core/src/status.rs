@@ -7,6 +7,7 @@ use crate::CoreError;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::process::Command;
+use std::sync::mpsc::channel;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -255,19 +256,28 @@ pub(crate) fn resolve(address: &str) -> Result<SocketAddr, String> {
         .ok_or(format!("{address}: no address"))
 }
 
-/// The Mac is on the home LAN if it reaches a host or the relay over the LAN. False also covers
+/// The Mac is on a home LAN if it reaches a host or a relay over the LAN. False also covers
 /// "nothing at home answered": there is no proof either way.
 #[uniffi::export]
 pub fn on_home_lan(paths: Vec<Path>) -> bool {
     paths.contains(&Path::Lan)
 }
 
-/// Reaches the relay over the LAN, so the Mac is home. A short look: ask again later.
+/// Reaches one of the relays over the LAN, so the Mac is home. A short look: ask again later.
 #[uniffi::export]
-pub fn relay_on_lan(tailscale: Option<String>, relay: RelaySettings) -> bool {
-    let lan = parse_lan(&relay.lan_address);
-    let path = quick_path(&*mesh(tailscale.as_deref()), relay_name(&relay), lan);
-    path == Some(Path::Lan)
+pub fn any_relay_on_lan(tailscale: Option<String>, relays: Vec<RelaySettings>) -> bool {
+    let mesh = mesh(tailscale.as_deref());
+    let (tx, rx) = channel();
+    for relay in relays {
+        let (tx, mesh) = (tx.clone(), mesh.clone());
+        std::thread::spawn(move || {
+            let lan = parse_lan(&relay.lan_address);
+            tx.send(quick_path(&*mesh, relay_name(&relay), lan))
+        });
+    }
+    drop(tx);
+    // The first yes is enough: a relay that is off takes longer.
+    rx.iter().any(|path| path == Some(Path::Lan))
 }
 
 /// Only the host's SSH address outside Tailscale, as `name:port`.

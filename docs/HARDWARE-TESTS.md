@@ -1040,3 +1040,18 @@ Prepare, with the app built from this change: a Linux host with an SSH name in S
 | Host that is a Mac | turn on "This host is a Mac", without a port | "The vitals come from the host agent. This host has none in Settings." | not tested |
 | Mac without that setting | a Mac host with the setting off, without a port | "This host does not run Linux", and no values | not tested |
 | Phone hotspot | with an SSH address outside Tailscale, Tailscale off | as at home, over the outside route | not tested |
+
+## Several home LANs (issue #91)
+
+Needs two LANs that are not linked, "Home" and "Office", each with a host. The first two rows need only one LAN.
+
+| Case | Expected | Result |
+|---|---|---|
+| Update the app with a relay and hosts already in Settings | the LANs tab shows the same relay, and wake still works at home and away | not tested |
+| Settings: add a LAN, move a host to it, then remove the LAN | refused, with the host's name; works after the host is moved back | not tested |
+| Mac on Home, wake a host on Office, relay on Office | "The relay sent the wake packet", then "is up" | not tested |
+| Mac on Home, wake a host on Office, no relay on Office | stops within seconds: Office has no relay, and this Mac is on Home | not tested |
+| Mac on Home, wake a host on Office, its relay program stopped | "The relay cannot be reached", within seconds, and the Mac sends nothing | not tested |
+| Mac on Office, wake a host on Office | "This Mac sent the wake packet", then "is up" | not tested |
+| Mac away from both, wake one host on each | each relay wakes its own host | not tested |
+| Mac on Office, with an editor update | no update warning, and a reminder shows | not tested |

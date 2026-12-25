@@ -47,7 +47,7 @@ struct ActionResult {
 /// The settings and the latest state of each host. The checks themselves are in the Rust core.
 @MainActor @Observable
 final class AppModel {
-    private(set) var settings = AppSettings(tailscale: nil, hosts: [], primaryHost: nil, relay: nil)
+    private(set) var settings = AppSettings(tailscale: nil, hosts: [], primaryHost: nil, lans: [])
     /// Set if the settings file cannot be read. Saving is off then, to keep the file.
     private(set) var loadError: String?
     /// By host id. No entry = still checking.
@@ -141,7 +141,7 @@ final class AppModel {
     /// Hosts whose current check has finished once.
     private var checkedHosts: Set<String> = []
     /// Nil = not checked yet.
-    private var relayIsOnLan: Bool?
+    private var anyRelayIsOnLan: Bool?
 
     /// `warnings` follows it.
     var mainWindowInFront = false
@@ -165,11 +165,14 @@ final class AppModel {
 
     var primaryStatus: Status? { primaryHost.flatMap { statuses[$0.id] } }
 
-    /// Nil = still checking. False = nothing at home answers over the LAN, so most likely away.
+    private var relays: [RelaySettings] { settings.lans.compactMap(\.relay) }
+
+    /// On any of the home LANs. Nil = still checking. False = nothing at home answers over the LAN, so most
+    /// likely away.
     private var isHome: Bool? {
-        if relayIsOnLan == true || onHomeLan(paths: statuses.values.map(\.path)) { return true }
+        if anyRelayIsOnLan == true || onHomeLan(paths: statuses.values.map(\.path)) { return true }
         let allChecked = settings.hosts.allSatisfy { checkedHosts.contains($0.id) }
-        return allChecked && (settings.relay == nil || relayIsOnLan != nil) ? false : nil
+        return allChecked && (relays.isEmpty || anyRelayIsOnLan != nil) ? false : nil
     }
 
     /// Only while away, and only once the host agents had time to answer.
@@ -648,16 +651,17 @@ final class AppModel {
     /// Only to know whether the Mac is home: all hosts may be asleep.
     private func restartRelayCheck(after delay: Duration) {
         relayCheck?.cancel()
-        relayIsOnLan = nil
-        guard let relay = settings.relay else { return }
+        anyRelayIsOnLan = nil
+        let relays = self.relays
+        guard !relays.isEmpty else { return }
         let tailscale = settings.tailscale
         relayCheck = Task { [weak self] in
             var pauses = firstPauses
             try? await Task.sleep(for: delay)
             while !Task.isCancelled {
-                let result = await inBackground { relayOnLan(tailscale: tailscale, relay: relay) }
+                let result = await inBackground { anyRelayOnLan(tailscale: tailscale, relays: relays) }
                 guard !Task.isCancelled, let self else { return }
-                relayIsOnLan = (try? result.get()) ?? false
+                anyRelayIsOnLan = (try? result.get()) ?? false
                 try? await Task.sleep(for: pauses.isEmpty ? .seconds(30) : pauses.removeFirst())
             }
         }

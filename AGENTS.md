@@ -10,9 +10,9 @@ Three parts:
 
 - **Mac client:** the menu-bar app.
 - **Host agent:** runs on the home machine. Read-only.
-- **Relay:** a small Wake-on-LAN sender on an always-on device on the home LAN.
+- **Relay:** a small Wake-on-LAN sender on an always-on device on a home LAN.
 
-Scope: one Mac, one or more hosts, one relay, one home LAN. Each host runs its own host agent. Build the core prototype (section 2) first, then the preview features (section 3).
+Scope: one Mac, one or more hosts, one or more home LANs, at most one relay for each LAN (#91). Each host runs its own host agent. Build the core prototype (section 2) first, then the preview features (section 3).
 
 ## 2. Core prototype (Decision 10)
 
@@ -24,7 +24,7 @@ Done means: each state is shown correctly on real hardware, and the status updat
 
 ### 2.2 Wake-on-LAN
 
-- On the home LAN, the Mac sends the magic packet itself. Away, it asks the relay over Tailscale. Tailscale cannot carry the packet: Wake-on-LAN is a Layer 2 broadcast, Tailscale is Layer 3.
+- On the host's own LAN, the Mac sends the magic packet itself. Otherwise it asks the relay of that LAN over Tailscale. If the Mac is proved to be on another home LAN, it never sends the packet itself: #91. Tailscale cannot carry the packet: Wake-on-LAN is a Layer 2 broadcast, Tailscale is Layer 3.
 - After sending, poll `tailscale ping` until the host answers, with a time limit on each ping and on the whole wait. Show progress, then notify the user that the host is up.
 - If the host is a Mac, run `caffeinate -u -t 1` on it over SSH after the first answer, then check again that it stayed awake.
 
@@ -60,7 +60,7 @@ Starts after the core prototype works.
 
 | Path | What it is |
 |---|---|
-| `core/src/settings.rs` | The client's settings: hosts and relay, one JSON file |
+| `core/src/settings.rs` | The client's settings: hosts, and home LANs with their relays, one JSON file |
 | `core/src/ssh.rs` | Pilotlight's own SSH key, the login check, keeping a Mac awake, and running a script on a host once |
 | `core/src/ssh_route.rs` | The SSH route of a host: automatic or the user's override, and the address it stands for |
 | `core/src/quick_actions.rs` | The quick actions: the plugin interface, `PLUGINS`, reading them, running one, and what the menu-bar panel shows of them. One file for each area in `core/src/quick_actions/`, so far containers, coding agents, tasks, dev servers and notebooks. `containers.rs` also lists the dev containers and runs a script in one. `containers/inside.rs`: the containers inside others, with their own list of tools. Each coding agent has its own file in `core/src/quick_actions/coding_agents/`, each task runner in `core/src/quick_actions/tasks/` |
@@ -132,7 +132,7 @@ The app builds only on macOS: see `docs/DEVELOPMENT.md`. `README.md` is the publ
 
 ## 6. Do not build yet
 
-Putting a host to sleep or keeping it awake during a task, actions on a whole Compose stack, a terminal inside Pilotlight, live logs, opening notebooks in the Mac's browser, prompts or any other input to coding agents except Approve and Deny, hosts on different LANs, mesh networks other than Tailscale and NetBird, VPS providers, automatic route switching, Docker updates, installers and auto-update for the Mac app, a relay on a Mac.
+Putting a host to sleep or keeping it awake during a task, actions on a whole Compose stack, a terminal inside Pilotlight, live logs, opening notebooks in the Mac's browser, prompts or any other input to coding agents except Approve and Deny, a backup relay for one LAN, LANs linked by a router or a site-to-site VPN, mesh networks other than Tailscale and NetBird, VPS providers, automatic route switching, Docker updates, installers and auto-update for the Mac app, a relay on a Mac.
 
 ## 7. What the spikes found
 

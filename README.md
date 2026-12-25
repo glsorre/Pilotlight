@@ -121,7 +121,7 @@ The dotted lines show a wake while you are away. A wake packet works only inside
 ### What you need
 
 - A Mac with Apple silicon and macOS 14 or later.
-- One or more hosts (the home machines you code on) with Linux or macOS, on one home LAN.
+- One or more hosts (the home machines you code on) with Linux or macOS. They can be on several LANs, such as home and office, if those are not linked to each other by a router or a VPN.
 - Tailscale on the Mac, the hosts and the relay.
 - For wake: Wake-on-LAN turned on in each host. A MacBook used as a host may wake only on AC power.
 - For quick actions, and for vitals without the host agent: SSH access to the host.
@@ -148,7 +148,7 @@ On an always-on Linux device on your home LAN:
 curl -fsSL https://github.com/glsorre/Pilotlight/releases/latest/download/install.sh | sh -s -- relay
 ```
 
-[All steps for the relay](relay/README.md).
+[All steps for the relay](relay/README.md). If your hosts are on several LANs, install one relay on each.
 
 On Linux, both update themselves once a day from signed releases.
 
