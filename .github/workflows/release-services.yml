@@ -1,6 +1,8 @@
 name: Release the relay and the host agent
 
 # "v*" tags are for TestFlight: see release.yml.
+# "services-vtest-*" tags only test the signing of the Mac agent, and publish nothing: build and publish
+# do not run. The environment accepts these tags too.
 on:
   push:
     tags: ["services-v*"]
@@ -10,6 +12,7 @@ permissions:
 
 jobs:
   build:
+    if: ${{ !startsWith(github.ref_name, 'services-vtest-') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -46,7 +49,7 @@ jobs:
 
   # For hosts that are Macs. Off until the variable is set, which publishes it to everyone: see #85.
   build-mac:
-    if: vars.MAC_HOST_AGENT == 'yes'
+    if: ${{ vars.MAC_HOST_AGENT == 'yes' || startsWith(github.ref_name, 'services-vtest-') }}
     runs-on: macos-15
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.0"
@@ -61,7 +64,25 @@ jobs:
           path: target/aarch64-apple-darwin/release/pilotlight-host-agent
           if-no-files-found: error
 
-  # Waits for Giuseppe's approval. Only this job can read the keys. On a Mac, for codesign.
+  # Only for "services-vtest-*" tags. Waits for Giuseppe's approval, like publish. The signed program
+  # goes away with the runner.
+  test-signing:
+    needs: build-mac
+    if: ${{ startsWith(github.ref_name, 'services-vtest-') }}
+    runs-on: macos-15
+    environment: services-release
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: mac-host-agent
+          path: mac
+      - env:
+          CERTIFICATE: ${{ secrets.DEVELOPER_ID_P12 }}
+          PASSWORD: ${{ secrets.DEVELOPER_ID_PASSWORD }}
+        run: scripts/sign-mac-agent.sh mac/pilotlight-host-agent
+
+  # Waits for Giuseppe's approval. Only this job and test-signing can read the keys. On a Mac, for codesign.
   publish:
     needs: [build, build-mac]
     if: ${{ !cancelled() && needs.build.result == 'success' && (needs.build-mac.result == 'success' || needs.build-mac.result == 'skipped') }}
@@ -80,25 +101,13 @@ jobs:
         with:
           name: mac-host-agent
           path: mac
-      # The firewall knows the program again after an update by this signature. Not notarised: curl
-      # does not quarantine what it downloads. The timestamp keeps it valid when the certificate ends.
       - name: Sign and pack the host agent for Macs
         if: vars.MAC_HOST_AGENT == 'yes'
         env:
           CERTIFICATE: ${{ secrets.DEVELOPER_ID_P12 }}
           PASSWORD: ${{ secrets.DEVELOPER_ID_PASSWORD }}
         run: |
-          keychain=$RUNNER_TEMP/sign.keychain-db
-          keychain_password=$(uuidgen)
-          (umask 077 && printf '%s' "$CERTIFICATE" | base64 -D > "$RUNNER_TEMP/certificate.p12")
-          security create-keychain -p "$keychain_password" "$keychain"
-          security unlock-keychain -p "$keychain_password" "$keychain"
-          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$PASSWORD" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" > /dev/null
-          security list-keychains -d user -s "$keychain" login.keychain-db
-          codesign --sign "Developer ID Application" --keychain "$keychain" --timestamp \
-            --identifier studio.flatlock.pilotlight.host-agent mac/pilotlight-host-agent
-          codesign --verify --strict --verbose=2 mac/pilotlight-host-agent
+          scripts/sign-mac-agent.sh mac/pilotlight-host-agent
           scripts/package-services.sh host-agent macos-aarch64 mac/pilotlight-host-agent dist
       # The key file goes away with the runner.
       - name: Sign

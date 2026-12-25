@@ -144,7 +144,15 @@ The Mac agent is signed with a Developer ID certificate, so that the firewall of
    ```
 
 4. Move the file to a safe place, such as a password manager.
-5. Only after the tests in #85 have passed. From then on, every release has the Mac agent, and Macs update themselves:
+5. Test the signing on GitHub. A `services-vtest-*` tag publishes nothing. Open the run under **Actions** → **Review deployments** and approve it; it must end with "the signature is right". Then remove the tag:
+
+   ```sh
+   git tag services-vtest-1
+   git push origin services-vtest-1
+   git push --delete origin services-vtest-1 && git tag -d services-vtest-1
+   ```
+
+6. Only after the tests in #85 have passed. From then on, every release has the Mac agent, and Macs update themselves:
 
    ```sh
    gh variable set MAC_HOST_AGENT --repo glsorre/Pilotlight --body yes
