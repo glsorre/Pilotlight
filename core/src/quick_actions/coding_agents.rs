@@ -147,6 +147,7 @@ impl Plugin for CodingAgents {
                     command: None,
                     group: None,
                     place: None,
+                    inside_of: None,
                     is_active: false,
                     actions: vec![],
                 };
@@ -187,6 +188,7 @@ impl Plugin for CodingAgents {
                 command: None,
                 group: None,
                 place: None,
+                inside_of: None,
                 is_active: false,
                 actions: vec![],
             });
@@ -473,6 +475,7 @@ fn item(
         command: None,
         group: None,
         place,
+        inside_of: None,
         is_active: session.is_active,
         actions: can_stop.then(stop).into_iter().collect(),
         id,

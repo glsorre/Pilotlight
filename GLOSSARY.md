@@ -32,7 +32,7 @@ The message a host agent sends right before its host suspends or hibernates. Pow
 _Avoid_: Sleep event, sleep signal
 
 **Vitals**:
-What a host agent reports about the state of its host, such as CPU, memory and network. The host agent always sends the current values, never a history. For its graphs, the app keeps the last 10 minutes of the current connection in memory.
+The state of a host, such as CPU, memory and network. The host agent reports them, or the app reads some of them over SSH from a Linux host without one. Always the current values, never a history. For its graphs, the app keeps the last 10 minutes in memory.
 _Avoid_: Metrics, stats, telemetry
 
 **Plugin**:
@@ -72,7 +72,7 @@ The private network that connects the Mac, the hosts and the relay at home and a
 _Avoid_: VPN, overlay, provider
 
 **SSH route**:
-Which address of a host quick actions use: its mesh network address or its address outside the mesh network. Automatic unless the user overrides it for that host. It never includes the Mac's own network settings.
+Which address of a host quick actions use, and the app when it reads a host without a host agent: its mesh network address or its address outside the mesh network. Automatic unless the user overrides it for that host. It never includes the Mac's own network settings.
 _Avoid_: Connection profile, network profile, VPN profile
 
 **Quick action**:
@@ -86,6 +86,10 @@ _Avoid_: Favourite, bookmark, shortcut
 **Compose stack**:
 The containers on a host that one Compose file started together. Pilotlight only groups them under the name of the stack: each action is for one container.
 _Avoid_: Compose project, app, service (a service is one part of a stack)
+
+**Inner container** / **Outer container**:
+A container that runs inside another container, by a container tool in there, and the container of the host around it. Pilotlight looks one level deep.
+_Avoid_: Nested container, child, parent
 
 **Project folder**:
 A folder on a host that the user approved in Settings, directly or with a glob, so that Pilotlight can run its tasks.

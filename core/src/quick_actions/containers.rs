@@ -2,6 +2,8 @@
 //! already run: asking a stopped one can start it. So each script looks at files and processes first,
 //! like the vitals do.
 
+mod inside;
+
 use super::open::{base64, DevContainerTarget, Opening, EDITORS, TERMINAL};
 use super::{
     find_program, plain_text, project_folders, quote, Plugin, QuickAction, QuickActionItem,
@@ -32,11 +34,19 @@ struct Tool {
     /// For `ps`: the Compose stack of a container, or nothing. The same label for all, which
     /// podman-compose sets too.
     stack: &'static str,
+    /// What comes after `top` and the id, for the number and the name of each process and nothing else.
+    /// It must not run anything in the container.
+    top: &'static str,
 }
 
 const DOCKER_STACK: &str = r#"{{.Label "com.docker.compose.project"}}"#;
 /// `.Label` came with Podman 5, and a field that it does not know fails the whole list.
 const PODMAN_STACK: &str = r#"{{index .ListContainer.Labels "com.docker.compose.project"}}"#;
+
+/// Docker runs `ps` on the host, and needs the number.
+const DOCKER_TOP: &str = "-eo pid,comm";
+/// Podman's own names. With options of `ps`, it can run `ps` in a privileged container.
+const PODMAN_TOP: &str = "pid comm";
 
 const TOOLS: &[Tool] = &[
     Tool {
@@ -47,6 +57,7 @@ const TOOLS: &[Tool] = &[
         idle: "not running",
         options: r#"--config /nonexistent --host "unix://$system_run/docker.sock""#,
         stack: DOCKER_STACK,
+        top: DOCKER_TOP,
     },
     Tool {
         name: "Rootless Docker",
@@ -56,6 +67,7 @@ const TOOLS: &[Tool] = &[
         idle: "not running",
         options: r#"--config /nonexistent --host "unix://$user_run/docker.sock""#,
         stack: DOCKER_STACK,
+        top: DOCKER_TOP,
     },
     Tool {
         name: "Podman",
@@ -66,6 +78,7 @@ const TOOLS: &[Tool] = &[
         idle: "not used since the start of the host",
         options: "--remote=false",
         stack: PODMAN_STACK,
+        top: PODMAN_TOP,
     },
     Tool {
         name: "OrbStack",
@@ -75,6 +88,7 @@ const TOOLS: &[Tool] = &[
         idle: "not running",
         options: r#"--config /nonexistent --host "unix://$HOME/.orbstack/run/docker.sock""#,
         stack: DOCKER_STACK,
+        top: DOCKER_TOP,
     },
     Tool {
         name: "Docker Desktop",
@@ -84,6 +98,7 @@ const TOOLS: &[Tool] = &[
         idle: "not running",
         options: r#"--config /nonexistent --host "unix://$HOME/.docker/run/docker.sock""#,
         stack: DOCKER_STACK,
+        top: DOCKER_TOP,
     },
 ];
 
@@ -174,7 +189,18 @@ impl Plugin for Containers {
         Ok(list_script(SYSTEM_RUN))
     }
 
+    /// The containers inside others.
+    fn list_inside(&self, output: &str) -> Option<String> {
+        let items = self.items(output, "").ok()?;
+        inside::list_script(SYSTEM_RUN, &items, &dev_containers(output), output)
+    }
+
+    fn shows_without_inside(&self) -> bool {
+        true
+    }
+
     fn items(&self, output: &str, host: &str) -> Result<Vec<QuickActionItem>, String> {
+        let (output, from_inside) = inside::split(output);
         let mut items = Vec::new();
         for part in output.split("\ntool\t").skip(1) {
             let (head, text) = part.split_once('\n').unwrap_or((part, ""));
@@ -191,6 +217,7 @@ impl Plugin for Containers {
                 command: None,
                 group: None,
                 place: None,
+                inside_of: None,
                 is_active: false,
                 actions: vec![],
             };
@@ -219,12 +246,11 @@ impl Plugin for Containers {
         }
         name_stacks(&mut items);
         let home = output.lines().find_map(|l| l.strip_prefix("home\t"));
-        mark_dev_containers(
-            &mut items,
-            &dev_containers(output),
-            home.unwrap_or_default(),
-        );
+        let devs = dev_containers(output);
+        mark_dev_containers(&mut items, &devs, home.unwrap_or_default());
         sort_groups(&mut items);
+        let inside = inside::items(&items, &devs, output, from_inside, host);
+        items.extend(inside);
         Ok(items)
     }
 
@@ -293,19 +319,21 @@ impl Plugin for Containers {
 }
 
 /// The home folder, then one block for each tool: a line with its state, and if it runs also its
-/// containers, the lines of its dev containers and the exit status. Nothing for a tool that is not
-/// there.
+/// containers, the lines of its dev containers, those with a container tool inside, and the exit status.
+/// Nothing for a tool that is not there.
 fn list_script(system_run: &str) -> String {
     // The dev containers only name their project: the list is there also if they fail.
     let command = format!(
-        "if tool ps --all --no-trunc --format '{FORMAT}\t'\"$stack\"; then\n  {{\n{}\n  }} || true\nelse\n  false\nfi",
-        dev_containers_command()
+        "if tool ps --all --no-trunc --format '{FORMAT}\t'\"$stack\"; then\n  {{\n{}\n  }} || true\n  {{\n{}\n  }} || true\nelse\n  false\nfi",
+        dev_containers_command(),
+        inside::seen_command()
     );
     let script = ask_each(system_run, &command);
     format!("printf 'home\\t%s\\n' \"$HOME\"\n{script}")
 }
 
-/// `command`: fixed `sh`. `tool` calls the tool with its options, and `$stack` is its `stack`.
+/// `command`: fixed `sh`. `tool` calls the tool with its options, and `$stack` is its `stack`,
+/// `$top` its `top`.
 fn ask_each(system_run: &str, command: &str) -> String {
     let find = find_program(PROGRAMS);
     let mut script = format!("system_run='{system_run}'\n{find}\n{PRELUDE}\n{ONLY_READS}\n");
@@ -318,6 +346,7 @@ fn ask_each(system_run: &str, command: &str) -> String {
             idle,
             options,
             stack,
+            top,
         } = tool;
         script += &format!(
             r#"
@@ -326,6 +355,7 @@ if {runs}; then
     printf '\ntool\t{name}\truns\n'
     tool() {{ call "$program" {options} "$@"; }}
     stack='{stack}'
+    top='{top}'
     {command}
     printf '\nend\t%s\n' "$?"
   else
@@ -391,6 +421,7 @@ fn container(tool: &str, line: &str, host: &str) -> Option<QuickActionItem> {
         command: None,
         group: stack.map(|s| s.to_string()),
         place: None,
+        inside_of: None,
         is_active,
         actions,
         // A recreated container keeps its name, not its id. Each tool has its own names.
@@ -798,7 +829,11 @@ fn is_id(id: &str) -> bool {
 fn action_script(system_run: &str, action: &QuickAction) -> Result<String, String> {
     let unknown = || format!("{:?} is not a quick action for containers.", action.label);
     let verb = verb(action).ok_or_else(unknown)?;
-    let (name, id) = action.item.split_once('/').ok_or_else(unknown)?;
+    let (item, outer) = place_of(&action.item).ok_or_else(unknown)?;
+    if let Some(outer) = outer {
+        return inside::action_script(system_run, item, &outer, &verb).ok_or_else(unknown);
+    }
+    let (name, id) = item.split_once('/').ok_or_else(unknown)?;
     let tool = TOOLS.iter().find(|t| t.name == name).ok_or_else(unknown)?;
     if !is_id(id) {
         return Err(unknown());
@@ -807,17 +842,23 @@ fn action_script(system_run: &str, action: &QuickAction) -> Result<String, Strin
         true => ONLY_READS,
         false => CHANGES,
     };
-    // 100 lines can still be long. The end of them matters most.
     Ok(format!(
-        r#"{start}
-output=$(call "$program" {options} {command} '{id}')
+        "{}\n{}",
+        tool_start(system_run, tool, bus),
+        call_verb(tool.options, &verb, id)
+    ))
+}
+
+/// `sh` that ends with `return`. `call` and `$program` are there already.
+fn call_verb(options: &str, verb: &Verb, id: &str) -> String {
+    // 100 lines can still be long. The end of them matters most.
+    format!(
+        r#"output=$(call "$program" {options} {command} '{id}')
 status=$?
 printf '%s\n' "$output" | tail -c 200000
 return "$status""#,
-        start = tool_start(system_run, tool, bus),
-        options = tool.options,
         command = verb.command
-    ))
+    )
 }
 
 /// `sh` that finds the program of the tool if the tool runs, and otherwise returns 1. `bus` is

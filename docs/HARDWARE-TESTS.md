@@ -916,3 +916,127 @@ A failure blocks the beta, except on the Mac host: that one goes into #19.
 | SSH | a quick action that reads, such as the containers of a host | the list shows, with no SSH error | works, reported by Giuseppe (22 December 2026), build 13 |
 | VS Code | the host page | "server ready" or "server will download at the next connection" for the chosen editor | works, reported by Giuseppe (22 December 2026), build 13 |
 | Quick action | stop and start one container, or run one task | asks first, then works | works, reported by Giuseppe (22 December 2026), build 13 |
+
+## Quick actions: containers inside containers, spike (issue #87)
+
+`spike/inner-containers.sh` looks for Docker and Podman inside the running containers of a Linux host. It was run in the devcontainer only with a fake `podman` (24 December 2026), so everything about real containers is from the host below.
+
+### On the Linux host
+
+Use an account that can use Docker or Podman without `sudo`. `T` is the outer tool: `podman` or `docker`. The test containers with a tool inside run with `--privileged`, so remove them after the test.
+
+```sh
+T=podman
+$T run -d --name pl-dind --privileged docker.io/library/docker:dind
+$T run -d --name pl-podman --privileged quay.io/podman/stable sleep infinity
+$T run -d --name pl-podman-user --user podman --privileged quay.io/podman/stable sleep infinity
+$T run -d --name pl-init --init docker.io/library/alpine sleep infinity
+sleep 15
+$T exec pl-dind docker run -d --name inner alpine sleep infinity
+$T exec pl-podman podman run -d --name inner docker.io/library/alpine sleep infinity
+$T exec pl-podman-user podman run -d --name inner docker.io/library/alpine sleep infinity
+```
+
+For the dev container, make a folder with this `.devcontainer/devcontainer.json` and open it with "Dev Containers: Reopen in Container". In its terminal, run `docker run -d --name inner alpine sleep infinity`:
+
+```json
+{
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
+  "remoteUser": "vscode",
+  "features": { "ghcr.io/devcontainers/features/docker-in-docker:2": { "moby": false } }
+}
+```
+
+With `base:ubuntu` and without `"moby": false`, Giuseppe reported a Moby error (24 December 2026). Its text is not recorded.
+
+Then run it twice. First in a terminal on the host, in the folder of this repository:
+
+```sh
+sh spike/inner-containers.sh
+```
+
+Then through SSH from the Mac, as the app does, with the host's SSH name and the full path of the repository on the host:
+
+```sh
+ssh <host> "sh '<repository>/spike/inner-containers.sh'"
+```
+
+Remove the test containers: `$T rm -f -v pl-dind pl-podman pl-podman-user pl-init`. Remove the dev container by its own name.
+
+Results with rootless Podman 6.2.1 as the outer tool, 24 December 2026:
+
+| Case | Expected | Outer Podman | Outer Docker |
+|---|---|---|---|
+| `pl-dind`, way 1 and way 2 | `dockerd` seen, and both ways name the same container | as expected | not tested |
+| `pl-dind`, list as the default user | `inner`, exit 0 | as expected, as `root` | not tested |
+| `pl-podman`, Podman as root | `conmon` seen, `inner` listed | as expected | not tested |
+| `pl-podman-user`, Podman without root | `conmon` or the pause process seen, `inner` listed | as expected, both seen. The pause process is `catatonit`, and `pause.pid` is in `/run/user/1000/libpod/tmp`, although `XDG_RUNTIME_DIR` is not set | not tested |
+| `pl-init`, no tool inside | "not entered". With Podman, `catatonit` may show because of `--init`: then `podman ps` is not run | "not entered". No `catatonit` seen | not tested |
+| Dev container, as `vscode` | `dockerd` seen, `inner` listed without `sudo` | as expected. `vscode` is in the `docker` group, and `dockerd` runs as `root` | not tested |
+| Processes after `podman ps` | the same as before it | the same, in both containers with Podman | not tested |
+| Time of each `top` | short enough for a read every 15 s | 37 to 50 ms for each of 6 containers, in three runs. Way 1 took 734 to 818 ms for the whole host, with one `cat` for each process | not tested |
+| All of it through SSH | the same | as expected, from an SSH login and with `ssh` from the Mac with the script as its command, as the app does. Not tested: a terminal on the host itself | not tested |
+
+## Quick actions: containers inside containers (issue #87)
+
+### On Linux, without a Mac
+
+The tests in `core/src/quick_actions/containers/inside.rs` run the scripts that the app sends, with fake tools, 24 December 2026. The outer tool was a fake Podman, with Docker and Podman inside. No real Docker or Podman was used.
+
+### On the Mac
+
+Prepare, with the app built from this change:
+
+1. The host needs an SSH name in Settings, and Pilotlight's public key.
+2. On the host, make the test containers and the dev container of the spike above, each with its container `inner`. Do it once with Podman as the outer tool, and once with Docker.
+
+On 25 December 2026, Giuseppe reported that it works in the Mac app. Which outer tool and which cases is not recorded. The inner containers were then still in groups of their own, "Inside …", at the end of the list. The rows below are for the version that shows them below their outer container.
+
+| Case | How | Expected | Outer Podman | Outer Docker |
+|---|---|---|---|---|
+| List | select the host, look under "Containers" | `inner` right below each outer container, joined to it by a line | not tested | not tested |
+| No tool inside | look for `pl-init` | the container itself, and nothing below it | not tested | not tested |
+| Log, Stop, Start, Restart | on each `inner` | Stop and Restart ask first, and name `inner`, the outer container and the host. The state changes after each action | not tested | not tested |
+| Stopped container | `podman stop inner` in `pl-podman-user`, then Refresh | `inner` as "Exited". In `pl-podman`, where Podman runs as root, `inner` goes away: no process is left to see | not tested | not tested |
+| No access | `chmod 600 /run/docker.sock` as root in the dev container, then Refresh | below the dev container, "Docker inside", "not available: the container's user has no access to it". The other containers stay | not tested | not tested |
+| Tool stopped after the list | end `dockerd` in the dev container without Refresh, then press Stop on `inner` | "Docker no longer runs in the container", and `dockerd` stays stopped | not tested | not tested |
+| Outer container stopped | stop `pl-dind`, then Refresh | its `inner` goes away | not tested | not tested |
+| Pin | pin `inner` of `pl-dind`, make it again with the same name, then Refresh | the panel still shows it, with "container pl-dind" | not tested | not tested |
+| Connection lost | as for issue #39, with Stop on an `inner` | "Result unknown", and it ran once | not tested | not tested |
+| Many | more than three stopped containers in `pl-dind`, and one that runs | "4 not running" below it, which opens them. The line goes on to the last row | not tested | not tested |
+| Look | light and dark appearance, a narrow window, and a row whose text wraps | the line starts below the mark of the outer container and meets the mark of each row. The buttons of all rows line up | not tested | not tested |
+| Time | compare Refresh with and without the test containers | still a few seconds | not tested | not tested |
+| Phone hotspot | List, Log and Stop | as at home | not tested | not tested |
+
+A Mac as the host is not tested, see issue #19.
+
+## Vitals and server builds over SSH, without the host agent (issue #88)
+
+### On Linux, without a Mac
+
+`cargo test` runs the script that the app sends, in a local `sh`, and compares it with what a host agent reads on the same computer. On 25 December 2026, in the devcontainer, without SSH: memory, disk and uptime matched `free`, `df` and `uptime` within normal variation. The output has the same form in `dash` and `bash`, and the script takes about 1.1 s. The devcontainer has no Tailscale interface, so its traffic is not tested there. `top` was not compared.
+
+### On the Mac
+
+Prepare, with the app built from this change: a Linux host with an SSH name in Settings and Pilotlight's public key, and an empty "Host agent port". The host agent may still run on the host.
+
+| Case | How | Expected | Result |
+|---|---|---|---|
+| CPU | keep `top` open on the host during a build | the same usage, within normal variation | not tested |
+| Memory | `free -b` on the host | total and available are the same, within normal variation | not tested |
+| Disk | `df -B1 / "$HOME"` on the host. On a host with `/sysroot`, that instead of `/` | the same used and total | not tested |
+| Network | download something on the host | the default interface and Tailscale show, with the speed of the download | not tested |
+| Uptime | `uptime` on the host | the same | not tested |
+| Server builds | `ls ~/.vscode-server/cli/servers ~/.vscode-server/bin` on the host | "server ready" only if the commit of the Mac's editor is there | not tested |
+| Dev Containers with system Docker | a host with Docker's normal installation | "unknown: this SSH account cannot read Docker's volumes" | not tested |
+| Texts | open the Overview and Vitals tabs | "No host agent", with what "Asleep" needs. The Vitals tab says "Read over SSH" and the time | not tested |
+| Every 15 s | keep the window in front | the time moves on every 15 to 20 s, and the graphs grow without gaps | not tested |
+| App closed | close the main window, then `journalctl -f _COMM=sshd _COMM=sshd-session` on the host | no login while only the menu-bar icon shows. The open panel logs in only for quick actions | not tested |
+| Window behind another | put another app in front for a minute, then come back | no new values meanwhile, then new ones within seconds, and new graphs | not tested |
+| Nothing changes | `ps -u "$USER"` on the host after the window is closed | nothing of Pilotlight runs | not tested |
+| Host asleep | suspend the host | "Unreachable", without vitals. After the wake they come back | not tested |
+| Port that does not answer | set the port, and stop the host agent | the host agent's problem as before, and no values over SSH | not tested |
+| SSH login fails | remove the public key from the host | the reason, in "No host agent" and in the Vitals tab. The last values stay, with their time. The next logins come after 1, 2, 4, 8 and then every 10 minutes: see them in `journalctl` | not tested |
+| Host that is a Mac | turn on "This host is a Mac", without a port | "The vitals come from the host agent. This host has none in Settings." | not tested |
+| Mac without that setting | a Mac host with the setting off, without a port | "This host does not run Linux", and no values | not tested |
+| Phone hotspot | with an SSH address outside Tailscale, Tailscale off | as at home, over the outside route | not tested |

@@ -87,7 +87,7 @@ CPU, memory, GPU, temperature, disk, network, uptime and containers, with graphs
 - One or more hosts (the home machines you code on) with Linux or macOS, on one home LAN.
 - Tailscale on the Mac, the hosts and the relay.
 - For wake: Wake-on-LAN turned on in each host. A MacBook used as a host may wake only on AC power.
-- For quick actions: SSH access to the host.
+- For quick actions, and for vitals without the host agent: SSH access to the host.
 
 Pilotlight has three parts:
 
@@ -97,7 +97,7 @@ Pilotlight has three parts:
 | **Host agent** | each host | Reports its state. Read-only |
 | **Relay** | an always-on Linux device at home, such as a Raspberry Pi | Wakes your hosts while you are away |
 
-The host agent and the relay are optional. Without the host agent, there are no vitals and no VS Code server check, and a sleeping host shows as "unreachable". Without the relay, you can wake hosts only from home.
+The host agent and the relay are optional. Without the host agent, the app reads the main vitals and the VS Code server check of a Linux host over SSH, only while its window is in front. GPU and temperature need the host agent, and a sleeping host shows as "unreachable". A Mac host without it has no vitals and no server check. Without the relay, you can wake hosts only from home.
 
 ### 1. Build the Mac app
 

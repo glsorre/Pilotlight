@@ -3,6 +3,7 @@ uniffi::setup_scaffolding!();
 pub mod config;
 pub(crate) mod editors;
 pub mod host_agent;
+pub mod host_over_ssh;
 pub mod host_watch;
 pub(crate) mod mesh;
 pub mod quick_actions;

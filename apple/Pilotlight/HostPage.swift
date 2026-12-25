@@ -240,20 +240,42 @@ private struct HostSide: View {
     }
 }
 
-/// All that the host agent reports.
+/// All that the host agent reports, or that is read over SSH without one.
 private struct HostVitals: View {
     let host: HostSettings
     @Environment(AppModel.self) private var model
 
     var body: some View {
         if let summaries = model.vitalsSummaries(of: host.id) {
-            VitalsView(summaries: summaries, graphs: model.shownGraphs(of: host.id))
+            VStack(alignment: .leading, spacing: 12) {
+                VitalsView(summaries: summaries, graphs: model.shownGraphs(of: host.id))
+                if let sshNote { Text(sshNote).font(.callout).foregroundStyle(.secondary) }
+            }
         } else {
             Text(missing).foregroundStyle(.secondary).panel()
         }
     }
 
+    /// Where the values come from, and how old they are: they stop while the window is not in front.
+    private var sshNote: String? {
+        guard readsOverSsh(host: host) else { return nil }
+        let read = model.shownSshRead(of: host.id)
+        let time = read?.valuesAt.map { " at \($0.formatted(date: .omitted, time: .standard))" } ?? ""
+        let problem = read?.problem.map { " The last try failed: \($0)" } ?? ""
+        return "Read over SSH\(time), about every 15 seconds while this window is in front.\(problem)"
+    }
+
     private var missing: String {
+        if readsOverSsh(host: host) {
+            guard let status = model.shownStatus(of: host.id) else { return "Checking the host…" }
+            if !status.path.answers { return "Not available while the host does not answer." }
+            if let problem = model.shownSshRead(of: host.id)?.problem { return "Not available over SSH: \(problem)" }
+            if model.actionRoute(of: host) == nil { return "Checking the host…" }
+            return "Reading the first values over SSH…"
+        }
+        if host.agentPort == nil, !host.isMac {
+            return "Add an SSH name in Settings to read the vitals over SSH, or install the host agent and add its port."
+        }
         guard host.agentPort != nil else { return "The vitals come from the host agent. This host has none in Settings." }
         guard let status = model.shownStatus(of: host.id) else { return "Checking the host…" }
         if !status.path.answers { return "Not available while the host does not answer." }
