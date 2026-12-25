@@ -334,6 +334,7 @@ fn item(server: &Server, host: &str) -> QuickActionItem {
         command: None,
         group: Some(server.group.clone()),
         place,
+        inside_of: None,
         is_active: true,
         actions: vec![stop],
     }
@@ -369,6 +370,7 @@ fn unread<'a>(listing: &'a Listing) -> impl Iterator<Item = QuickActionItem> + '
             command: None,
             group: Some(project_folders::short(project.folder, listing.home)),
             place,
+            inside_of: None,
             is_active: false,
             actions: vec![],
         })

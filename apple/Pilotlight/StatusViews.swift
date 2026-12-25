@@ -1187,7 +1187,7 @@ struct QuickActionsView: View {
                         if active > 0 { Text("\(active) active").font(.callout).foregroundStyle(.secondary) }
                     }
                 }
-                rows(items.filter { $0.group == nil }, in: section.title, slots: slots)
+                rows(items.filter { $0.group == nil && $0.insideOf == nil }, of: items, in: section.title, slots: slots)
                 groups(items, in: section, slots: slots)
             }
         }
@@ -1206,11 +1206,13 @@ struct QuickActionsView: View {
 
     /// Many stopped containers would hide the running ones, so they are folded.
     @ViewBuilder
-    private func rows(_ items: [QuickActionItem], in section: String, slots: [String]) -> some View {
+    private func rows(
+        _ items: [QuickActionItem], of all: [QuickActionItem], in section: String, slots: [String]
+    ) -> some View {
         let inactive = items.filter { !$0.isActive && !$0.actions.isEmpty }
         let others = items.filter { $0.isActive || $0.actions.isEmpty }
         let folds = inactive.count > 3 && others.contains { $0.isActive }
-        ForEach(others, id: \.id) { row($0, in: section, slots: slots) }
+        ForEach(others, id: \.id) { branch($0, of: all, in: section, slots: slots) }
         if folds {
             Button { showsInactive.toggle() } label: {
                 HStack(spacing: 8) {
@@ -1224,7 +1226,55 @@ struct QuickActionsView: View {
             .accessibilityValue(showsInactive ? "Shown" : "Hidden")
         }
         if !folds || showsInactive {
-            ForEach(inactive, id: \.id) { row($0, in: section, slots: slots) }
+            ForEach(inactive, id: \.id) { branch($0, of: all, in: section, slots: slots) }
+        }
+    }
+
+    /// An item, and right below it what runs inside it, such as the containers in a dev container. As in
+    /// `rows`, many stopped ones are folded.
+    @ViewBuilder
+    private func branch(
+        _ item: QuickActionItem, of all: [QuickActionItem], in section: String, slots: [String]
+    ) -> some View {
+        let inner = all.filter { $0.insideOf == item.id }
+        if inner.isEmpty {
+            row(item, in: section, slots: slots)
+        } else {
+            let inactive = inner.filter { !$0.isActive && !$0.actions.isEmpty }
+            let others = inner.filter { $0.isActive || $0.actions.isEmpty }
+            let folds = inactive.count > 3 && others.contains { $0.isActive }
+            let foldId = "inside/\(item.id)"
+            let isOpen = openGroups.contains(foldId)
+            let first = folds ? others : others + inactive
+            let folded = folds && isOpen ? inactive : []
+            VStack(alignment: .leading, spacing: 0) {
+                row(item, in: section, slots: slots)
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(first, id: \.id) { one in
+                        row(one, in: section, slots: slots)
+                            .twig(isFirst: one.id == first.first?.id, isLast: !folds && one.id == first.last?.id)
+                    }
+                    if folds {
+                        Button { openGroups.formSymmetricDifference([foldId]) } label: {
+                            HStack(spacing: 8) {
+                                FoldMark(isOpen: isOpen).frame(width: 20)
+                                Text("\(inactive.count) not running")
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+                        .accessibilityValue(isOpen ? "Shown" : "Hidden")
+                        .twig(isFirst: false, isLast: folded.isEmpty)
+                    }
+                    ForEach(folded, id: \.id) { one in
+                        row(one, in: section, slots: slots)
+                            .twig(isFirst: false, isLast: one.id == folded.last?.id)
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Inside \(item.label)")
+            }
         }
     }
 
@@ -1260,7 +1310,7 @@ struct QuickActionsView: View {
             .help(hidesFailed ? "Something in it has a problem" : "")
             .accessibilityValue((isOpen ? "Shown" : "Hidden") + (hidesFailed ? ", with a problem" : ""))
             ForEach(isOpen ? all : active, id: \.id) {
-                row($0, in: section.title, slots: slots).padding(.leading, 28)
+                branch($0, of: items, in: section.title, slots: slots).padding(.leading, 28)
             }
         }
     }
@@ -1278,6 +1328,7 @@ struct QuickActionsView: View {
     ) -> some View {
         let running = model.runningActions[host.id].flatMap { $0.item == item.id ? $0 : nil }
         let pin = pinOf(section: section, item: item)
+        let isBelowOther = item.group != nil || item.insideOf != nil
         return HStack(spacing: 8) {
             Group {
                 if running == nil {
@@ -1290,7 +1341,7 @@ struct QuickActionsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
                     Text(item.label)
-                        .foregroundStyle(item.group != nil && item.actions.isEmpty ? .secondary : .primary)
+                        .foregroundStyle(isBelowOther && item.actions.isEmpty ? .secondary : .primary)
                     if !isAlone, host.isPinned(pin) {
                         Image(systemName: "pin.fill")
                             .imageScale(.small)
@@ -1304,8 +1355,8 @@ struct QuickActionsView: View {
                     } else {
                         subtitle(of: item, isAlone: isAlone)
                     }
-                    // In a group, its line already says so.
-                    if item.group == nil || isAlone, let place = item.place { PlaceMark(place: place) }
+                    // In a group or below its container, that line already says so.
+                    if !isBelowOther || isAlone, let place = item.place { PlaceMark(place: place) }
                 }
                 .font(.callout)
                 // The question shows all of it, and so does the pointer.
@@ -1404,6 +1455,46 @@ struct QuickActionsView: View {
         } else {
             asked = AskedAction(action: action, hostId: host.id)
         }
+    }
+}
+
+/// The line from an item down to one that runs inside it: from the column of its mark to the mark of the
+/// row, and on to the next row if there is one.
+private struct TwigLine: Shape {
+    static let gap: CGFloat = 10
+    let isFirst: Bool
+    let isLast: Bool
+
+    func path(in rect: CGRect) -> SwiftUI.Path {
+        // The middle of the 20 points that a mark has in each row.
+        let x = rect.minX + 10
+        let y = rect.minY + Self.gap + (rect.height - Self.gap) / 2
+        let radius: CGFloat = 6
+        // The core has a `Path` too.
+        var path = SwiftUI.Path()
+        // The first one starts closer to the mark of the item above, which is in the middle of its row.
+        path.move(to: CGPoint(x: x, y: rect.minY - (isFirst ? 8 : 0)))
+        path.addLine(to: CGPoint(x: x, y: y - radius))
+        path.addQuadCurve(to: CGPoint(x: x + radius, y: y), control: CGPoint(x: x, y: y))
+        path.addLine(to: CGPoint(x: x + 20, y: y))
+        if !isLast {
+            path.move(to: CGPoint(x: x, y: y - radius))
+            path.addLine(to: CGPoint(x: x, y: rect.maxY))
+        }
+        return path
+    }
+}
+
+extension View {
+    /// A row that belongs to the one above it, with the line between them.
+    fileprivate func twig(isFirst: Bool, isLast: Bool) -> some View {
+        padding(.leading, 28)
+            .padding(.top, TwigLine.gap)
+            .background {
+                TwigLine(isFirst: isFirst, isLast: isLast)
+                    .stroke(.tertiary, lineWidth: 1)
+                    .accessibilityHidden(true)
+            }
     }
 }
 
