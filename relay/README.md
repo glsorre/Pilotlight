@@ -55,9 +55,11 @@ curl -fsSL https://github.com/glsorre/Pilotlight/releases/latest/download/instal
 In Pilotlight on the Mac, open Settings:
 
 1. **Hosts:** add each host, with the same name as in step 1.
-2. **Relay:** enter the "Address for the app" that the script showed at the end, such as `100.64.0.1:7777`.
+2. **LANs:** enter the "Address for the app" that the script showed at the end, such as `100.64.0.1:7777`.
 3. Press **Test**. It wakes nothing.
 4. Press **Save**.
+
+If your hosts are on several LANs, install a relay on each. In **LANs**, press **Add LAN** and enter its relay, then choose the LAN of each host in **Hosts**.
 
 ### 3. Try it
 

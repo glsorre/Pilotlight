@@ -3,6 +3,7 @@
     {
       "id": "1",
       "name": "laptop",
+      "lan": "home",
       "tailnet_name": "laptop",
       "lan_address": "192.168.1.10",
       "mac_address": "aa:bb:cc:dd:ee:01",
@@ -10,8 +11,15 @@
       "outside_address": "home.example.com:22",
       "agent_port": 7778
     },
-    { "id": "2", "name": "mac", "tailnet_name": "my-mac", "ssh_name": "me@my-mac", "is_mac": true }
+    { "id": "2", "name": "mac", "lan": "office", "tailnet_name": "my-mac", "ssh_name": "me@my-mac", "is_mac": true }
   ],
   "primary_host": "1",
-  "relay": { "address": "100.64.0.1:7777", "lan_address": "192.168.1.2" }
+  "lans": [
+    {
+      "id": "home",
+      "name": "Home",
+      "relay": { "address": "100.64.0.1:7777", "lan_address": "192.168.1.2" }
+    },
+    { "id": "office", "name": "Office" }
+  ]
 }

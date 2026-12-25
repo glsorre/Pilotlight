@@ -2,7 +2,7 @@
 
 use crate::mesh::{mesh, Mesh};
 use crate::relay::UNKNOWN_HOST;
-use crate::settings::{is_argument, AppSettings, HostSettings};
+use crate::settings::{is_argument, AppSettings, HostSettings, LanSettings};
 use crate::ssh::keep_awake;
 use crate::status::{ask_relay, is_tunnel, parse_lan, quick_path, relay_name, Path, RelayError};
 use crate::wake::{parse_mac, send_packet};
@@ -180,11 +180,25 @@ impl WakeRun {
         env: &Env,
     ) -> Result<Sent, WakeResult> {
         let failed = |e| end(WakeOutcome::Failed, e);
+        let lan = settings.lan_of(host);
+        let lan = lan.ok_or_else(|| failed("This host is on no LAN in the settings.".into()))?;
+        let on_its_lan = self.on_lan(mesh, settings, lan, host)?;
         // At home the relay is still there for a Mac that cannot send, so an error is not the end.
-        if self.at_home(mesh, settings, host)? && send_direct(host, env).is_ok() {
+        if on_its_lan && send_direct(host, env).is_ok() {
             return Ok(Sent::ByMac);
         }
-        let Some(relay) = &settings.relay else {
+        // On another home LAN, a packet from this Mac cannot arrive.
+        let elsewhere = || match on_its_lan {
+            true => Ok(None),
+            false => self.on_other_lan(mesh, settings, lan, host),
+        };
+        let Some(relay) = &lan.relay else {
+            if let Some(other) = elsewhere()? {
+                return Err(failed(format!(
+                    "{} is on {}, which has no relay, and this Mac is on {}.",
+                    host.name, lan.name, other.name
+                )));
+            }
             return send_direct(host, env).map(|_| Sent::ByMac).map_err(failed);
         };
         if !is_argument(&host.name) {
@@ -210,33 +224,57 @@ impl WakeRun {
                 )))
             }
             Err(RelayError::Refused(e)) => Err(failed(e)),
-            Err(RelayError::Down(down)) => match send_direct(host, env) {
-                Ok(()) => Ok(Sent::RelayDown(down)),
-                Err(e) => Err(end(
-                    WakeOutcome::RelayDown,
-                    format!("The relay cannot be reached, and this Mac could not try itself: {e} Relay: {down}"),
-                )),
-            },
+            Err(RelayError::Down(down)) => {
+                let tried = match elsewhere()? {
+                    Some(other) => Err(format!("it is on {}, not on {}.", other.name, lan.name)),
+                    None => send_direct(host, env),
+                };
+                tried.map(|_| Sent::RelayDown(down.clone())).map_err(|e| {
+                    end(
+                        WakeOutcome::RelayDown,
+                        format!("The relay cannot be reached, and this Mac could not try itself: {e} Relay: {down}"),
+                    )
+                })
+            }
         }
     }
 
-    /// Asks the mesh network for the relay and the other hosts at once. False = away, or no proof.
-    fn at_home(
+    /// The other home LAN that this Mac is proved to be on.
+    fn on_other_lan<'a>(
+        &self,
+        mesh: &Arc<dyn Mesh>,
+        settings: &'a AppSettings,
+        lan: &LanSettings,
+        host: &HostSettings,
+    ) -> Result<Option<&'a LanSettings>, WakeResult> {
+        for other in settings.lans.iter().filter(|l| l.id != lan.id) {
+            if self.on_lan(mesh, settings, other, host)? {
+                return Ok(Some(other));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Asks the mesh network for the relay and the hosts of this LAN at once, except the host to wake.
+    /// False = not there, or no proof.
+    fn on_lan(
         &self,
         mesh: &Arc<dyn Mesh>,
         settings: &AppSettings,
+        lan: &LanSettings,
         host: &HostSettings,
     ) -> Result<bool, WakeResult> {
         let (tx, rx) = channel();
-        let ask = |name: &str, lan: &Option<String>, is_relay: bool| {
+        let ask = |name: &str, address: &Option<String>, is_relay: bool| {
             let (tx, mesh, name) = (tx.clone(), mesh.clone(), name.to_string());
-            let lan = parse_lan(lan);
-            std::thread::spawn(move || tx.send((is_relay, quick_path(&*mesh, &name, lan))));
+            let address = parse_lan(address);
+            std::thread::spawn(move || tx.send((is_relay, quick_path(&*mesh, &name, address))));
         };
-        if let Some(r) = &settings.relay {
+        if let Some(r) = &lan.relay {
             ask(relay_name(r), &r.lan_address, true);
         }
-        for h in settings.hosts.iter().filter(|h| h.id != host.id) {
+        let others = settings.hosts.iter();
+        for h in others.filter(|h| h.lan == lan.id && h.id != host.id) {
             ask(&h.tailnet_name, &h.lan_address, false);
         }
         drop(tx);
@@ -384,7 +422,7 @@ fn send_direct(host: &HostSettings, env: &Env) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::{HostSettings, RelaySettings};
+    use crate::settings::RelaySettings;
     use crate::test_dir::TestDir;
     use std::io::{BufRead, BufReader, Write};
     use std::net::{TcpListener, UdpSocket};
@@ -478,6 +516,7 @@ mod tests {
             let host = |id: &str, name: &str| HostSettings {
                 id: id.into(),
                 name: name.into(),
+                lan: "home".into(),
                 tailnet_name: name.into(),
                 lan_address: Some("192.168.1.10".into()),
                 mac_address: Some("aa:bb:cc:dd:ee:01".into()),
@@ -486,10 +525,14 @@ mod tests {
             let mut settings = AppSettings {
                 tailscale: Some(dir.script("tailscale", &script)),
                 hosts: vec![host("1", "laptop"), host("2", "desk")],
-                relay: Some(RelaySettings {
-                    address,
-                    lan_address: Some("192.168.1.10".into()),
-                }),
+                lans: vec![LanSettings {
+                    id: "home".into(),
+                    name: "Home".into(),
+                    relay: Some(RelaySettings {
+                        address,
+                        lan_address: Some("192.168.1.10".into()),
+                    }),
+                }],
                 ..Default::default()
             };
             (self.change)(&mut settings);
@@ -593,7 +636,7 @@ mod tests {
     #[test]
     fn without_a_relay_the_mac_sends_the_packet() {
         let seen = World {
-            change: |s| s.relay = None,
+            change: |s| s.lans[0].relay = None,
             ..away()
         }
         .wake();
@@ -629,6 +672,68 @@ mod tests {
         }
         .wake();
         assert_end(&seen, WakeOutcome::RelayDown, &["relay", "no MAC address"]);
+    }
+
+    /// "desk" is on another home LAN, without a relay.
+    fn desk_in_office(s: &mut AppSettings) {
+        s.lans.push(LanSettings {
+            id: "office".into(),
+            name: "Office".into(),
+            relay: None,
+        });
+        s.hosts[1].lan = "office".into();
+    }
+
+    #[test]
+    fn on_another_home_lan_the_relay_of_the_host_sends_the_packet() {
+        let seen = World {
+            desk_ping: LAN,
+            change: desk_in_office,
+            ..away()
+        }
+        .wake();
+        assert_end(&seen, WakeOutcome::Up, &["laptop"]);
+        assert_eq!((seen.packets.len(), seen.relay_requests.len()), (0, 1));
+    }
+
+    #[test]
+    fn on_another_home_lan_a_wake_without_a_relay_ends_at_once() {
+        let no_relay = |desk_ping| World {
+            desk_ping,
+            change: |s| {
+                desk_in_office(s);
+                s.lans[0].relay = None;
+            },
+            ..away()
+        };
+        let seen = no_relay(LAN).wake();
+        assert_end(
+            &seen,
+            WakeOutcome::Failed,
+            &["laptop is on Home, which has no relay", "on Office"],
+        );
+        assert!(seen.packets.is_empty());
+        // No proof of where the Mac is: it tries.
+        let seen = no_relay(SILENT).wake();
+        assert_end(&seen, WakeOutcome::Up, &[]);
+        assert_eq!(seen.packets.len(), 1);
+    }
+
+    #[test]
+    fn on_another_home_lan_the_mac_does_not_replace_a_relay_that_is_down() {
+        let down = |desk_ping| World {
+            relay_ping: SILENT,
+            desk_ping,
+            relay_answer: None,
+            change: desk_in_office,
+            ..Default::default()
+        };
+        let seen = down(LAN).wake();
+        assert_end(&seen, WakeOutcome::RelayDown, &["on Office, not on Home"]);
+        assert!(seen.packets.is_empty());
+        let seen = down(SILENT).wake();
+        assert_end(&seen, WakeOutcome::Up, &[]);
+        assert_eq!(seen.packets.len(), 1);
     }
 
     #[test]

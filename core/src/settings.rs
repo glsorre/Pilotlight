@@ -1,4 +1,5 @@
-//! The client's settings: several hosts and one relay on one home LAN, saved to one JSON file.
+//! The client's settings: hosts on one or more home LANs, each LAN with its own relay, saved to one
+//! JSON file.
 
 use crate::quick_actions::{project_folders, AppChoice, PinnedItem};
 use crate::ssh_route::SshRoute;
@@ -15,7 +16,8 @@ pub struct AppSettings {
     pub hosts: Vec<HostSettings>,
     /// `id` of the host shown in the menu bar. None = the first host.
     pub primary_host: Option<String>,
-    pub relay: Option<RelaySettings>,
+    /// Never empty after `load_settings`.
+    pub lans: Vec<LanSettings>,
     /// For the Terminal quick action, for all hosts. None = the Mac's default terminal app.
     #[uniffi(default = None)]
     pub terminal_app: Option<AppChoice>,
@@ -30,6 +32,9 @@ pub struct HostSettings {
     pub id: String,
     /// Must match the name in the relay's config.
     pub name: String,
+    /// `id` of its home LAN. May be missing in the file if there is only one.
+    #[serde(default)]
+    pub lan: String,
     /// Tailnet name or Tailscale IP.
     pub tailnet_name: String,
     /// Only needed if the home LAN has several network segments.
@@ -60,6 +65,15 @@ pub struct HostSettings {
     pub pinned: Vec<PinnedItem>,
 }
 
+/// One home LAN. A wake packet does not leave it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct LanSettings {
+    /// Never changes, so a LAN can be renamed.
+    pub id: String,
+    pub name: String,
+    pub relay: Option<RelaySettings>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
 pub struct RelaySettings {
     /// Tailnet name or Tailscale IP, as `name:port`.
@@ -67,16 +81,48 @@ pub struct RelaySettings {
     pub lan_address: Option<String>,
 }
 
-/// No file yet = empty settings. A file that cannot be read is an error, so the caller does not
+impl AppSettings {
+    pub(crate) fn lan_of(&self, host: &HostSettings) -> Option<&LanSettings> {
+        self.lans.iter().find(|l| l.id == host.lan)
+    }
+
+    /// Without LANs, the settings are new or from before there could be several: then all hosts are on
+    /// one LAN, with the one relay of that time.
+    fn fill_lans(&mut self, old_relay: Option<RelaySettings>) {
+        if self.lans.is_empty() {
+            self.lans.push(LanSettings {
+                id: "home".into(),
+                name: "Home".into(),
+                relay: old_relay,
+            });
+        }
+        if let [only] = &self.lans[..] {
+            for h in self.hosts.iter_mut().filter(|h| h.lan.is_empty()) {
+                h.lan = only.id.clone();
+            }
+        }
+    }
+}
+
+/// What only older versions wrote.
+#[derive(Default, Deserialize)]
+struct OldSettings {
+    relay: Option<RelaySettings>,
+}
+
+/// No file yet = no hosts, and one LAN. A file that cannot be read is an error, so the caller does not
 /// overwrite it.
 #[uniffi::export]
 pub fn load_settings(path: String) -> Result<AppSettings, CoreError> {
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(AppSettings::default()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "{}".into(),
         Err(e) => return Err(format!("{path}: {e}").into()),
     };
-    let settings = serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"))?;
+    let wrong = |e| format!("{path}: {e}");
+    let mut settings: AppSettings = serde_json::from_str(&text).map_err(wrong)?;
+    let old: OldSettings = serde_json::from_str(&text).map_err(wrong)?;
+    settings.fill_lans(old.relay);
     check(&settings).map_err(|e| format!("{path}: {e}"))?;
     Ok(settings)
 }
@@ -87,6 +133,26 @@ pub fn save_settings(path: String, settings: AppSettings) -> Result<(), CoreErro
     check(&settings)?;
     let text = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
     Ok(replace_file(&path, &(text + "\n"))?)
+}
+
+/// The settings without this LAN. Err = it is still needed.
+#[uniffi::export]
+pub fn remove_lan(mut settings: AppSettings, id: String) -> Result<AppSettings, CoreError> {
+    let hosts = settings.hosts.iter().filter(|h| h.lan == id);
+    let name = |h: &HostSettings| match h.name.trim() {
+        "" => "New host".to_string(),
+        name => name.to_string(),
+    };
+    let hosts: Vec<_> = hosts.map(name).collect();
+    if !hosts.is_empty() {
+        let hosts = hosts.join(", ");
+        return Err(format!("Move these hosts to another LAN first: {hosts}.").into());
+    }
+    if settings.lans.iter().all(|l| l.id == id) {
+        return Err("There must be at least one LAN.".to_string().into());
+    }
+    settings.lans.retain(|l| l.id != id);
+    Ok(settings)
 }
 
 /// In one step, so that a crash cannot leave half a file.
@@ -103,6 +169,30 @@ pub(crate) fn replace_file(path: &str, text: &str) -> Result<(), String> {
 }
 
 fn check(s: &AppSettings) -> Result<(), String> {
+    if s.lans.is_empty() {
+        return Err("There must be at least one LAN.".into());
+    }
+    for (i, l) in s.lans.iter().enumerate() {
+        let name = &l.name;
+        if name.trim().is_empty() || name.contains(char::is_control) {
+            return Err("Every LAN needs a name.".into());
+        }
+        if s.lans[..i].iter().any(|o| o.name == *name) {
+            return Err(format!("There are two LANs called {name}."));
+        }
+        if l.id.is_empty() || s.lans[..i].iter().any(|o| o.id == l.id) {
+            return Err(format!("{name}: the id is missing or used twice."));
+        }
+        let Some(r) = &l.relay else { continue };
+        if !has_port(&r.address) {
+            return Err(format!("{name}: the relay address must be name:port."));
+        }
+        if !is_ip(&r.lan_address) {
+            return Err(format!(
+                "{name}: the relay's LAN address must be an IP address."
+            ));
+        }
+    }
     for (i, h) in s.hosts.iter().enumerate() {
         let name = &h.name;
         if name.trim().is_empty() || name.contains(char::is_control) {
@@ -113,6 +203,9 @@ fn check(s: &AppSettings) -> Result<(), String> {
         }
         if h.id.is_empty() || s.hosts[..i].iter().any(|o| o.id == h.id) {
             return Err(format!("{name}: the id is missing or used twice."));
+        }
+        if s.lan_of(h).is_none() {
+            return Err(format!("{name}: choose the LAN it is on."));
         }
         if !is_argument(&h.tailnet_name) {
             return Err(format!("{name}: the Tailscale name is missing or wrong."));
@@ -136,14 +229,6 @@ fn check(s: &AppSettings) -> Result<(), String> {
             return Err(format!(
                 "{name}: the SSH address outside Tailscale must be name:port."
             ));
-        }
-    }
-    if let Some(r) = &s.relay {
-        if !has_port(&r.address) {
-            return Err("The relay address must be name:port.".into());
-        }
-        if !is_ip(&r.lan_address) {
-            return Err("The relay's LAN address must be an IP address.".into());
         }
     }
     Ok(())
@@ -176,12 +261,20 @@ mod tests {
     use super::*;
     use crate::test_dir::TestDir;
 
+    fn relay() -> RelaySettings {
+        RelaySettings {
+            address: "100.64.0.1:7777".into(),
+            lan_address: Some("192.168.1.2".into()),
+        }
+    }
+
     fn two_hosts() -> AppSettings {
         AppSettings {
             hosts: vec![
                 HostSettings {
                     id: "1".into(),
                     name: "laptop".into(),
+                    lan: "a".into(),
                     tailnet_name: "laptop".into(),
                     lan_address: Some("192.168.1.10".into()),
                     mac_address: Some("aa:bb:cc:dd:ee:01".into()),
@@ -200,15 +293,24 @@ mod tests {
                 HostSettings {
                     id: "2".into(),
                     name: "Studio \"Mac\"".into(),
+                    lan: "b".into(),
                     tailnet_name: "100.64.0.3".into(),
                     ..Default::default()
                 },
             ],
             primary_host: Some("2".into()),
-            relay: Some(RelaySettings {
-                address: "100.64.0.1:7777".into(),
-                lan_address: Some("192.168.1.2".into()),
-            }),
+            lans: vec![
+                LanSettings {
+                    id: "a".into(),
+                    name: "Home".into(),
+                    relay: Some(relay()),
+                },
+                LanSettings {
+                    id: "b".into(),
+                    name: "Office".into(),
+                    relay: None,
+                },
+            ],
             ..Default::default()
         }
     }
@@ -218,11 +320,13 @@ mod tests {
         let dir = TestDir::new();
         // The app's folder does not exist on the first run.
         let path = dir.path("new folder/settings.json");
-        assert_eq!(load_settings(path.clone()).unwrap(), AppSettings::default());
+        let new = load_settings(path.clone()).unwrap();
+        assert_eq!((new.hosts.len(), new.lans.len()), (0, 1));
         save_settings(path.clone(), two_hosts()).unwrap();
         assert_eq!(load_settings(path.clone()).unwrap(), two_hosts());
         let one = AppSettings {
             hosts: two_hosts().hosts[..1].to_vec(),
+            lans: two_hosts().lans,
             ..Default::default()
         };
         save_settings(path.clone(), one.clone()).unwrap();
@@ -241,7 +345,57 @@ mod tests {
         let s = load_settings(path).unwrap();
         assert_eq!(s.hosts[0].name, "laptop");
         assert_eq!(s.hosts[0].ssh_route, None);
-        assert_eq!(s.relay, None);
+        assert_eq!(s.lans[0].relay, None);
+        assert_eq!(s.hosts[0].lan, s.lans[0].id);
+    }
+
+    #[test]
+    fn the_one_relay_of_an_older_version_becomes_a_lan() {
+        let dir = TestDir::new();
+        let path = dir.path("s.json");
+        std::fs::write(
+            &path,
+            r#"{"hosts": [{"id": "1", "name": "a", "tailnet_name": "a"},
+                          {"id": "2", "name": "b", "tailnet_name": "b"}],
+                "relay": {"address": "100.64.0.1:7777", "lan_address": "192.168.1.2"}}"#,
+        )
+        .unwrap();
+        let s = load_settings(path.clone()).unwrap();
+        assert_eq!(s.lans.len(), 1);
+        assert_eq!(s.lans[0].name, "Home");
+        assert_eq!(s.lans[0].relay, Some(relay()));
+        assert!(s.hosts.iter().all(|h| h.lan == s.lans[0].id));
+        save_settings(path.clone(), s.clone()).unwrap();
+        assert_eq!(load_settings(path).unwrap(), s);
+    }
+
+    #[test]
+    fn with_several_lans_a_host_must_say_which() {
+        let dir = TestDir::new();
+        let path = dir.path("s.json");
+        std::fs::write(
+            &path,
+            r#"{"hosts": [{"id": "1", "name": "laptop", "tailnet_name": "laptop"}],
+                "lans": [{"id": "a", "name": "Home"}, {"id": "b", "name": "Office"}]}"#,
+        )
+        .unwrap();
+        let e = load_settings(path).unwrap_err().to_string();
+        assert!(e.contains("laptop: choose the LAN"), "{e}");
+    }
+
+    #[test]
+    fn removes_only_a_lan_that_is_not_needed() {
+        let error = |s, id: &str| remove_lan(s, id.into()).unwrap_err().to_string();
+        assert!(error(two_hosts(), "a").contains("laptop"));
+        let mut unnamed = two_hosts();
+        unnamed.hosts[1].name.clear();
+        assert!(error(unnamed, "b").contains("New host"));
+        let mut s = two_hosts();
+        s.hosts[1].lan = "a".into();
+        let mut left = remove_lan(s, "b".into()).unwrap();
+        assert_eq!(left.lans.len(), 1);
+        left.hosts.clear();
+        assert!(error(left, "a").contains("at least one"));
     }
 
     #[test]
@@ -265,7 +419,7 @@ mod tests {
         let path = dir.path("s.json");
         save_settings(path.clone(), two_hosts()).unwrap();
         type Change = fn(&mut AppSettings);
-        let cases: [(&str, Change); 12] = [
+        let cases: [(&str, Change); 17] = [
             ("agent port", |s| s.hosts[0].agent_port = Some(0)),
             ("name", |s| s.hosts[0].name = " ".into()),
             ("two hosts", |s| s.hosts[1].name = "laptop".into()),
@@ -287,11 +441,16 @@ mod tests {
                 s.hosts[0].project_folders = vec!["~/code/**".into()]
             }),
             ("relay", |s| {
-                s.relay.as_mut().unwrap().address = "100.64.0.1".into()
+                s.lans[0].relay.as_mut().unwrap().address = "100.64.0.1".into()
             }),
             ("relay", |s| {
-                s.relay.as_mut().unwrap().lan_address = Some("x".into())
+                s.lans[0].relay.as_mut().unwrap().lan_address = Some("x".into())
             }),
+            ("at least one LAN", |s| s.lans.clear()),
+            ("LAN needs a name", |s| s.lans[1].name = " ".into()),
+            ("two LANs", |s| s.lans[1].name = "Home".into()),
+            ("id", |s| s.lans[1].id = "a".into()),
+            ("choose the LAN", |s| s.hosts[0].lan = "c".into()),
         ];
         for (expected, change) in cases {
             let mut s = two_hosts();

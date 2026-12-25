@@ -4,7 +4,7 @@ import SwiftUI
 struct SettingsView: View {
     static let windowID = "settings"
     @Environment(AppModel.self) private var model
-    @State private var draft = AppSettings(tailscale: nil, hosts: [], primaryHost: nil, relay: nil)
+    @State private var draft = AppSettings(tailscale: nil, hosts: [], primaryHost: nil, lans: [])
     @State private var saveError: String?
     @State private var tab = SettingsTab.hosts
     /// The host that a host page asked for, until the Hosts tab has selected it.
@@ -25,9 +25,9 @@ struct SettingsView: View {
                 HostsTab(draft: $draft, askedHost: $askedHost)
                     .tabItem { Label("Hosts", systemImage: "desktopcomputer") }
                     .tag(SettingsTab.hosts)
-                RelayTab(draft: $draft)
-                    .tabItem { Label("Relay", systemImage: "antenna.radiowaves.left.and.right") }
-                    .tag(SettingsTab.relay)
+                LansTab(draft: $draft)
+                    .tabItem { Label("LANs", systemImage: "network") }
+                    .tag(SettingsTab.lans)
                 KeyTab(key: model.publicKey)
                     .tabItem { Label("SSH Key", systemImage: "key") }
                     .tag(SettingsTab.key)
@@ -97,60 +97,37 @@ struct SettingsView: View {
 }
 
 private enum SettingsTab: Hashable {
-    case hosts, relay, key, general
+    case hosts, lans, key, general
 }
 
-private struct HostsTab: View {
-    @Binding var draft: AppSettings
-    @Binding var askedHost: String?
-    @Environment(AppModel.self) private var model
-    @State private var selection: String?
+/// The usual control of a Mac: a framed list, with its add and remove buttons joined below it.
+private struct SideList<Rows: View>: View {
+    /// What one row is, for the buttons.
+    let noun: String
+    @Binding var selection: String?
+    let add: () -> Void
+    let remove: () -> Void
+    @ViewBuilder let rows: Rows
 
     var body: some View {
-        HStack(spacing: 0) {
-            // The usual control of a Mac: a framed list, with its add and remove buttons joined below it.
-            VStack(spacing: 0) {
-                List(draft.hosts, id: \.id, selection: $selection) { host in
-                    // The state of the saved host: a new one has none yet.
-                    Label {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(host.name.isEmpty ? "New host" : host.name)
-                            if !host.tailnetName.isEmpty {
-                                Text(host.tailnetName).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    } icon: {
-                        Image(systemName: model.statuses[host.id].symbol)
-                    }
-                }
+        VStack(spacing: 0) {
+            List(selection: $selection) { rows }
                 .listStyle(.plain)
+            Divider()
+            HStack(spacing: 0) {
+                barButton("Add \(noun)", symbol: "plus", action: add)
                 Divider()
-                HStack(spacing: 0) {
-                    barButton("Add host", symbol: "plus", action: add)
-                    Divider()
-                    barButton("Remove host", symbol: "minus", action: remove)
-                        .disabled(selection == nil)
-                    Divider()
-                    Spacer()
-                }
-                .frame(height: 22)
+                barButton("Remove \(noun)", symbol: "minus", action: remove)
+                    .disabled(selection == nil)
+                Divider()
+                Spacer()
             }
-            .background(Color(nsColor: .controlBackgroundColor))
-            .overlay(Rectangle().strokeBorder(Color(nsColor: .separatorColor)))
-            .padding(12)
-            .frame(width: 214)
-            if let host = draft.hosts.first(where: { $0.id == selection }) {
-                HostForm(host: binding(to: host), tailscale: draft.tailscale).id(host.id)
-            } else {
-                ContentUnavailableView("Select or add a host", systemImage: "desktopcomputer")
-            }
+            .frame(height: 22)
         }
-        .onAppear { selection = askedHost ?? selection ?? draft.hosts.first?.id }
-        .onChange(of: askedHost, initial: true) { _, id in
-            guard let id else { return }
-            selection = id
-            askedHost = nil
-        }
+        .background(Color(nsColor: .controlBackgroundColor))
+        .overlay(Rectangle().strokeBorder(Color(nsColor: .separatorColor)))
+        .padding(12)
+        .frame(width: 214)
     }
 
     private func barButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
@@ -164,6 +141,44 @@ private struct HostsTab: View {
         .help(title)
         .accessibilityLabel(title)
     }
+}
+
+private struct HostsTab: View {
+    @Binding var draft: AppSettings
+    @Binding var askedHost: String?
+    @Environment(AppModel.self) private var model
+    @State private var selection: String?
+
+    var body: some View {
+        HStack(spacing: 0) {
+            SideList(noun: "host", selection: $selection, add: add, remove: remove) {
+                ForEach(draft.hosts, id: \.id) { host in
+                    // The state of the saved host: a new one has none yet.
+                    Label {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(host.name.isEmpty ? "New host" : host.name)
+                            if !host.tailnetName.isEmpty {
+                                Text(host.tailnetName).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    } icon: {
+                        Image(systemName: model.statuses[host.id].symbol)
+                    }
+                }
+            }
+            if let host = draft.hosts.first(where: { $0.id == selection }) {
+                HostForm(host: binding(to: host), lans: draft.lans, tailscale: draft.tailscale).id(host.id)
+            } else {
+                ContentUnavailableView("Select or add a host", systemImage: "desktopcomputer")
+            }
+        }
+        .onAppear { selection = askedHost ?? selection ?? draft.hosts.first?.id }
+        .onChange(of: askedHost, initial: true) { _, id in
+            guard let id else { return }
+            selection = id
+            askedHost = nil
+        }
+    }
 
     /// Looks the host up by id: an index would crash when a host is removed.
     private func binding(to host: HostSettings) -> Binding<HostSettings> {
@@ -176,8 +191,8 @@ private struct HostsTab: View {
 
     private func add() {
         let host = HostSettings(
-            id: UUID().uuidString, name: "", tailnetName: "", lanAddress: nil, macAddress: nil,
-            sshName: nil, outsideAddress: nil, isMac: false)
+            id: UUID().uuidString, name: "", lan: draft.lans.first?.id ?? "", tailnetName: "", lanAddress: nil,
+            macAddress: nil, sshName: nil, outsideAddress: nil, isMac: false)
         draft.hosts.append(host)
         selection = host.id
     }
@@ -191,6 +206,7 @@ private struct HostsTab: View {
 
 private struct HostForm: View {
     @Binding var host: HostSettings
+    let lans: [LanSettings]
     let tailscale: String?
 
     var body: some View {
@@ -198,6 +214,11 @@ private struct HostForm: View {
             Section {
                 TextField("Name", text: $host.name, prompt: Text("As in the relay's config"))
                 Toggle("This host is a Mac", isOn: $host.isMac)
+                if lans.count > 1 {
+                    Picker("LAN", selection: $host.lan) {
+                        ForEach(lans, id: \.id) { Text($0.shownName).tag($0.id) }
+                    }
+                }
             } header: {
                 SettingsHeader(title: "Host", symbol: "desktopcomputer")
             } footer: {
@@ -349,17 +370,91 @@ private struct ProjectFoldersSection: View {
     }
 }
 
-private struct RelayTab: View {
+private extension LanSettings {
+    var shownName: String { name.isEmpty ? "New LAN" : name }
+}
+
+/// Only the relay while there is one LAN: most users never need to know about LANs.
+private struct LansTab: View {
     @Binding var draft: AppSettings
+    @State private var selection: String?
+    @State private var removeError: String?
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if draft.lans.count > 1 {
+                SideList(noun: "LAN", selection: $selection, add: add, remove: remove) {
+                    ForEach(draft.lans, id: \.id) { lan in
+                        Label(lan.shownName, systemImage: "network")
+                    }
+                }
+                if let lan = draft.lans.first(where: { $0.id == selection }) {
+                    LanForm(lan: binding(to: lan), tailscale: draft.tailscale, addLan: nil).id(lan.id)
+                } else {
+                    ContentUnavailableView("Select or add a LAN", systemImage: "network")
+                }
+            } else if let lan = draft.lans.first {
+                LanForm(lan: binding(to: lan), tailscale: draft.tailscale, addLan: add).id(lan.id)
+            } else {
+                // Only if the settings file cannot be read.
+                ContentUnavailableView("No LANs", systemImage: "network")
+            }
+        }
+        .onAppear { selection = selection ?? draft.lans.first?.id }
+        .alert("This LAN cannot be removed", isPresented: Binding { removeError != nil } set: { if !$0 { removeError = nil } }) {
+            Button("OK") {}
+        } message: {
+            Text(removeError ?? "")
+        }
+    }
+
+    /// Looks the LAN up by id: an index would crash when a LAN is removed.
+    private func binding(to lan: LanSettings) -> Binding<LanSettings> {
+        Binding {
+            draft.lans.first { $0.id == lan.id } ?? lan
+        } set: { new in
+            if let i = draft.lans.firstIndex(where: { $0.id == lan.id }) { draft.lans[i] = new }
+        }
+    }
+
+    private func add() {
+        let lan = LanSettings(id: UUID().uuidString, name: "", relay: nil)
+        draft.lans.append(lan)
+        selection = lan.id
+    }
+
+    private func remove() {
+        guard let id = selection else { return }
+        do {
+            draft = try removeLan(settings: draft, id: id)
+            selection = draft.lans.first?.id
+        } catch {
+            removeError = message(of: error)
+        }
+    }
+}
+
+private struct LanForm: View {
+    @Binding var lan: LanSettings
+    let tailscale: String?
+    /// Nil = there are several LANs, so this one shows its name, and the list has the button.
+    let addLan: (() -> Void)?
 
     var body: some View {
         Form {
+            if addLan == nil {
+                Section {
+                    TextField("Name", text: $lan.name, prompt: Text("Office"))
+                } header: {
+                    SettingsHeader(title: "LAN", symbol: "network")
+                }
+            }
             Section {
                 TextField("Address", text: address, prompt: Text("100.64.0.1:7777"))
                 TextField("LAN address", text: optional(lanAddress), prompt: Text("192.168.1.2"))
-                    .disabled(draft.relay == nil)
-                if let relay = draft.relay {
-                    TestButton(title: "Relay") { [tailscale = draft.tailscale] in
+                    .disabled(lan.relay == nil)
+                if let relay = lan.relay {
+                    TestButton(title: "Relay") { [tailscale] in
                         try describe(checkRelay(tailscale: tailscale, relay: relay))
                     }
                     .id(relay)
@@ -367,7 +462,16 @@ private struct RelayTab: View {
             } header: {
                 SettingsHeader(title: "Relay", symbol: "antenna.radiowaves.left.and.right")
             } footer: {
-                Text("Leave the address empty if you have no relay.")
+                Text("Leave the address empty if this LAN has no relay.")
+            }
+            if let addLan {
+                Section {
+                    LabeledContent("Hosts on another LAN") {
+                        Button("Add LAN", systemImage: "plus", action: addLan)
+                    }
+                } footer: {
+                    Text("A wake packet stays inside one LAN, so each LAN needs its own relay.")
+                }
             }
         }
         .formStyle(.grouped)
@@ -376,16 +480,16 @@ private struct RelayTab: View {
     /// An empty address means no relay.
     private var address: Binding<String> {
         trimmed(Binding {
-            draft.relay?.address ?? ""
+            lan.relay?.address ?? ""
         } set: { new in
-            var relay = draft.relay ?? RelaySettings(address: "", lanAddress: nil)
+            var relay = lan.relay ?? RelaySettings(address: "", lanAddress: nil)
             relay.address = new
-            draft.relay = relay.address.isEmpty ? nil : relay
+            lan.relay = relay.address.isEmpty ? nil : relay
         })
     }
 
     private var lanAddress: Binding<String?> {
-        Binding { draft.relay?.lanAddress } set: { draft.relay?.lanAddress = $0 }
+        Binding { lan.relay?.lanAddress } set: { lan.relay?.lanAddress = $0 }
     }
 }
 

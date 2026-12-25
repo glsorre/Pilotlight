@@ -5,11 +5,11 @@ Pilotlight tells a developer on a Mac how their more powerful home machines can 
 ## Language
 
 **Host**:
-A home machine the developer codes against, running Linux or macOS. There can be several, all on the same home LAN.
+A home machine the developer codes against, running Linux or macOS. There can be several, each on one home LAN.
 _Avoid_: Target, server, remote
 
 **Relay**:
-The always-on device on the home LAN that sends the wake packet when the Mac is away.
+The always-on device on a home LAN that sends the wake packet to the hosts of that LAN when the Mac is not on it. Each home LAN has at most one.
 _Avoid_: Pi, proxy, gateway
 
 **Host agent**:
@@ -21,11 +21,11 @@ An AI coding tool running on a host, such as Claude Code or Codex.
 _Avoid_: Agent (alone)
 
 **Home LAN**:
-The one local network that all hosts and the relay belong to. The Mac is on it when Tailscale reaches any of them directly on the Mac's own network segment, or at its configured LAN address.
+A local network that hosts and their relay belong to. There can be several, each with a name; the app calls them LANs. The Mac is on one when Tailscale reaches a host or the relay of that LAN directly on the Mac's own network segment, or at its configured LAN address.
 _Avoid_: Home network, local network
 
 **Home** / **Away**:
-Whether the Mac is on the home LAN or not.
+Whether the Mac is on any home LAN or not.
 
 **Sleep notice**:
 The message a host agent sends right before its host suspends or hibernates. Power off and reboot send none.
