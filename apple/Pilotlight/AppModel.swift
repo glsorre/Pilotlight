@@ -87,10 +87,10 @@ final class AppModel {
     private(set) var publicKey: Result<String, any Error>?
     /// By host id: why its SSH route could not be saved.
     private(set) var routeErrors: [String: String] = [:]
-    /// By host id: why a pin could not be saved.
-    private(set) var pinErrors: [String: String] = [:]
     /// Id of the host whose settings to show, set by its page before it opens Settings. Settings clears it.
     var settingsHost: String?
+    /// Id of the host that the main window shows next, set by the menu-bar panel. The window clears it.
+    var shownHost: String?
     /// By host id: what quick actions offer, as read. No entry = not read yet, or no SSH route.
     private var readActions: [String: [QuickActionSection]] = [:]
     /// `readActions` without the buttons that Settings turned off.
@@ -261,14 +261,6 @@ final class AppModel {
         sshReads[id]?.next = .distantPast
     }
 
-    /// Pinned items show in the menu-bar panel, newest last.
-    func setPinned(_ pin: PinnedItem, _ isPinned: Bool, on id: String) {
-        pinErrors[id] = change(id) { host in
-            host.pinned.removeAll { $0.section == pin.section && $0.item == pin.item }
-            if isPinned { host.pinned.append(pin) }
-        }
-    }
-
     /// Saves one change to a host right away. Returns why it could not be saved.
     private func change(_ id: String, _ edit: (inout HostSettings) -> Void) -> String? {
         var new = settings
@@ -284,8 +276,12 @@ final class AppModel {
     }
 
     /// What the menu-bar panel shows of the quick actions. Nil = not read yet, or no SSH route.
-    func panelItems(of host: HostSettings) -> [PanelItem]? {
-        quickActions[host.id].map { panelQuickActions(sections: $0, pinned: host.pinned) }
+    func panel(of host: HostSettings) -> HostPanel? {
+        quickActions[host.id].map {
+            quickActionPanel(
+                sections: $0, used: usedItems(on: host.id), terminal: settings.terminalApp, editor: editorChoice
+            )
+        }
     }
 
     /// What the user used on this host, newest first.
@@ -457,7 +453,9 @@ final class AppModel {
                 runQuickAction(sshFolder: Self.sshFolder, host: host, route: route, action: action)
             }
             if let result = try? result.get(), result != .done, result != .started {
-                actionResults[id] = ActionResult(action: action, result: result)
+                let ended = ActionResult(action: action, result: result)
+                if ended.text != nil { closeLogs() }
+                actionResults[id] = ended
             }
             if case .success(.started) = result {
                 follow(action, on: id)
@@ -558,6 +556,9 @@ final class AppModel {
     }
 
     func dismissActionResult(_ id: String) { actionResults[id] = nil }
+
+    /// Only one log is open at a time, across all hosts. Errors stay.
+    func closeLogs() { actionResults = actionResults.filter { $0.value.text == nil } }
 
     func wake(_ host: HostSettings) {
         endWake(host.id)

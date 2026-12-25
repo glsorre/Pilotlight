@@ -8,6 +8,7 @@ mod dev_servers;
 mod notebooks;
 mod open;
 mod overview;
+mod panel;
 pub(crate) mod project_folders;
 mod projects;
 mod tasks;
@@ -19,8 +20,8 @@ use crate::status::Path;
 use crate::CoreError;
 pub use open::{AppChoice, Opening};
 pub use overview::{Overview, OverviewRow, ProjectGroup, ShownItem, UsedItem};
+pub use panel::{HostPanel, PanelRow};
 pub use projects::{ItemFolders, Project};
-use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 const READ_LIMIT: Duration = Duration::from_secs(30);
@@ -46,9 +47,9 @@ pub enum QuickActionContent {
 pub struct QuickActionItem {
     /// Different for each item of a section.
     pub id: String,
-    /// What a pin remembers of it, if not `id`: the same when the item is made again, such as a
+    /// What the app remembers of it, if not `id`: the same when the item is made again, such as a
     /// recreated container. Different for each item of a section. The actions still use `id`.
-    pub pin_key: Option<String>,
+    pub lasting_key: Option<String>,
     /// For the user.
     pub label: String,
     /// For the user, such as "waiting for permission".
@@ -76,6 +77,8 @@ pub struct QuickActionItem {
     pub needs_user: bool,
     /// A task that listens on a port now, so it is a dev server too.
     pub listens: bool,
+    /// What the menu-bar panel shows instead of `group`, for the user.
+    pub panel_detail: Option<String>,
     /// It runs now. The app shows the others after it, and less prominently.
     pub is_active: bool,
     pub actions: Vec<QuickAction>,
@@ -133,38 +136,6 @@ pub enum QuickActionResult {
     Unknown(String),
 }
 
-/// An item that the user pinned to the menu-bar panel, with all its actions. Kept in the host's
-/// settings.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, uniffi::Record)]
-pub struct PinnedItem {
-    /// Title of the plugin it belongs to.
-    pub section: String,
-    /// What the plugin remembers of its item, from `pin_of`. Mostly its `id`.
-    pub item: String,
-    /// `label` of its item when it was pinned: the panel shows it while the item is not there.
-    pub label: String,
-}
-
-/// One row of the menu-bar panel, and of the overview in the main window.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
-pub struct PanelItem {
-    /// What would pin it, or unpin it.
-    pub pin: PinnedItem,
-    pub is_pinned: bool,
-    /// It waits for the user, or the user waits for it. These come first.
-    pub matters_now: bool,
-    pub content: PanelContent,
-}
-
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
-// UniFFI has no Box, and there are only a few rows.
-#[allow(clippy::large_enum_variant)]
-pub enum PanelContent {
-    Item(QuickActionItem),
-    /// A pinned item that is not there now. The reason, written for the user.
-    Missing(String),
-}
-
 /// One area of quick actions. Its scripts are for `sh`. They come from the code: what a host reported
 /// is checked before it goes into a script.
 trait Plugin: Sync {
@@ -211,11 +182,6 @@ trait Plugin: Sync {
         _: (&str, &HostSettings, SshRoute),
     ) -> Result<Opening, String> {
         Err("This is not a quick action.".into())
-    }
-    /// The menu-bar panel shows it without a pin: it waits for the user, or it runs and the user waits
-    /// for it, such as a build.
-    fn matters_now(&self, _: &QuickActionItem) -> bool {
-        false
     }
 }
 
@@ -298,82 +264,6 @@ pub fn quick_action_route(host: HostSettings, path: Option<Path>) -> Option<SshR
         Path::Unreachable | Path::Asleep { .. } => None,
         _ => active_ssh_route(host, path),
     }
-}
-
-/// What pins `item` of the section with this title.
-#[uniffi::export]
-pub fn pin_of(section: String, item: QuickActionItem) -> PinnedItem {
-    PinnedItem {
-        item: item.pin_key.unwrap_or(item.id),
-        label: item.label,
-        section,
-    }
-}
-
-impl PinnedItem {
-    fn is_same(&self, other: &PinnedItem) -> bool {
-        self.section == other.section && self.item == other.item
-    }
-}
-
-/// What the menu-bar panel shows of `sections`: first what matters now, then the pins in their
-/// order. The overview in the main window shows the same, its other tabs show everything.
-#[uniffi::export]
-pub fn panel_quick_actions(
-    sections: Vec<QuickActionSection>,
-    pinned: Vec<PinnedItem>,
-) -> Vec<PanelItem> {
-    // Each item with its pin.
-    let mut all = Vec::new();
-    for section in &sections {
-        if let QuickActionContent::Items(items) = &section.content {
-            let pins = items
-                .iter()
-                .map(|i| (pin_of(section.title.clone(), i.clone()), i));
-            all.extend(pins);
-        }
-    }
-    let matters_now = |(pin, item): &(PinnedItem, &QuickActionItem)| {
-        let plugin = PLUGINS.iter().find(|p| p.title() == pin.section);
-        plugin.is_some_and(|p| p.matters_now(item))
-    };
-    let mut rows: Vec<_> = all
-        .iter()
-        .filter(|found| matters_now(found))
-        .map(|(pin, item)| PanelItem {
-            is_pinned: pinned.iter().any(|p| p.is_same(pin)),
-            pin: pin.clone(),
-            matters_now: true,
-            content: PanelContent::Item((*item).clone()),
-        })
-        .collect();
-    for pin in pinned {
-        if rows.iter().any(|r| r.pin.is_same(&pin)) {
-            continue;
-        }
-        // Several can share a pin, such as an old and a new dev container of one folder: the one that
-        // runs, else the first.
-        let mut same = all.iter().filter(|(p, _)| p.is_same(&pin));
-        let found = same
-            .clone()
-            .find(|(_, i)| i.is_active)
-            .or_else(|| same.next());
-        let section = sections.iter().find(|s| s.title == pin.section);
-        let content = match (found, section.map(|s| &s.content)) {
-            (Some((_, item)), _) => PanelContent::Item((*item).clone()),
-            (None, Some(QuickActionContent::Unavailable(why))) => {
-                PanelContent::Missing(format!("Not available: {why}"))
-            }
-            (None, _) => PanelContent::Missing("Not on the host now".into()),
-        };
-        rows.push(PanelItem {
-            pin,
-            is_pinned: true,
-            matters_now: false,
-            content,
-        });
-    }
-    rows
 }
 
 fn read_list(
@@ -521,151 +411,6 @@ mod tests {
         let lost = result(Script::Lost("Gone.".into()));
         let text = "Result unknown. Gone.";
         assert_eq!(lost, QuickActionResult::Unknown(text.into()));
-    }
-
-    fn item(id: &str, tone: QuickActionTone, is_active: bool) -> QuickActionItem {
-        QuickActionItem {
-            id: id.into(),
-            pin_key: None,
-            label: format!("{id} label"),
-            state: String::new(),
-            tone,
-            detail: String::new(),
-            command: None,
-            group: None,
-            place: None,
-            inside_of: None,
-            folders: ItemFolders::NONE,
-            project: None,
-            kind: None,
-            needs_user: false,
-            listens: false,
-            is_active,
-            actions: vec![],
-        }
-    }
-
-    fn section(title: &str, items: Vec<QuickActionItem>) -> QuickActionSection {
-        QuickActionSection {
-            title: title.into(),
-            content: QuickActionContent::Items(items),
-        }
-    }
-
-    /// Section, item and whether it is pinned, for each row of the panel.
-    fn panel(
-        sections: &[QuickActionSection],
-        pinned: &[PinnedItem],
-    ) -> Vec<(String, String, bool)> {
-        let rows = panel_quick_actions(sections.to_vec(), pinned.to_vec());
-        let row = |p: PanelItem| (p.pin.section, p.pin.item, p.is_pinned);
-        rows.into_iter().map(row).collect()
-    }
-
-    fn row(section: &str, item: &str, is_pinned: bool) -> (String, String, bool) {
-        (section.into(), item.into(), is_pinned)
-    }
-
-    #[test]
-    fn the_panel_shows_waiting_agents_and_running_tasks() {
-        use QuickActionTone::{Quiet, Waiting, Working};
-        let sections = [
-            section("Containers", vec![item("web", Working, true)]),
-            section(
-                "Coding agent sessions",
-                vec![item("busy", Working, true), item("asks", Waiting, true)],
-            ),
-            section(
-                "Tasks",
-                vec![item("build", Working, true), item("test", Quiet, false)],
-            ),
-            section("Notebooks", vec![item("lab", Working, true)]),
-        ];
-        let expected = [
-            row("Coding agent sessions", "asks", false),
-            row("Tasks", "build", false),
-        ];
-        assert_eq!(panel(&sections, &[]), expected);
-    }
-
-    #[test]
-    fn the_panel_finds_a_pin_by_its_key_not_by_the_id() {
-        let made = |id: &str| QuickActionItem {
-            pin_key: Some("Docker/db".into()),
-            ..item(id, QuickActionTone::Quiet, false)
-        };
-        let pin = pin_of("Containers".into(), made("Docker/1"));
-        assert_eq!(pin.item, "Docker/db");
-        let sections = [section("Containers", vec![made("Docker/2")])];
-        let rows = panel_quick_actions(sections.to_vec(), vec![pin]);
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].content, PanelContent::Item(made("Docker/2")));
-        // Of two items with the same key, such as an old and a new dev container of one folder, the
-        // running one.
-        let running = QuickActionItem {
-            is_active: true,
-            ..made("Docker/4")
-        };
-        let sections = [section(
-            "Containers",
-            vec![made("Docker/2"), running.clone()],
-        )];
-        let rows = panel_quick_actions(
-            sections.to_vec(),
-            vec![pin_of("Containers".into(), running.clone())],
-        );
-        assert_eq!(rows[0].content, PanelContent::Item(running));
-        // Without a key, the id is what the pin remembers.
-        let plain = item("Docker/3", QuickActionTone::Quiet, false);
-        assert_eq!(pin_of("Containers".into(), plain).item, "Docker/3");
-    }
-
-    #[test]
-    fn the_panel_shows_each_pin_once_even_if_its_item_is_gone() {
-        use QuickActionTone::{Quiet, Working};
-        let pin = |section: &str, item: &str| PinnedItem {
-            section: section.into(),
-            item: item.into(),
-            label: format!("{item} label"),
-        };
-        let sections = [
-            section(
-                "Containers",
-                vec![item("db", Quiet, false), item("web", Working, true)],
-            ),
-            section("Tasks", vec![item("build", Working, true)]),
-            QuickActionSection {
-                title: "Notebooks".into(),
-                content: QuickActionContent::Unavailable("no Jupyter".into()),
-            },
-        ];
-        let pins = [
-            pin("Notebooks", "lab"),
-            pin("Containers", "db"),
-            pin("Tasks", "build"),
-            pin("Tasks", "gone"),
-        ];
-        let rows = panel_quick_actions(sections.to_vec(), pins.to_vec());
-        let expected = [
-            row("Tasks", "build", true),
-            row("Notebooks", "lab", true),
-            row("Containers", "db", true),
-            row("Tasks", "gone", true),
-        ];
-        assert_eq!(panel(&sections, &pins), expected);
-        let now: Vec<_> = rows.iter().map(|r| r.matters_now).collect();
-        assert_eq!(now, [true, false, false, false]);
-        let missing: Vec<_> = rows
-            .iter()
-            .filter_map(|r| match &r.content {
-                PanelContent::Missing(why) => Some(why.as_str()),
-                PanelContent::Item(_) => None,
-            })
-            .collect();
-        assert_eq!(
-            missing,
-            ["Not available: no Jupyter", "Not on the host now"]
-        );
     }
 
     #[test]

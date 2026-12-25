@@ -274,7 +274,7 @@ pub(super) fn items(
                 }
                 Err(why) => found.push(QuickActionItem {
                     id: in_item(tool.name, Some(&outer.container)),
-                    pin_key: None,
+                    lasting_key: None,
                     label: format!("{} inside", tool.name),
                     state: format!("not available: {why}"),
                     tone: QuickActionTone::Quiet,
@@ -287,6 +287,7 @@ pub(super) fn items(
                     project: None,
                     kind: None,
                     needs_user: false,
+                    panel_detail: None,
                     listens: false,
                     is_active: false,
                     actions: vec![],
@@ -327,9 +328,9 @@ fn nested(
     host: &str,
 ) -> QuickActionItem {
     item.id = in_item(&item.id, Some(&outer.container));
-    // A recreated outer container keeps the pins too.
-    let outer_key = outer.item.pin_key.as_ref().unwrap_or(&outer.item.id);
-    item.pin_key = Some(format!("{}/{} inside {outer_key}", tool.name, item.label));
+    // The same also if the outer container was made again.
+    let outer_key = outer.item.lasting_key.as_ref().unwrap_or(&outer.item.id);
+    item.lasting_key = Some(format!("{}/{} inside {outer_key}", tool.name, item.label));
     // As the other sections name a dev container.
     let kind = match outer.is_dev {
         true => "dev container",
@@ -468,7 +469,7 @@ mod tests {
         );
         assert!(items.iter().any(|i| i.id == web));
         let key = "Docker/db inside dev container /home/me/code/web";
-        assert_eq!(db.pin_key.as_deref(), Some(key));
+        assert_eq!(db.lasting_key.as_deref(), Some(key));
         let labels: Vec<_> = db.actions.iter().map(|a| a.label.as_str()).collect();
         assert_eq!(labels, ["Stop", "Restart", "Log"]);
         let question = "Stop the container db inside web on laptop?";

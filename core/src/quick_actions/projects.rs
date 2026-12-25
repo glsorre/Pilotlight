@@ -271,7 +271,7 @@ mod tests {
         fn projects(&self, folders: Vec<ItemFolders>) -> Vec<Option<Project>> {
             let item = |folders| QuickActionItem {
                 id: String::new(),
-                pin_key: None,
+                lasting_key: None,
                 label: String::new(),
                 state: String::new(),
                 tone: QuickActionTone::Quiet,
@@ -284,6 +284,7 @@ mod tests {
                 project: None,
                 kind: None,
                 needs_user: false,
+                panel_detail: None,
                 listens: false,
                 is_active: false,
                 actions: vec![],

@@ -211,7 +211,7 @@ impl Plugin for Containers {
             };
             let line = |state: String| QuickActionItem {
                 id: tool.into(),
-                pin_key: None,
+                lasting_key: None,
                 label: tool.into(),
                 state,
                 tone: QuickActionTone::Quiet,
@@ -224,6 +224,7 @@ impl Plugin for Containers {
                 project: None,
                 kind: None,
                 needs_user: false,
+                panel_detail: None,
                 listens: false,
                 is_active: false,
                 actions: vec![],
@@ -442,11 +443,12 @@ fn container(tool: &str, line: &str, host: &str) -> Option<QuickActionItem> {
         project: None,
         kind: Some(ItemKind::Container),
         needs_user: state == "restarting" || is_unhealthy,
+        panel_detail: None,
         listens: false,
         is_active,
         actions,
         // A recreated container keeps its name, not its id. Each tool has its own names.
-        pin_key: Some(format!("{tool}/{name}")),
+        lasting_key: Some(format!("{tool}/{name}")),
         id: item,
     })
 }
@@ -537,7 +539,7 @@ fn mark_dev_containers(items: &mut [QuickActionItem], devs: &[DevContainer], hom
         item.detail = format!("for {folder}, {}", dev.container.tool);
         item.group.get_or_insert(DEV_CONTAINERS.into());
         // Its name is random, and VS Code makes it again for the same folder.
-        item.pin_key = Some(format!("dev container {}", dev.local_folder));
+        item.lasting_key = Some(format!("dev container {}", dev.local_folder));
         // Only as the user that VS Code uses in it.
         if dev.has_unknown_user {
             item.actions.retain(|a| a.label != TERMINAL);
@@ -1254,8 +1256,8 @@ mod tests {
     }
 
     #[test]
-    fn a_pin_finds_a_container_made_again() {
-        let pins = |db: &str, dev: &str, dev_name: &str| {
+    fn a_container_made_again_keeps_its_key() {
+        let keys = |db: &str, dev: &str, dev_name: &str| {
             let output = format!(
                 "home\t/home/me\n\
                  \ntool\tDocker\truns\n\
@@ -1265,13 +1267,14 @@ mod tests {
                  \nend\t0\n"
             );
             let items = Containers.items(&output, "laptop").unwrap();
-            let pin =
-                |i: &QuickActionItem| super::super::pin_of("Containers".into(), i.clone()).item;
-            items.iter().map(pin).collect::<Vec<_>>()
+            items
+                .iter()
+                .filter_map(|i| i.lasting_key.clone())
+                .collect::<Vec<_>>()
         };
-        let before = pins(ID, &ID.replace('0', "f"), "recursing_hugle");
+        let before = keys(ID, &ID.replace('0', "f"), "recursing_hugle");
         // Also the random name of a dev container changes when it is made again.
-        let after = pins(&ID.replace('0', "e"), &ID.replace('0', "d"), "admiring_wu");
+        let after = keys(&ID.replace('0', "e"), &ID.replace('0', "d"), "admiring_wu");
         assert_eq!(before, after);
         assert_eq!(before, ["Docker/db", "dev container /home/me/code/web"]);
     }

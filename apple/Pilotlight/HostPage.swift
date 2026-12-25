@@ -27,6 +27,12 @@ enum HostTab: String, CaseIterable {
         }
     }
 
+    /// Where the page remembers its tab.
+    static let key = "hostTab"
+
+    /// The tab that lists the quick actions with this title.
+    static func of(_ section: String) -> HostTab { allCases.first { $0.lists(section) } ?? .overview }
+
     /// Whether it lists the quick actions with this title. Those that are new to the app are in Projects.
     func lists(_ section: String) -> Bool {
         switch self {
@@ -42,7 +48,7 @@ enum HostTab: String, CaseIterable {
 struct HostPage: View {
     let host: HostSettings
     @Binding var asked: AskedAction?
-    @AppStorage("hostTab") private var chosen = HostTab.overview
+    @AppStorage(HostTab.key) private var chosen = HostTab.overview
     /// Here, so that a visit to another tab does not fold them again.
     @State private var openGroups: Set<String> = []
     @State private var showsInactive = false
