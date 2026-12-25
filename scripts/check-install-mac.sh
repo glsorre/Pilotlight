@@ -48,12 +48,25 @@ cargo build --release --no-default-features --features temperature --bin pilotli
 mkdir -p $T/bin
 cp target/release/pilotlight-host-agent $T/agent
 echo "{\"hosts\": [{\"id\": \"mac\", \"name\": \"mac\", \"tailnet_name\": \"$IP\", \"agent_port\": 7778}]}" > $T/pilotlight.json
+# The client tries only once, and launchd does not wait until the agent listens: so try again.
 answers() {
-  local client
-  target/debug/pilotlight --config $T/pilotlight.json agent mac > $T/out 2>&1 &
-  client=$!
-  until_ok 20 grep -q Hello $T/out || { cat $T/out; fail "the agent does not answer"; }
-  kill $client
+  local client end=$((SECONDS + 20))
+  while [ $SECONDS -lt $end ]; do
+    : > $T/out
+    target/debug/pilotlight --config $T/pilotlight.json agent mac > $T/out 2>&1 &
+    client=$!
+    while [ $SECONDS -lt $end ] && kill -0 $client 2> /dev/null; do
+      if grep -q Hello $T/out; then
+        kill $client || true
+        return
+      fi
+      sleep 0.2
+    done
+    kill $client 2> /dev/null || true
+    sleep 0.2
+  done
+  cat $T/out
+  fail "the agent does not answer"
 }
 # release <version> [broken]: a program with that version. A broken one stops at once.
 release() {
@@ -162,7 +175,8 @@ sudo launchctl bootstrap system /Library/LaunchDaemons/$LABEL.plist
 answers
 
 step "a long log becomes short, and the agent goes on writing to it"
-yes "a line to fill the log" | head -n 60000 | sudo tee -a $LOG > /dev/null
+# Not "yes | head": with pipefail, that fails.
+awk 'BEGIN { for (i = 0; i < 60000; i++) print "a line to fill the log" }' | sudo tee -a $LOG > /dev/null
 sudo sh $INSTALLED scheduled host-agent
 [ "$(wc -c < $LOG)" -lt 100000 ] || fail "the log is still long"
 answers
