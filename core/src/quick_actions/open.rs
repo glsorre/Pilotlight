@@ -236,6 +236,11 @@ fn chosen_editor(choice: &Option<AppChoice>) -> Option<&'static Editor> {
     crate::editors::chosen(choice).map(|kind| kind.unwrap_or(&EDITORS[0]))
 }
 
+/// Whether anything of a dev container opens on the Mac with these choices.
+pub(super) fn opens_any(terminal: &Option<AppChoice>, editor: &Option<AppChoice>) -> bool {
+    *terminal != Some(AppChoice::Off) || chosen_editor(editor).is_some()
+}
+
 /// `sections` without the actions that the user turned off, and with only the chosen editor.
 #[uniffi::export]
 pub fn shown_quick_actions(
@@ -453,7 +458,7 @@ mod tests {
         };
         let item = QuickActionItem {
             id: "Docker/1".into(),
-            pin_key: None,
+            lasting_key: None,
             label: "web".into(),
             state: String::new(),
             tone: QuickActionTone::Working,
@@ -466,6 +471,7 @@ mod tests {
             project: None,
             kind: None,
             needs_user: false,
+            panel_detail: None,
             listens: false,
             is_active: true,
             actions: ["Stop", "Terminal", "Open in VS Code", "Open in Cursor"]

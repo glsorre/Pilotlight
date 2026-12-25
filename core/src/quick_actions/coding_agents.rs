@@ -9,8 +9,8 @@ mod opencode;
 
 use super::containers::{self, in_item, in_place, place_of, Container, DevContainer, ANSWER};
 use super::{
-    find_program, ItemFolders, ItemKind, Plugin, QuickAction, QuickActionItem, QuickActionResult,
-    QuickActionTone, ACCOUNT, NOT_FOUND,
+    find_program, project_folders, ItemFolders, ItemKind, Plugin, QuickAction, QuickActionItem,
+    QuickActionResult, QuickActionTone, ACCOUNT, NOT_FOUND,
 };
 use crate::settings::HostSettings;
 use crate::vitals::{duration, problem};
@@ -104,11 +104,11 @@ impl Plugin for CodingAgents {
         "Coding agent sessions"
     }
 
-    /// The time of the host's clock and its dev containers, then one block for each coding agent on
+    /// The time of the host's clock, its home folder and its dev containers, then one block for each coding agent on
     /// the host.
     fn list(&self, _: &HostSettings) -> Result<String, String> {
         Ok(format!(
-            r#"printf 'now\t%s\ncontainers\n' "$(date +%s)"
+            r#"printf 'now\t%s\nhome\t%s\ncontainers\n' "$(date +%s)" "$HOME"
 (
 {containers}
 ) | LC_ALL=C sed 's/^/ /'
@@ -130,6 +130,7 @@ impl Plugin for CodingAgents {
     fn items(&self, output: &str, host: &str) -> Result<Vec<QuickActionItem>, String> {
         let now = output.lines().find_map(|l| l.strip_prefix("now\t"));
         let now = now.and_then(|n| n.parse().ok());
+        let home = output.lines().find_map(|l| l.strip_prefix("home\t"));
         let mut items = Vec::new();
         let devs = dev_containers_of(output);
         for (place, output) in places(output) {
@@ -139,7 +140,7 @@ impl Plugin for CodingAgents {
                     continue;
                 };
                 let line = |state: String| QuickActionItem {
-                    pin_key: None,
+                    lasting_key: None,
                     id: name.into(),
                     label: name.into(),
                     state,
@@ -153,6 +154,7 @@ impl Plugin for CodingAgents {
                     project: None,
                     kind: None,
                     needs_user: false,
+                    panel_detail: None,
                     listens: false,
                     is_active: false,
                     actions: vec![],
@@ -165,6 +167,10 @@ impl Plugin for CodingAgents {
                             let mut rows = rows(name, s, place, now, host);
                             for row in &mut rows {
                                 row.folders = folders_of(s, place, &devs);
+                                let folder = plain(&s.folder);
+                                let folder =
+                                    project_folders::short(&folder, home.unwrap_or_default());
+                                row.panel_detail = Some(format!("{name} · {folder}"));
                             }
                             rows
                         };
@@ -191,7 +197,7 @@ impl Plugin for CodingAgents {
                 (false, None) => "it did not answer".into(),
             };
             items.push(QuickActionItem {
-                pin_key: None,
+                lasting_key: None,
                 id: in_item("dev container", Some(&dev.container)),
                 label: format!("Dev container {}", plain(&dev.name)),
                 state: format!("not available: {why}"),
@@ -205,6 +211,7 @@ impl Plugin for CodingAgents {
                 project: None,
                 kind: None,
                 needs_user: false,
+                panel_detail: None,
                 listens: false,
                 is_active: false,
                 actions: vec![],
@@ -278,10 +285,6 @@ impl Plugin for CodingAgents {
             }
             false => QuickActionResult::Failed(problem(output, ACCOUNT)),
         }
-    }
-
-    fn matters_now(&self, item: &QuickActionItem) -> bool {
-        item.tone == QuickActionTone::Waiting
     }
 }
 
@@ -501,7 +504,7 @@ fn item(
     };
     let can_stop = session.can_stop && is_id(&session.id);
     QuickActionItem {
-        pin_key: None,
+        lasting_key: None,
         label: name.clone(),
         state: session.state.clone(),
         tone: tone(&session.state),
@@ -514,6 +517,7 @@ fn item(
         project: None,
         kind: Some(ItemKind::CodingAgent),
         needs_user: tone(&session.state) == QuickActionTone::Waiting,
+        panel_detail: None,
         listens: false,
         is_active: session.is_active,
         actions: can_stop.then(stop).into_iter().collect(),
@@ -784,6 +788,31 @@ mod tests {
     }
 
     #[test]
+    fn the_panel_says_which_agent_waits_and_where() {
+        let session = |cwd: &str| {
+            format!(
+                r#"[{{"cwd":"{cwd}","kind":"interactive","startedAt":1000,"pid":1,"sessionId":"aaaa-1","status":"waiting"}}]"#
+            )
+        };
+        let output = format!(
+            "now\t1\nhome\t/home/me\n\nagent\tClaude Code\n{}\nend\t0\n\
+             \nin dev container\tDocker/{ID}/\tweb\n\nagent\tClaude Code\n{}\nend\t0\n",
+            session("/home/me/app"),
+            session("/workspaces/web")
+        );
+        let items = CodingAgents.items(&output, "laptop").unwrap();
+        let details: Vec<_> = items
+            .iter()
+            .filter_map(|i| i.panel_detail.as_deref())
+            .collect();
+        assert_eq!(
+            details,
+            ["Claude Code · ~/app", "Claude Code · /workspaces/web"]
+        );
+        assert!(items.iter().all(|i| i.needs_user));
+    }
+
+    #[test]
     fn looks_only_into_running_dev_containers() {
         let container = |id: &str, running: bool| {
             format!(" dev container\t{id}\t{running}\t/web\t/home/me/web\n metadata\t\"\"\n")
@@ -886,7 +915,7 @@ mod tests {
             .map(|(l, s, d, c, a)| (*l, *s, d.as_str(), *c, a.clone()))
             .collect();
         assert_eq!(found, expected);
-        assert!(items[..2].iter().all(|i| CodingAgents.matters_now(i)));
+        assert!(items[..2].iter().all(|i| i.needs_user));
         let approve = &items[0].actions[0];
         assert!(approve
             .question

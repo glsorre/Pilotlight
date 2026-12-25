@@ -2,9 +2,7 @@
 //! only draws it.
 
 use super::containers::DEV_CONTAINERS;
-use super::{
-    pin_of, ItemKind, QuickActionContent, QuickActionItem, QuickActionSection, QuickActionTone,
-};
+use super::{ItemKind, QuickActionContent, QuickActionItem, QuickActionSection, QuickActionTone};
 use std::collections::BTreeSet;
 
 /// An item that the user used through Pilotlight. The app keeps a list of them, newest first.
@@ -73,7 +71,7 @@ pub(super) fn all_items(sections: &[QuickActionSection]) -> Vec<Found<'_>> {
 pub fn used_item(section: String, item: QuickActionItem) -> UsedItem {
     let project = item.project.as_ref().map(|p| p.folder.clone());
     UsedItem {
-        item: pin_of(section.clone(), item).item,
+        item: item.lasting_key.unwrap_or(item.id),
         section,
         project,
     }
@@ -81,7 +79,7 @@ pub fn used_item(section: String, item: QuickActionItem) -> UsedItem {
 
 impl UsedItem {
     pub(super) fn is(&self, (section, item): Found) -> bool {
-        self.section == section && self.item == *item.pin_key.as_ref().unwrap_or(&item.id)
+        self.section == section && self.item == *item.lasting_key.as_ref().unwrap_or(&item.id)
     }
 }
 
@@ -178,7 +176,7 @@ fn rows(project: Option<&str>, own: &[Found], used: &[UsedItem]) -> Vec<Overview
         .filter(|(_, i)| i.kind == Some(ItemKind::DevContainer));
     let devs: Vec<_> = devs.copied().collect();
     for (at, dev) in devs.iter().enumerate() {
-        let is_same = |other: &&Found| other.1.pin_key == dev.1.pin_key;
+        let is_same = |other: &&Found| other.1.lasting_key == dev.1.lasting_key;
         let is_stale = !dev.1.is_active
             && (devs.iter().filter(is_same).any(|d| d.1.is_active)
                 || devs[..at].iter().any(|d| is_same(&d)));
@@ -189,7 +187,7 @@ fn rows(project: Option<&str>, own: &[Found], used: &[UsedItem]) -> Vec<Overview
 
     let mut running: Vec<_> = own
         .iter()
-        .filter(|i| i.1.is_active && is_new(&rows, **i))
+        .filter(|i| i.1.is_active && (is_new(&rows, **i) || stack_of(i.1).is_some()))
         .collect();
     running.sort_by_key(|(_, i)| match i.kind {
         Some(ItemKind::Task) if !i.listens => 0,
@@ -207,9 +205,10 @@ fn rows(project: Option<&str>, own: &[Found], used: &[UsedItem]) -> Vec<Overview
             all.push(OverviewRow::Item(shown(*item)));
             continue;
         };
-        if !stacks.contains(&stack) {
+        let items = own.iter().filter(|(_, i)| stack_of(i) == Some(stack));
+        let hides_some = items.clone().any(|i| is_new(&rows, *i));
+        if hides_some && !stacks.contains(&stack) {
             stacks.push(stack);
-            let items = own.iter().filter(|(_, i)| stack_of(i) == Some(stack));
             let in_stack = |i: &Found| {
                 let mut shown = shown(*i);
                 shown.item.group = None;
@@ -290,7 +289,7 @@ pub(super) mod tests {
         });
         QuickActionItem {
             id: id.into(),
-            pin_key: None,
+            lasting_key: None,
             label: id.into(),
             state: String::new(),
             tone: QuickActionTone::Quiet,
@@ -303,6 +302,7 @@ pub(super) mod tests {
             project,
             kind: Some(kind),
             needs_user: false,
+            panel_detail: None,
             listens: false,
             is_active,
             actions: vec![],
@@ -404,6 +404,17 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_stack_has_its_line_unless_all_its_containers_have_a_row() {
+        let mut items = vec![
+            in_group("web", item(DevContainer, "app dev", true)),
+            needs(in_group("web", item(Container, "app db", true))),
+        ];
+        assert_eq!(look(&sections(items.clone()), &[], &[]), ["app: db, dev"]);
+        items.push(in_group("web", item(Container, "app redis", false)));
+        assert_eq!(look(&sections(items), &[], &[]), ["app: db, dev, web 2/3"]);
+    }
+
+    #[test]
     fn projects_that_run_or_were_used_last_show_and_those_that_need_the_user_come_first() {
         let mut items: Vec<_> = ["p1", "p2", "p3", "p4", "p5"]
             .map(|p| item(Task, &format!("{p} t-{p}"), false))
@@ -448,7 +459,7 @@ pub(super) mod tests {
     #[test]
     fn a_dev_container_made_again_shows_once() {
         let made = |id: &str, is_active| QuickActionItem {
-            pin_key: Some("dev container /home/me/app".into()),
+            lasting_key: Some("dev container /home/me/app".into()),
             ..item(DevContainer, &format!("app {id}"), is_active)
         };
         let all = sections(vec![made("old", false), made("new", true)]);

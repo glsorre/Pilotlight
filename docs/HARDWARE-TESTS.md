@@ -664,7 +664,6 @@ All cases work, reported by Giuseppe (21 December 2026).
 | Watcher | stop a server that `nodemon` runs | the server ends or, if the port is used again, a message names the port | works, reported by Giuseppe (21 December 2026) |
 | Task | run a dev server from "Tasks" | its row there says "on port …", and "Dev servers" does not have it | works, reported by Giuseppe (21 December 2026) |
 | Notebook | run Jupyter in a project | only under "Notebooks", also with an open notebook | works, reported by Giuseppe (21 December 2026) |
-| Pin | pin a server, stop it, start it again on the same port | "Not on the host now", then the row again | works, reported by Giuseppe (21 December 2026) |
 
 A Mac as the host is not tested, see issue #19.
 
@@ -694,13 +693,36 @@ On the Mac, in the main window. The layout was written without a Mac.
 |---|---|---|---|
 | Tabs | click each tab, then ⌘1 to ⌘5 | Overview, Containers, Agents, Projects and Vitals. The number is how many run. After a restart of the app, the last tab opens | not tested |
 | Marks | an unhealthy container, and a coding agent that waits | red on Containers, orange on Agents | not tested |
-| Buttons | look at the rows of each tab | Start, Stop or Run with a label, Log and Terminal as icons in one column, the others and Pin behind "…". A pinned item has a small pin after its name | not tested |
+| Buttons | look at the rows of each tab | Start, Stop or Run with a label, Log and Terminal as icons in one column, the others behind "…" | not tested |
 | Groups | unfold a stack, go to another tab and back | it is still unfolded | not tested |
 | Vitals | click the vitals on Overview | the Vitals tab opens, with all values of `pilotlight agent <host>` | not tested |
 | Almost full | a host with a disk at 90 % or more | orange on Overview too | not tested |
 | Small window | the smallest size of the window, in light and dark | the tabs lose their symbols, the vitals are below the quick actions, and no text is cut off or overlaps | not tested |
 | No SSH | a host without an SSH address in Settings | no tabs: the state and the vitals | not tested |
 | VoiceOver | move through the page | each tab says its name, what runs and whether it is selected; each button names its item | not tested |
+
+## The menu-bar panel: what needs you, and "Continue"
+
+On the Mac, with a Linux host. #102, step 3. The layout was written without a Mac.
+
+| Case | How | Expected | Result |
+|---|---|---|---|
+| A coding agent waits | let one wait on the host, and one in a dev container | a row for each at the top, with the agent, its folder and its dev container | not tested |
+| Permission | a request of opencode | Approve and Deny. Approve asks first, below the row | not tested |
+| Failed task | let a task fail, run it again. Look at another one after 24 hours | a row with Log, and Run behind "…". It leaves after the new run, and after 24 hours | not tested |
+| Container in trouble | an unhealthy container that was never used in the app | a row with Log. It leaves when it recovers or stops | not tested |
+| Many | five items that need the user | three rows, then "2 more need you", which opens the overview | not tested |
+| Build | run a build, then a dev server | the build has a row until it ends. The server is only counted in "Running" | not tested |
+| Continue | use something of a project with a dev container, then open it in the editor and in a terminal | both open. The row has the name of the project | not tested |
+| Continue, made again | rebuild that dev container | the same row, and both still open | not tested |
+| Continue, stopped | stop that dev container | Start, and Log behind "…" | not tested |
+| Editor and terminal off | turn off one in Settings, then both | only the other one. With both off, no row | not tested |
+| A click on a row | rows of each kind, with the main window closed and open | the main window at that host, on the tab that lists the item | not tested |
+| One question or log | open a log on one host, then ask a question on another | the log closes | not tested |
+| Two hosts | two busy hosts, on the screen of a MacBook | two columns. It fits on the screen, or the hosts scroll below the three commands | not tested |
+| One host | one host | as wide as before | not tested |
+| Old pins | start this version with settings that have pins | the settings load, and nothing shows about pins | not tested |
+| VoiceOver | move through the panel | each row says its type, its name and its state, each button its item | not tested |
 
 ## Host page: the overview by project
 
@@ -801,7 +823,7 @@ On the Mac, with the app built from this change, a Linux host with rootless Podm
 | Exit | `exit` in the shell | the connection ends; the window keeps the shell of the Mac | not tested |
 | VS Code, mesh | Open in VS Code | VS Code opens the dev container, with no alias in `~/.ssh/config` and without `settings.host` in the link | "works properly", reported by Giuseppe (21 December 2026) |
 | VS Code, outside | with the SSH route on Outside, Open in VS Code | VS Code connects to the outside address and port | not tested |
-| Panel | the same from the menu-bar panel, with the container pinned | the same | not tested |
+| Panel | the same from "Continue" in the menu-bar panel, for a dev container | the same | not tested |
 
 ### Settings: terminal app and editor
 
@@ -837,7 +859,7 @@ With the app built from this change, and a Linux host with Docker or rootless Po
 | Other sections | fold a project in Tasks with a running task | the running task still shows below it | not tested |
 | Order | make one container again: `up -d --force-recreate a` | the groups keep their places | not tested |
 | Dev container in a stack | open a dev container that uses `dockerComposeFile` | it is in the group of its stack, with Terminal and Open in VS Code, and not under "Dev containers" | not tested |
-| Pin | pin a container of the stack, then make it again | the panel still shows it, with its full name | not tested |
+| Made again | use a container of the stack from the app, stop it, then make it again without starting it | the overview still shows it as used last, with its full name | not tested |
 
 ## Installing and updating the relay and the host agent (issue #65)
 
@@ -892,7 +914,7 @@ Tested only against opencode's source (2.6.6) and a fake `opencode` in the unit 
 |---|---|---|---|
 | No server | `opencode service stop`, then look under "Coding agent sessions" | "opencode: not available: its background server does not run", and no server starts: `opencode service status` still says stopped | not tested |
 | Busy | ask opencode for a long task that needs no permission | a row "busy" with the folder and a short id, never the session's title | not tested |
-| Command | ask it to run `ls` | a row "waiting for permission to run a command" with `ls`, in the menu-bar panel under "Now" too | not tested |
+| Command | ask it to run `ls` | a row "waiting for permission to run a command" with `ls`, at the top of the menu-bar panel too | not tested |
 | Approve | Approve, then confirm | the question shows `ls`. opencode runs it once, and asks again for the next `ls` | not tested |
 | Deny | ask for another command, then Deny | no question. opencode gets a plain denial, with no message | not tested |
 | Edit | ask it to change a file | "waiting for permission to edit files" with the path, never the diff | not tested |
@@ -1021,7 +1043,7 @@ On 25 December 2026, Giuseppe reported that it works in the Mac app. Which outer
 | No access | `chmod 600 /run/docker.sock` as root in the dev container, then Refresh | below the dev container, "Docker inside", "not available: the container's user has no access to it". The other containers stay | not tested | not tested |
 | Tool stopped after the list | end `dockerd` in the dev container without Refresh, then press Stop on `inner` | "Docker no longer runs in the container", and `dockerd` stays stopped | not tested | not tested |
 | Outer container stopped | stop `pl-dind`, then Refresh | its `inner` goes away | not tested | not tested |
-| Pin | pin `inner` of `pl-dind`, make it again with the same name, then Refresh | the panel still shows it, with "container pl-dind" | not tested | not tested |
+| Made again | use `inner` of `pl-dind` from the app, make it again with the same name and leave it stopped, then Refresh | the overview still shows it as used last, with "container pl-dind" | not tested | not tested |
 | Connection lost | as for issue #39, with Stop on an `inner` | "Result unknown", and it ran once | not tested | not tested |
 | Many | more than three stopped containers in `pl-dind`, and one that runs | "4 not running" below it, which opens them. The line goes on to the last row | not tested | not tested |
 | Look | light and dark appearance, a narrow window, and a row whose text wraps | the line starts below the mark of the outer container and meets the mark of each row. The buttons of all rows line up | not tested | not tested |

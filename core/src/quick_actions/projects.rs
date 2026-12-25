@@ -6,7 +6,9 @@
 //! no Git, and never searches the disk.
 
 use super::{project_folders, quote, QuickActionContent, QuickActionItem, QuickActionSection};
+use crate::ssh::Script;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Mutex;
 
 /// What groups items of all sections.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -129,6 +131,21 @@ look() { (
 ) }
 "#;
 
+/// By host id: the last script that ran, and its output.
+static LAST: Mutex<BTreeMap<String, (String, String)>> = Mutex::new(BTreeMap::new());
+
+/// The output of `script`. If the connection fails now, the last one for the same folders: otherwise all
+/// items would leave their projects for a moment.
+pub(super) fn answer(host: &str, script: &str, ended: Script) -> Option<String> {
+    let mut last = LAST.lock().unwrap();
+    if let Script::Finished { output, .. } = ended {
+        last.insert(host.into(), (script.into(), output.clone()));
+        return Some(output);
+    }
+    let (asked, output) = last.get(host)?;
+    (asked == script).then(|| output.clone())
+}
+
 /// Sets the project of each item, from the output of `script` for the same `sections`.
 pub(super) fn find(sections: &mut [QuickActionSection], output: &str) {
     let (mut home, mut approved, mut found) = ("", Vec::new(), HashMap::new());
@@ -179,9 +196,14 @@ fn project(real: &str, git: (&str, &str, &str), approved: &[&str], home: &str) -
         rest.is_some_and(|r| r.is_empty() || r.starts_with('/'))
     };
     let is_project = |f: &&str| !f.is_empty() && *f != home;
+    // The Git folder of a submodule is in that of the repository around it, by the path of the submodule.
+    let submodule = common.split_once("/.git/modules/");
+    let submodule =
+        submodule.map(|(around, path)| format!("{around}/{}", path.replace("/modules/", "/")));
+    let common = submodule.as_deref().unwrap_or(common);
     let repository = match common.rsplit_once('/') {
         // A bare repository next to its worktrees is often hidden, such as `.bare`.
-        Some((parent, name)) if name.starts_with('.') => parent,
+        Some((parent, name)) if name.starts_with('.') && submodule.is_none() => parent,
         Some(_) => common,
         None => around,
     };
@@ -271,7 +293,7 @@ mod tests {
         fn projects(&self, folders: Vec<ItemFolders>) -> Vec<Option<Project>> {
             let item = |folders| QuickActionItem {
                 id: String::new(),
-                pin_key: None,
+                lasting_key: None,
                 label: String::new(),
                 state: String::new(),
                 tone: QuickActionTone::Quiet,
@@ -284,6 +306,7 @@ mod tests {
                 project: None,
                 kind: None,
                 needs_user: false,
+                panel_detail: None,
                 listens: false,
                 is_active: false,
                 actions: vec![],
@@ -383,6 +406,37 @@ mod tests {
         let submodule = found("lib", None, "code/app/vendor/lib");
         assert_eq!(host.project("code/app/vendor/lib"), submodule);
         assert_eq!(host.project("code/lib2"), found("lib2", None, "code/lib2"));
+    }
+
+    #[test]
+    fn a_worktree_of_a_submodule_belongs_to_the_submodule() {
+        let host = Host::new(&[]);
+        host.repository("app");
+        host.repository("lib");
+        let lib = host.dir.path("lib");
+        host.git("app", &["submodule", "add", "-q", &lib, "vendor/lib"]);
+        let tree = host.dir.path("fix");
+        let add = ["worktree", "add", "-q", "--detach", &tree];
+        host.git("app/vendor/lib", &add);
+        assert_eq!(
+            host.project("fix"),
+            found("lib", Some("fix"), "app/vendor/lib")
+        );
+    }
+
+    #[test]
+    fn a_failed_look_up_uses_the_last_answer_to_the_same_question() {
+        let done = |text: &str| Script::Finished {
+            success: true,
+            output: text.into(),
+        };
+        let lost = || Script::Lost("gone".into());
+        assert_eq!(answer("test host", "a", lost()), None);
+        assert_eq!(answer("test host", "a", done("1")).as_deref(), Some("1"));
+        assert_eq!(answer("test host", "a", lost()).as_deref(), Some("1"));
+        // Other folders, or another host.
+        assert_eq!(answer("test host", "b", lost()), None);
+        assert_eq!(answer("test host 2", "a", lost()), None);
     }
 
     #[test]

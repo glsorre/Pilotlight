@@ -1,7 +1,7 @@
 //! The client's settings: hosts on one or more home LANs, each LAN with its own relay, saved to one
 //! JSON file.
 
-use crate::quick_actions::{project_folders, AppChoice, PinnedItem};
+use crate::quick_actions::{project_folders, AppChoice};
 use crate::ssh_route::SshRoute;
 use crate::wake::parse_mac;
 use crate::CoreError;
@@ -59,10 +59,6 @@ pub struct HostSettings {
     #[serde(default)]
     #[uniffi(default = [])]
     pub project_folders: Vec<String>,
-    /// Quick action items that the menu-bar panel always shows, in this order.
-    #[serde(default)]
-    #[uniffi(default = [])]
-    pub pinned: Vec<PinnedItem>,
 }
 
 /// One home LAN. A wake packet does not leave it.
@@ -284,11 +280,6 @@ mod tests {
                     is_mac: true,
                     ssh_route: Some(SshRoute::Outside),
                     project_folders: vec!["~/code/*".into(), "/srv/my app".into()],
-                    pinned: vec![PinnedItem {
-                        section: "Tasks".into(),
-                        item: "0123".into(),
-                        label: "npm: build".into(),
-                    }],
                 },
                 HostSettings {
                     id: "2".into(),
@@ -313,6 +304,18 @@ mod tests {
             ],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn settings_with_pins_of_an_older_version_still_load() {
+        let dir = TestDir::new();
+        let path = dir.path("settings.json");
+        save_settings(path.clone(), two_hosts()).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let pins = r#""pinned": [{"section": "Tasks", "item": "0123", "label": "npm: build"}], "project_folders""#;
+        assert!(text.contains("\"project_folders\""));
+        std::fs::write(&path, text.replace("\"project_folders\"", pins)).unwrap();
+        assert_eq!(load_settings(path).unwrap(), two_hosts());
     }
 
     #[test]

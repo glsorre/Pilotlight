@@ -79,9 +79,13 @@ _Avoid_: Connection profile, network profile, VPN profile
 Something the user starts on a host from Pilotlight, over SSH, such as restarting a container or running a task. Never a command that the user types.
 _Avoid_: Command, shortcut, remote command
 
-**Pinned item**:
-A quick action item, such as a container or a task, that the user pinned. The menu-bar panel and the overview of the host page show it with all its actions, besides the coding agents that wait for the user and the running tasks. The other tabs of the host page show everything.
-_Avoid_: Favourite, bookmark, shortcut
+**Project**:
+A Git repository on a host, with its worktrees, or a project folder outside any repository. It only groups what belongs together.
+_Avoid_: Workspace, repository (for the group)
+
+**Needs you**:
+Said of an item that waits for the user or has a problem: a coding agent that waits, a recent failure, or a container in trouble.
+_Avoid_: Alert, now, attention
 
 **Compose stack**:
 The containers on a host that one Compose file started together. Pilotlight only groups them under the name of the stack: each action is for one container.

@@ -247,6 +247,8 @@ struct PanelView: View {
     /// Its own window. Unlike a menu, it does not close by itself after a click.
     @State private var panelWindow: NSWindow?
     @State private var contentHeight: CGFloat = 0
+    @State private var commandsHeight: CGFloat = 0
+    @State private var hostsHeight: CGFloat = 0
     /// Waits for the answer to its question.
     @State private var asked: AskedAction?
 
@@ -269,39 +271,42 @@ struct PanelView: View {
                 PanelCommand(title: "Quit Pilotlight", symbol: "power", key: "q") { NSApp.terminate(nil) }
             }
             .padding(6)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { commandsHeight = $0 }
             Divider()
-            VStack(alignment: .leading, spacing: 12) {
-                if let error = model.loadError {
-                    Label {
-                        Text(error)
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                } else if model.settings.hosts.isEmpty {
-                    Label("No hosts yet. Add one in Settings.", systemImage: "desktopcomputer")
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(model.settings.hosts, id: \.id) { host in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HostRow(host: host, status: model.statuses[host.id])
-                        Group {
-                            SshRouteOverride(host: host)
-                            if model.wakes[host.id] != nil { WakeView(host: host) }
-                            PanelActions(host: host, asked: $asked)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let error = model.loadError {
+                        Label {
+                            Text(error)
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
                         }
-                        .padding(.leading, 28)
+                        .fixedSize(horizontal: false, vertical: true)
+                    } else if model.settings.hosts.isEmpty {
+                        Label("No hosts yet. Add one in Settings.", systemImage: "desktopcomputer")
+                            .foregroundStyle(.secondary)
+                    }
+                    HStack(alignment: .top, spacing: 20) {
+                        ForEach(columns, id: \.first?.id) { hosts in
+                            VStack(alignment: .leading, spacing: 12) {
+                                ForEach(hosts, id: \.id) { hostRows($0) }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
+                        }
+                    }
+                    if !model.warnings.isEmpty {
+                        Divider()
+                        UpdateWarnings()
                     }
                 }
-                if !model.warnings.isEmpty {
-                    Divider()
-                    UpdateWarnings()
-                }
+                .buttonStyle(.borderless)
+                .padding(12)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { hostsHeight = $0 }
             }
-            .buttonStyle(.borderless)
-            .padding(12)
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: min(hostsHeight, mostHostsHeight))
         }
-        .frame(width: 340)
+        .frame(width: columns.count > 1 ? 680 : 340)
         // Its own height, not the one that the window offers.
         .fixedSize(horizontal: false, vertical: true)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
@@ -327,9 +332,39 @@ struct PanelView: View {
         }
     }
 
+    /// With several hosts always two, however busy they are, so that the panel keeps its shape: left, right,
+    /// left, in the order of Settings.
+    private var columns: [[HostSettings]] {
+        let hosts = Array(model.settings.hosts.enumerated())
+        guard hosts.count > 1 else { return [model.settings.hosts] }
+        return [0, 1].map { side in hosts.filter { $0.offset % 2 == side }.map(\.element) }
+    }
+
+    /// What the screen has left below the commands. The hosts scroll in it.
+    private var mostHostsHeight: CGFloat {
+        let screen = (panelWindow?.screen ?? NSScreen.main)?.visibleFrame.height ?? 800
+        return max(screen - commandsHeight - 24, 200)
+    }
+
+    private func hostRows(_ host: HostSettings) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HostRow(host: host, status: model.statuses[host.id])
+            Group {
+                SshRouteOverride(host: host)
+                if model.wakes[host.id] != nil { WakeView(host: host) }
+                PanelActions(host: host, asked: $asked) { tab in
+                    UserDefaults.standard.set(tab.rawValue, forKey: HostTab.key)
+                    model.shownHost = host.id
+                    open(MainView.windowID)
+                }
+            }
+            .padding(.leading, 28)
+        }
+    }
+
     private var readKey: PanelReadKey {
         let hosts = model.settings.hosts
-        return PanelReadKey(isOpen: isOpen, hosts: hosts.map(\.forActions), routes: hosts.map { model.actionRoute(of: $0) })
+        return PanelReadKey(isOpen: isOpen, hosts: hosts, routes: hosts.map { model.actionRoute(of: $0) })
     }
 
     /// The window of a `MenuBarExtra` can keep its old height when its content changes.
@@ -1083,14 +1118,6 @@ struct QuickActionsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
-            if let error = model.pinErrors[host.id] {
-                Label {
-                    Text("The pin could not be saved: \(error)").textSelection(.enabled)
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
-                }
-                .panel()
-            }
             if let ended = model.actionResults[host.id], let problem = ended.problem {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     // Red only for the mark: red text is hard to read.
@@ -1395,7 +1422,6 @@ struct QuickActionsView: View {
         _ item: QuickActionItem, in section: String, slots: [String], isAlone: Bool = false
     ) -> some View {
         let running = model.runningActions[host.id].flatMap { $0.item == item.id ? $0 : nil }
-        let pin = pinOf(section: section, item: item)
         let isBelowOther = item.group != nil || item.insideOf != nil
         return HStack(spacing: 8) {
             Group {
@@ -1411,16 +1437,8 @@ struct QuickActionsView: View {
             }
             .frame(width: 20)
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 5) {
-                    Text(item.label)
-                        .foregroundStyle(isBelowOther && item.actions.isEmpty ? .secondary : .primary)
-                    if !isAlone, host.isPinned(pin) {
-                        Image(systemName: "pin.fill")
-                            .imageScale(.small)
-                            .foregroundStyle(.secondary)
-                            .accessibilityLabel("Pinned")
-                    }
-                }
+                Text(item.label)
+                    .foregroundStyle(isBelowOther && item.actions.isEmpty ? .secondary : .primary)
                 Group {
                     if let running {
                         Text("\(running.label)…")
@@ -1444,7 +1462,7 @@ struct QuickActionsView: View {
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
-            if !item.actions.isEmpty { buttons(of: item, pin: isAlone ? nil : pin, slots: slots) }
+            if !item.actions.isEmpty { buttons(of: item, slots: slots) }
         }
     }
 
@@ -1459,7 +1477,7 @@ struct QuickActionsView: View {
     }
 
     @ViewBuilder
-    private func buttons(of item: QuickActionItem, pin: PinnedItem?, slots: [String]) -> some View {
+    private func buttons(of item: QuickActionItem, slots: [String]) -> some View {
         // While the host is checked again, the last list stays, but nothing can run.
         let isOff = isBusy || model.actionRoute(of: host) == nil
         ForEach(item.actions.filter { $0.spot == .button }, id: \.label) { action in
@@ -1489,28 +1507,21 @@ struct QuickActionsView: View {
                 Button {} label: { icon(nil) }.hidden().accessibilityHidden(true)
             }
         }
-        menu(of: item, pin: pin, isOff: isOff)
+        menu(of: item, isOff: isOff)
     }
 
     private func icon(_ symbol: String?) -> some View {
         Image(systemName: symbol ?? "circle").frame(width: 16, height: 16)
     }
 
-    private func menu(of item: QuickActionItem, pin: PinnedItem?, isOff: Bool) -> some View {
+    private func menu(of item: QuickActionItem, isOff: Bool) -> some View {
         let actions = item.actions.filter { $0.spot == .menu }
-        // Without anything in it, it only keeps the column.
-        let isEmpty = actions.isEmpty && pin == nil
+        // Then it only keeps the column.
+        let isEmpty = actions.isEmpty
         return Menu {
             ForEach(actions, id: \.label) { action in
                 Button { perform(action) } label: { Label(action.label, systemImage: action.symbol ?? "circle") }
                     .disabled(isOff)
-            }
-            if let pin {
-                let isPinned = host.isPinned(pin)
-                if !actions.isEmpty { Divider() }
-                Button { model.setPinned(pin, !isPinned, on: host.id) } label: {
-                    Label(isPinned ? "Unpin" : "Pin", systemImage: isPinned ? "pin.slash" : "pin")
-                }
             }
         } label: {
             Image(systemName: "ellipsis").frame(width: 16, height: 16)
@@ -1609,54 +1620,38 @@ struct PlaceMark: View {
     }
 }
 
-/// Pins an item to the menu-bar panel, or unpins it.
-struct PinButton: View {
-    let host: HostSettings
-    let pin: PinnedItem
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        let isPinned = host.isPinned(pin)
-        let help = isPinned ? "Unpin \(pin.label)" : "Pin \(pin.label)"
-        Button { model.setPinned(pin, !isPinned, on: host.id) } label: {
-            Image(systemName: isPinned ? "pin.fill" : "pin").frame(width: 16, height: 16)
-        }
-        .buttonStyle(.borderless)
-        .foregroundStyle(isPinned ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-        .help(help)
-        .accessibilityLabel(help)
-    }
-}
-
-extension HostSettings {
-    func isPinned(_ pin: PinnedItem) -> Bool {
-        pinned.contains { $0.section == pin.section && $0.item == pin.item }
-    }
-
-    /// Without what does not change what quick actions read, so that a pin does not read them again.
-    var forActions: HostSettings {
-        var host = self
-        host.pinned = []
-        return host
-    }
-}
-
-/// The quick actions of one host in the menu-bar panel: what matters now and the pinned items. The main
-/// window has all of them. Questions and logs show here too: a sheet would take the focus from the panel.
+/// The quick actions of one host in the menu-bar panel: what needs the user, and one way to continue. The
+/// core decides which rows show. Questions, logs and errors show below their row: a sheet would take the
+/// focus from the panel.
 private struct PanelActions: View {
     let host: HostSettings
     @Binding var asked: AskedAction?
+    /// Opens the main window at this host, on a tab.
+    let show: (HostTab) -> Void
     @Environment(AppModel.self) private var model
 
     private var isBusy: Bool { model.runningActions[host.id] != nil || model.actionReads[host.id] != nil }
 
+    /// A log that comes while a question is open waits for the answer.
+    private var shownResult: ActionResult? {
+        model.actionResults[host.id].flatMap { $0.text == nil || asked == nil ? $0 : nil }
+    }
+
     var body: some View {
         if host.sshName != nil, model.actionRoute(of: host) != nil {
-            VStack(alignment: .leading, spacing: 6) {
-                if let rows = model.panelItems(of: host) {
-                    ForEach(rows, id: \.pin) { panelRow($0) }
-                        // Read again each time the panel opens, so these may be old for a moment.
-                        .opacity(model.actionReads[host.id] != nil ? 0.6 : 1)
+            VStack(alignment: .leading, spacing: 8) {
+                if let panel = model.panel(of: host) {
+                    let rows = panel.needs + panel.others
+                    Group {
+                        ForEach(panel.needs, id: \.id) { panelRow($0) }
+                        if let more = panel.moreNeeds { line(more).fontWeight(.medium) }
+                        ForEach(panel.others, id: \.id) { panelRow($0) }
+                        if let running = panel.running { line(running).foregroundStyle(.secondary) }
+                    }
+                    // Its row can be gone after the action.
+                    if let ended = shownResult, !rows.contains(where: { $0.isOf(ended.action) }) {
+                        result(ended)
+                    }
                 } else if model.actionReads[host.id] != nil {
                     HStack(spacing: 6) {
                         ProgressView().controlSize(.small)
@@ -1665,88 +1660,102 @@ private struct PanelActions: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
                 }
-                if let error = model.pinErrors[host.id] { problem("The pin could not be saved: \(error)") }
-                if let ended = model.actionResults[host.id] { result(ended) }
             }
         }
+    }
+
+    /// It opens the overview, which has all of it.
+    private func line(_ text: String) -> some View {
+        Button { show(.overview) } label: {
+            Text(text)
+                .font(.callout)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Show the overview of \(host.name)")
     }
 
     @ViewBuilder
-    private func panelRow(_ row: PanelItem) -> some View {
-        switch row.content {
-        case .item(let item):
-            let running = model.runningActions[host.id].flatMap { $0.item == item.id ? $0 : nil }
-            HStack(spacing: 6) {
-                Group {
+    private func panelRow(_ row: PanelRow) -> some View {
+        let running = model.runningActions[host.id].flatMap { row.isOf($0) ? $0 : nil }
+        HStack(spacing: 6) {
+            Button { show(HostTab.of(row.section)) } label: {
+                HStack(spacing: 6) {
                     if running == nil {
-                        ToneMark(tone: item.tone)
+                        KindMark(kind: row.kind, tone: row.tone)
                     } else {
-                        ProgressView().controlSize(.mini).accessibilityHidden(true)
+                        ProgressView().controlSize(.mini).frame(width: 20).accessibilityHidden(true)
                     }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(row.title).lineLimit(1).truncationMode(.middle)
+                        Text(running.map { "\($0.label)…" } ?? row.subtitle)
+                            .font(.callout)
+                            .foregroundStyle(row.tone == .waiting || row.tone == .failed ? .primary : .secondary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
                 }
-                .frame(width: 16)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(item.label).lineLimit(1).truncationMode(.middle)
-                    Text(running.map { "\($0.label)…" } ?? subtitle(of: item))
-                        .font(.callout)
-                        .fontWeight(item.tone == .waiting || item.tone == .failed ? .medium : .regular)
-                        .foregroundStyle(item.tone == .quiet ? .secondary : .primary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                .accessibilityElement(children: .combine)
-                Spacer(minLength: 4)
-                ForEach(item.actions, id: \.label) { button($0) }
-                    .disabled(isBusy)
+                .contentShape(Rectangle())
             }
-            .help(item.detail)
-            .contextMenu {
-                Button(row.isPinned ? "Unpin from the Menu Bar" : "Pin to the Menu Bar") {
-                    model.setPinned(row.pin, !row.isPinned, on: host.id)
-                }
+            .buttonStyle(.plain)
+            .help(row.subtitle)
+            .accessibilityElement(children: .combine)
+            .accessibilityHint("Shows it in the main window")
+            Group {
+                ForEach(row.buttons, id: \.label) { button($0) }
+                if !row.menu.isEmpty { menu(row) }
             }
-            if let asked, asked.hostId == host.id, asked.action.section == row.pin.section,
-                asked.action.item == item.id
-            {
-                question(asked)
-            }
-        case .missing(let reason):
-            HStack(spacing: 6) {
-                Image(systemName: "pin").foregroundStyle(.secondary).frame(width: 16).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(row.pin.label).lineLimit(1).truncationMode(.middle)
-                    Text(reason).font(.callout).foregroundStyle(.secondary).lineLimit(2)
-                }
-                .accessibilityElement(children: .combine)
-                Spacer(minLength: 4)
-                PinButton(host: host, pin: row.pin)
-            }
+            .disabled(isBusy)
         }
-    }
-
-    /// The state, and where the item is.
-    private func subtitle(of item: QuickActionItem) -> String {
-        [item.state, item.group ?? item.place ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        // Read again each time the panel opens, so these may be old for a moment.
+        .opacity(model.actionReads[host.id] != nil ? 0.6 : 1)
+        if let asked, asked.hostId == host.id, row.isOf(asked.action) { question(asked) }
+        if let ended = shownResult, row.isOf(ended.action) { result(ended) }
     }
 
     private func button(_ action: QuickAction) -> some View {
-        Button {
-            if opensOnMac(action: action) {
-                model.open(action, on: host.id)
-            } else if action.question == nil {
-                model.run(action, on: host.id)
-            } else {
-                asked = AskedAction(action: action, hostId: host.id)
-            }
-        } label: {
-            if let symbol = action.symbol {
-                Image(systemName: symbol).frame(width: 16, height: 16)
-            } else {
-                Text(action.label).font(.callout)
-            }
+        Button { perform(action) } label: {
+            // The whole label would leave no room for the row.
+            Text(action.label.hasPrefix("Open in ") ? "Open" : action.label)
         }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .fixedSize()
         .help("\(action.label) \(action.title)")
         .accessibilityLabel("\(action.label) \(action.title)")
+    }
+
+    private func menu(_ row: PanelRow) -> some View {
+        Menu {
+            ForEach(row.menu, id: \.label) { action in
+                Button { perform(action) } label: { Label(action.label, systemImage: action.symbol ?? "circle") }
+            }
+        } label: {
+            Image(systemName: "ellipsis").frame(width: 16, height: 16)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.borderless)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("More for \(row.title)")
+        .accessibilityLabel("More for \(row.title)")
+    }
+
+    /// Only one question or log is open at a time, across all hosts.
+    private func perform(_ action: QuickAction) {
+        asked = nil
+        model.closeLogs()
+        if opensOnMac(action: action) {
+            model.open(action, on: host.id)
+        } else if action.question == nil {
+            model.run(action, on: host.id)
+        } else {
+            asked = AskedAction(action: action, hostId: host.id)
+        }
     }
 
     /// Shows the whole command, however long it is: the user approves exactly this.
@@ -1813,6 +1822,13 @@ private struct PanelActions: View {
         }
         .font(.callout)
     }
+}
+
+extension PanelRow {
+    /// Different for each row of a host.
+    fileprivate var id: String { "\(section)/\(item)" }
+
+    fileprivate func isOf(_ action: QuickAction) -> Bool { action.section == section && action.item == item }
 }
 
 extension OverviewRow {
@@ -1887,7 +1903,7 @@ struct QuickActionDialogs: ViewModifier {
     func body(content: Content) -> some View {
         let ended = model.actionResults[host.id]
         content
-            .task(id: Shown(host: host.forActions, route: model.actionRoute(of: host))) {
+            .task(id: Shown(host: host, route: model.actionRoute(of: host))) {
                 await model.refreshActions(of: host)
                 // Only while the window is in front: it can stay open behind others for days.
                 await model.readActionsAgain(
@@ -2018,6 +2034,12 @@ struct MainView: View {
             selection = selection ?? model.primaryHost?.id
             NSApp.setActivationPolicy(.regular)
             NSApp.activate(ignoringOtherApps: true)
+        }
+        // A click in the menu-bar panel, also when this window is open already.
+        .onChange(of: model.shownHost, initial: true) { _, id in
+            guard let id else { return }
+            selection = id
+            model.shownHost = nil
         }
         .onChange(of: activeState, initial: true) { model.mainWindowInFront = activeState == .key }
         // The vitals and server builds of the hosts without a host agent.

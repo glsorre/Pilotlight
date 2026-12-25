@@ -265,7 +265,7 @@ fn project_item(project: &Project, listing: &Listing, host: &str) -> QuickAction
         _ => None,
     });
     QuickActionItem {
-        pin_key: None,
+        lasting_key: None,
         id: project.key.clone(),
         label: LABEL.into(),
         state,
@@ -280,6 +280,7 @@ fn project_item(project: &Project, listing: &Listing, host: &str) -> QuickAction
         kind: Some(ItemKind::NotebookServer),
         needs_user: tone == QuickActionTone::Failed
             && ended.is_some_and(|at| is_recent(at, listing.now)),
+        panel_detail: None,
         listens: false,
         is_active: is_running,
         actions,
@@ -307,7 +308,7 @@ fn server_item(server: &Server, home: &str, host: &str) -> QuickActionItem {
         command: None,
     };
     QuickActionItem {
-        pin_key: None,
+        lasting_key: None,
         id,
         label: LABEL.into(),
         state: format!(
@@ -324,6 +325,7 @@ fn server_item(server: &Server, home: &str, host: &str) -> QuickActionItem {
         project: None,
         kind: Some(ItemKind::NotebookServer),
         needs_user: false,
+        panel_detail: None,
         listens: false,
         is_active: true,
         actions: vec![stop],

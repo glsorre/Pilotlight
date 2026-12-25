@@ -338,7 +338,7 @@ fn item(server: &Server, host: &str) -> QuickActionItem {
     QuickActionItem {
         id,
         // The same after the server starts again.
-        pin_key: Some(format!("{}:{port}", server.group)),
+        lasting_key: Some(format!("{}:{port}", server.group)),
         label: server.name.clone(),
         state: format!("running for {} {ports}", duration(server.seconds)),
         tone: QuickActionTone::Working,
@@ -354,6 +354,7 @@ fn item(server: &Server, host: &str) -> QuickActionItem {
         project: None,
         kind: Some(ItemKind::DevServer),
         needs_user: false,
+        panel_detail: None,
         listens: false,
         is_active: true,
         actions: vec![stop],
@@ -382,7 +383,7 @@ fn unread<'a>(listing: &'a Listing) -> impl Iterator<Item = QuickActionItem> + '
         };
         Some(QuickActionItem {
             id: format!("dev container/{}", project.real),
-            pin_key: None,
+            lasting_key: None,
             label: "Dev container".into(),
             state: why,
             tone: QuickActionTone::Quiet,
@@ -395,6 +396,7 @@ fn unread<'a>(listing: &'a Listing) -> impl Iterator<Item = QuickActionItem> + '
             project: None,
             kind: None,
             needs_user: false,
+            panel_detail: None,
             listens: false,
             is_active: false,
             actions: vec![],
@@ -683,7 +685,7 @@ mod tests {
         );
         assert_eq!(item.detail, "open to the network");
         assert_eq!(item.group.as_deref(), Some("~/code/app"));
-        assert_eq!(item.pin_key.as_deref(), Some("~/code/app:5173"));
+        assert_eq!(item.lasting_key.as_deref(), Some("~/code/app:5173"));
         assert_eq!(
             item.actions[0].question.as_deref(),
             Some("Stop vite on ports 5173 and 24678 in app on laptop?")
@@ -865,15 +867,15 @@ sleep 1 for 1 .. 60;
             let rows: Vec<_> = host
                 .items()
                 .into_iter()
-                .map(|i| (i.label, i.group.unwrap(), i.pin_key.unwrap(), i.detail))
+                .map(|i| (i.label, i.group.unwrap(), i.lasting_key.unwrap(), i.detail))
                 .collect();
             // The innermost project, and nothing outside the projects.
             let expected = [("~/code/api", api), ("~/code/app/web", web)].map(|(group, port)| {
-                let pin = format!("{group}:{port}");
+                let key = format!("{group}:{port}");
                 (
                     "serve.pl".to_string(),
                     group.to_string(),
-                    pin,
+                    key,
                     String::new(),
                 )
             });
@@ -993,7 +995,7 @@ esac"#;
                 item.folders,
                 ItemFolders::First(vec![folder.clone(), folder.clone()])
             );
-            assert_eq!(item.pin_key, Some(format!("~/code/api:{port}")));
+            assert_eq!(item.lasting_key, Some(format!("~/code/api:{port}")));
             assert_eq!(host.stop(&item.actions.remove(0)), QuickActionResult::Done);
             server.0.wait().unwrap();
             assert!(host.items().is_empty());
