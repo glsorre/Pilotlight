@@ -32,7 +32,7 @@ The message a host agent sends right before its host suspends or hibernates. Pow
 _Avoid_: Sleep event, sleep signal
 
 **Vitals**:
-What a host agent reports about the state of its host, such as CPU, memory and network. The host agent always sends the current values, never a history. For its graphs, the app keeps the last 10 minutes of the current connection in memory.
+The state of a host, such as CPU, memory and network. The host agent reports them, or the app reads some of them over SSH from a Linux host without one. Always the current values, never a history. For its graphs, the app keeps the last 10 minutes in memory.
 _Avoid_: Metrics, stats, telemetry
 
 **Plugin**:
@@ -72,7 +72,7 @@ The private network that connects the Mac, the hosts and the relay at home and a
 _Avoid_: VPN, overlay, provider
 
 **SSH route**:
-Which address of a host quick actions use: its mesh network address or its address outside the mesh network. Automatic unless the user overrides it for that host. It never includes the Mac's own network settings.
+Which address of a host quick actions use, and the app when it reads a host without a host agent: its mesh network address or its address outside the mesh network. Automatic unless the user overrides it for that host. It never includes the Mac's own network settings.
 _Avoid_: Connection profile, network profile, VPN profile
 
 **Quick action**:

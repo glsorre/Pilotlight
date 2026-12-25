@@ -45,7 +45,7 @@ pub struct HostSettings {
     /// A Mac sleeps again right after a wake packet, unless Pilotlight keeps it awake over SSH.
     #[serde(default)]
     pub is_mac: bool,
-    /// The user's override for quick actions. None = automatic.
+    /// The user's override of the SSH route. None = automatic.
     #[serde(default)]
     #[uniffi(default = None)]
     pub ssh_route: Option<SshRoute>,

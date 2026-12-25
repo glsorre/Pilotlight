@@ -18,6 +18,7 @@ const CHECK_AT_MOST_EVERY: Duration = Duration::from_secs(60 * 60);
 /// After a failed check, unless the network changes first.
 const TRY_AGAIN: Duration = Duration::from_secs(10 * 60);
 const NOT_REACHABLE: &str = "unknown: host agent not reachable";
+const NOT_READ: &str = "unknown: not read over SSH";
 
 /// An editor on this Mac.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -421,12 +422,14 @@ fn no_containers(builds: &EditorBuilds) -> bool {
 }
 
 /// What to show for one host. `editors`: those of `Look`. `builds`: None = its agent is not
-/// connected. `choice`: as in Settings, to name the chosen editor if it is not installed.
+/// connected, or with `over_ssh`, they are not read yet. `choice`: as in Settings, to name the chosen
+/// editor if it is not installed.
 #[uniffi::export]
 pub fn server_lines(
     editors: Vec<Editor>,
     builds: Option<Vec<EditorBuilds>>,
     choice: Option<AppChoice>,
+    over_ssh: bool,
 ) -> Vec<ServerLine> {
     if editors.is_empty() {
         let name = match editors::chosen(&choice) {
@@ -440,7 +443,8 @@ pub fn server_lines(
             [one] => format!("{} Server", one.name),
             _ => "Editor servers".into(),
         };
-        return vec![ServerLine::unknown(label, NOT_REACHABLE)];
+        let text = if over_ssh { NOT_READ } else { NOT_REACHABLE };
+        return vec![ServerLine::unknown(label, text)];
     };
     let several = editors.len() > 1;
     let mut lines = Vec::new();
@@ -686,8 +690,8 @@ mod tests {
             let text = |l: &ServerLine| format!("{}: {}", l.label, l.text);
             lines.iter().map(text).collect()
         };
-        let lines = |b| texts(server_lines(one(), Some(b), None));
-        let states = server_lines(one(), Some(builds(known(&[A]), known(&[B]))), None);
+        let lines = |b| texts(server_lines(one(), Some(b), None, false));
+        let states = server_lines(one(), Some(builds(known(&[A]), known(&[B]))), None, false);
         let states: Vec<_> = states.iter().map(|l| l.state).collect();
         assert_eq!(states, [ServerState::Ready, ServerState::WillDownload]);
         assert_eq!(
@@ -707,18 +711,22 @@ mod tests {
             "Dev Containers: unknown: no access"
         );
         assert_eq!(
-            texts(server_lines(one(), None, None)),
+            texts(server_lines(one(), None, None, false)),
             ["VS Code Server: unknown: host agent not reachable"]
         );
         assert_eq!(
-            texts(server_lines(vec![], None, None)),
+            texts(server_lines(one(), None, None, true)),
+            ["VS Code Server: unknown: not read over SSH"]
+        );
+        assert_eq!(
+            texts(server_lines(vec![], None, None, false)),
             ["VS Code: not installed"]
         );
         let cursor = Some(AppChoice::App {
             bundle_id: EDITORS[2].bundle_id.into(),
         });
         assert_eq!(
-            texts(server_lines(vec![], None, cursor.clone())),
+            texts(server_lines(vec![], None, cursor.clone(), false)),
             ["Cursor: not installed"]
         );
         // An agent that does not know Insiders, with the editor off: all of them.
@@ -727,6 +735,7 @@ mod tests {
                 vec![editor(0, A), editor(1, B)],
                 Some(builds(known(&[A]), known(&[]))),
                 Some(AppChoice::Off),
+                false,
             )),
             [
                 "VS Code, Remote SSH: server ready",
@@ -743,7 +752,8 @@ mod tests {
             texts(server_lines(
                 vec![editor(2, B)],
                 Some(vec![cursor_builds]),
-                cursor
+                cursor,
+                false,
             )),
             ["Remote SSH: server ready"]
         );

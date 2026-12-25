@@ -159,7 +159,7 @@ fn vscode(settings: &AppSettings, host: &HostSettings) {
         .inspect_err(|e| println!("host agent: {e}"))
         .ok();
     let installed = editors.iter().map(|s| s.editor.clone()).collect();
-    for line in server_lines(installed, builds.clone(), settings.editor.clone()) {
+    for line in server_lines(installed, builds.clone(), settings.editor.clone(), false) {
         println!("{}: {}", line.label, line.text);
     }
     // The app looks at all hosts.

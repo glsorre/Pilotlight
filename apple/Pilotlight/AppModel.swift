@@ -15,6 +15,18 @@ struct AgentNote {
     let text: String
 }
 
+/// How the last read of a host without a host agent went.
+struct SshRead {
+    /// When the shown values were read. Nil = none yet.
+    var valuesAt: Date?
+    /// Why the last read failed, for the user.
+    var problem: String?
+    /// In a row, up to now.
+    var failures = 0
+    /// Not before this time again.
+    var next = Date.distantPast
+}
+
 /// What was known of a host before it is checked again. The host page still shows it, marked as such, so
 /// that it does not go empty at each small network change. Nothing else counts on it.
 private struct KeptState {
@@ -24,6 +36,7 @@ private struct KeptState {
     let builds: [EditorBuilds]?
     let vitals: [VitalsSection]?
     let graphs: [VitalsGraph]?
+    let sshRead: SshRead?
 }
 
 struct ActionResult {
@@ -43,7 +56,9 @@ final class AppModel {
     private(set) var wakes: [String: WakeState] = [:]
     /// By host id: what to show about its host agent. No entry = no agent, or not known yet.
     private(set) var agents: [String: AgentNote] = [:]
-    /// By host id: its server builds. No entry = its host agent is not connected.
+    /// By host id, only for hosts that are read over SSH. No entry = not read yet, or it does not answer.
+    private(set) var sshReads: [String: SshRead] = [:]
+    /// By host id: its server builds. No entry = its host agent is not connected, or they are not read yet.
     private(set) var builds: [String: [EditorBuilds]] = [:]
     /// By host id. No entry = its host agent is not connected, or has not sent any yet. Empty = the agent
     /// is too old.
@@ -94,6 +109,8 @@ final class AppModel {
     private(set) var actionReads: [String: UUID] = [:]
     /// By host id: the current read of the quick actions, seen or timed. An older one no longer counts.
     @ObservationIgnored private var currentReads: [String: UUID] = [:]
+    /// By host id: the read of its vitals and server builds over SSH that runs now. An older one no longer counts.
+    @ObservationIgnored private var currentSshReads: [String: UUID] = [:]
     /// By host id: when the last read of the quick actions ended, whatever its result. Timed reads count from it.
     @ObservationIgnored private var lastReads: [String: Date] = [:]
     /// Between two reads of the quick actions of a host, while the user looks.
@@ -126,7 +143,8 @@ final class AppModel {
     /// Nil = not checked yet.
     private var relayIsOnLan: Bool?
 
-    @ObservationIgnored var mainWindowInFront = false
+    /// `warnings` follows it.
+    var mainWindowInFront = false
     /// The menu-bar panel is open. Quick actions are read over SSH only while it or the main window is.
     @ObservationIgnored var panelIsOpen = false
     @ObservationIgnored private var wakeRuns: [String: WakeRun] = [:]
@@ -157,7 +175,11 @@ final class AppModel {
     /// Only while away, and only once the host agents had time to answer.
     var warnings: [UpdateWarning] {
         let connecting = settings.hosts.contains {
-            $0.agentPort != nil && statuses[$0.id]?.path.isTailscale == true && agents[$0.id] == nil
+            if readsOverSsh(host: $0) {
+                // Without the main window in front, nothing is read, so there is nothing to wait for.
+                return mainWindowInFront && actionRoute(of: $0) != nil && sshReads[$0.id] == nil
+            }
+            return $0.agentPort != nil && statuses[$0.id]?.path.isTailscale == true && agents[$0.id] == nil
         }
         guard let editors, isHome == false, !connecting else { return [] }
         let hosts = settings.hosts.map { HostBuilds(host: $0.name, builds: builds[$0.id]) }
@@ -168,7 +190,8 @@ final class AppModel {
     func vsCodeLines(for host: HostSettings) -> [ServerLine] {
         guard let editors, shownStatus(of: host.id) != nil else { return [] }
         return serverLines(
-            editors: editors.map(\.editor), builds: builds[host.id] ?? kept[host.id]?.builds, choice: settings.editor
+            editors: editors.map(\.editor), builds: builds[host.id] ?? kept[host.id]?.builds, choice: settings.editor,
+            overSsh: readsOverSsh(host: host)
         )
     }
 
@@ -176,6 +199,7 @@ final class AppModel {
     /// is known now.
     func shownStatus(of id: String) -> Status? { statuses[id] ?? kept[id]?.status }
     func shownAgent(of id: String) -> AgentNote? { agents[id] ?? kept[id]?.agent }
+    func shownSshRead(of id: String) -> SshRead? { sshReads[id] ?? kept[id]?.sshRead }
     func shownVitals(of id: String) -> [VitalsSection]? { vitals[id] ?? kept[id]?.vitals }
     /// Without what quick actions already list. Nil = the host does not answer, or its agent sent nothing.
     func vitalsSummaries(of id: String) -> [VitalsSummary]? {
@@ -227,9 +251,11 @@ final class AppModel {
         }
     }
 
-    /// Nil = automatic. Only quick actions use the route, so the checks and connections go on.
+    /// Nil = automatic. Only what goes over SSH uses the route, so the checks and connections go on.
     func setSshRoute(_ route: SshRoute?, of id: String) {
         routeErrors[id] = change(id) { $0.sshRoute = route }
+        // The new route may work.
+        sshReads[id]?.next = .distantPast
     }
 
     /// Pinned items show in the menu-bar panel, newest last.
@@ -325,6 +351,56 @@ final class AppModel {
         if timed, failed, readActions[host.id] != nil { return }
         readActions[host.id] = sections
         actionsReadAt[host.id] = .now
+    }
+
+    /// Reads the vitals and server builds of the hosts without a host agent, 15 seconds after its
+    /// last read, until cancelled. Only for while the main window is in front.
+    func readHostsOverSsh() async {
+        while !Task.isCancelled {
+            for host in settings.hosts where readsOverSsh(host: host) && currentSshReads[host.id] == nil {
+                guard let route = actionRoute(of: host), (sshReads[host.id]?.next ?? .distantPast) <= .now else {
+                    continue
+                }
+                Task { await readOverSsh(host, route) }
+            }
+            // Often, so that a host that answers again is read soon.
+            try? await Task.sleep(for: .seconds(1))
+        }
+    }
+
+    /// If it fails, the last values stay, with the time they were read.
+    private func readOverSsh(_ host: HostSettings, _ route: SshRoute) async {
+        let read = UUID()
+        currentSshReads[host.id] = read
+        let result = await inBackground {
+            try readHostOverSsh(sshFolder: Self.sshFolder, host: host, route: route)
+        }
+        guard currentSshReads[host.id] == read else { return }
+        currentSshReads[host.id] = nil
+        switch result {
+        case .success(let report):
+            builds[host.id] = report.builds
+            vitals[host.id] = report.vitals
+            graphs[host.id] = history(of: host.id, longestGap: 45).add(sections: report.vitals)
+            sshReads[host.id] = SshRead(valuesAt: .now, next: .now + 15)
+            kept[host.id] = nil
+        case .failure(let error):
+            var failed = shownSshRead(of: host.id) ?? SshRead()
+            failed.problem = message(of: error)
+            failed.failures += 1
+            // Less and less often, up to 10 minutes: a host can lock out a Mac whose logins keep failing.
+            failed.next = .now + min(60 * pow(2, Double(failed.failures - 1)), 600)
+            sshReads[host.id] = failed
+        }
+    }
+
+    /// The host does not answer now.
+    private func forgetSshRead(of id: String) {
+        builds[id] = nil
+        vitals[id] = nil
+        graphs[id] = nil
+        sshReads[id] = nil
+        currentSshReads[id] = nil
     }
 
     /// Reads the quick actions of `hosts` again, each `readInterval` after its last read, until cancelled.
@@ -537,7 +613,8 @@ final class AppModel {
         let old = kept[id]
         let state = KeptState(
             status: status, agent: agents[id] ?? old?.agent, builds: builds[id] ?? old?.builds,
-            vitals: vitals[id] ?? old?.vitals, graphs: graphs[id] ?? old?.graphs)
+            vitals: vitals[id] ?? old?.vitals, graphs: graphs[id] ?? old?.graphs,
+            sshRead: sshReads[id] ?? old?.sshRead)
         kept[id] = state
         Task {
             try? await Task.sleep(for: Self.keepLimit)
@@ -560,6 +637,8 @@ final class AppModel {
         builds = [:]
         vitals = [:]
         graphs = [:]
+        sshReads = [:]
+        currentSshReads = [:]
         watches.values.forEach { $0.stop() }
         settings.hosts.forEach { restartCheck(of: $0, after: delay) }
         restartRelayCheck(after: delay)
@@ -634,8 +713,15 @@ final class AppModel {
                     if isFinal {
                         checkedHosts.insert(host.id)
                         dropOldResult(host.id, status)
-                        // Its agent will not send anything new.
-                        if !status.path.isTailscale || host.agentPort == nil { kept[host.id] = nil }
+                        if readsOverSsh(host: host) {
+                            if !status.path.answers {
+                                forgetSshRead(of: host.id)
+                                kept[host.id] = nil
+                            }
+                        } else if !status.path.isTailscale || host.agentPort == nil {
+                            // Its agent will not send anything new.
+                            kept[host.id] = nil
+                        }
                         // Its settings may have changed since the check began.
                         if readActions[host.id] != nil,
                             let now = settings.hosts.first(where: { $0.id == host.id }), actionRoute(of: now) == nil
@@ -683,10 +769,10 @@ final class AppModel {
         }
     }
 
-    /// The graphs go on after a short gap. After a longer one, a line across it would be wrong.
-    private func history(of id: String) -> VitalsHistory {
+    /// The graphs go on after a short gap. After a longer one, in seconds, a line across it would be wrong.
+    private func history(of id: String, longestGap: TimeInterval = 20) -> VitalsHistory {
         var current = histories[id] ?? (history: VitalsHistory(), last: Date.now)
-        if current.last.distance(to: .now) > 20 { current.history = VitalsHistory() }
+        if current.last.distance(to: .now) > longestGap { current.history = VitalsHistory() }
         current.last = .now
         histories[id] = current
         return current.history

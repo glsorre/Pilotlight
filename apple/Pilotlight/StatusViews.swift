@@ -197,7 +197,8 @@ struct SshRouteOverride: View {
     }
 }
 
-/// Which address quick actions use. It does not change how the Mac reaches the host.
+/// Which address quick actions use, and the vitals of a host without a host agent. It does not change how
+/// the Mac reaches the host.
 struct SshRouteSection: View {
     let host: HostSettings
     @Environment(AppModel.self) private var model
@@ -230,7 +231,8 @@ struct SshRouteSection: View {
             return status == nil ? "Checking the host…" : "No address while the host does not answer."
         }
         do {
-            return "Quick actions use \(try sshAddress(host: host, route: route))"
+            let users = readsOverSsh(host: host) ? "Quick actions and vitals" : "Quick actions"
+            return "\(users) use \(try sshAddress(host: host, route: route))"
         } catch {
             return message(of: error)
         }
@@ -477,7 +479,7 @@ struct HostHeader: View {
     }
 }
 
-/// What a connection to the host needs: its agent and the VS Code Server.
+/// What a connection to the host needs: its agent, or that it is read over SSH, and the VS Code Server.
 struct HostFacts: View {
     let host: HostSettings
     @Environment(AppModel.self) private var model
@@ -487,12 +489,22 @@ struct HostFacts: View {
         let answers = model.shownStatus(of: host.id)?.path.answers == true
         let agent = answers ? model.shownAgent(of: host.id) : nil
         let servers = model.vsCodeLines(for: host)
-        if agent != nil || !servers.isEmpty {
+        let isOverSsh = readsOverSsh(host: host)
+        if agent != nil || isOverSsh || !servers.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 if let agent {
                     FactRow(
                         symbol: "antenna.radiowaves.left.and.right", label: "Host agent", text: agent.text,
                         mark: agent.isConnected ? .good : .problem)
+                }
+                if isOverSsh {
+                    let problem = answers ? model.shownSshRead(of: host.id)?.problem : nil
+                    FactRow(
+                        symbol: "antenna.radiowaves.left.and.right", label: "No host agent",
+                        text: "The vitals and the server check come over SSH. “Asleep” needs the host agent: "
+                            + "without it, a sleeping host shows as “Unreachable”."
+                            + (problem.map { " The last read failed: \($0)" } ?? ""),
+                        mark: problem == nil ? nil : .problem)
                 }
                 ForEach(servers, id: \.label) { line in
                     FactRow(symbol: line.symbol, label: line.label, text: line.text, mark: line.mark)
@@ -510,7 +522,8 @@ private struct FactRow: View {
     let symbol: String
     let label: String
     let text: String
-    let mark: Mark
+    /// Nil = there is nothing to judge.
+    let mark: Mark?
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -535,6 +548,7 @@ private struct FactRow: View {
         case .download: Image(systemName: "arrow.down.circle.fill").foregroundStyle(Color.accentColor)
         case .problem: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.orange)
         case .unknown: Image(systemName: "questionmark.circle").foregroundStyle(Color.secondary)
+        case nil: EmptyView()
         }
     }
 }
@@ -642,7 +656,7 @@ struct TileGrid: Layout {
     }
 }
 
-/// What the host agent reports: a tile for each section with a graph or a meter, and one panel for the
+/// The vitals: a tile for each section with a graph or a meter, and one panel for the
 /// others.
 struct VitalsView: View {
     let summaries: [VitalsSummary]
@@ -1931,6 +1945,10 @@ struct MainView: View {
             NSApp.activate(ignoringOtherApps: true)
         }
         .onChange(of: activeState, initial: true) { model.mainWindowInFront = activeState == .key }
+        // The vitals and server builds of the hosts without a host agent.
+        .task(id: activeState == .key) {
+            if activeState == .key { await model.readHostsOverSsh() }
+        }
         // The Dock icon follows the appearance: white on black in dark, black on white in light.
         .onChange(of: colorScheme, initial: true) {
             NSApp.applicationIconImage = NSImage(named: colorScheme == .dark ? "DockIconDark" : "DockIconLight")
