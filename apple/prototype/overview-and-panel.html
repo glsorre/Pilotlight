@@ -1,0 +1,345 @@
+<!doctype html>
+<!-- PROTOTYPE, throwaway. Question (#99): are the panel and the overview better grouped by project, or as
+     a plain list that the app orders by itself? Three variants (?variant=A|B|T), four days (?day=) and two
+     ways to deal with too many rows in the panel (?rows=). Made-up data, nothing is saved. Never merge.
+     Verdict, 25 December 2026: A, with the settings that the page opens with. -->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>PROTOTYPE: panel and overview</title>
+<style>
+  :root { --bg:#ecebf3; --side:#e4e3ec; --card:#dfdee8; --line:#cfced9; --text:#1d1d22; --dim:#62626b; --blue:#0a66e0;
+    --orange:#e87400; --red:#d42f26; --green:#25a744; --btn:#fff; --desk:#8d98ad }
+  @media (prefers-color-scheme: dark) { :root { --bg:#25252b; --side:#2d2d34; --card:#32323a; --line:#45454f; --text:#f0f0f4;
+    --dim:#a5a5b0; --blue:#4b9bff; --orange:#ff9a3c; --red:#ff6b61; --green:#3fce62; --btn:#4a4a55; --desk:#14161c } }
+  * { box-sizing:border-box }
+  body { margin:0; padding:16px 16px 96px; background:var(--desk); color:var(--text);
+    font:13px/1.35 -apple-system,BlinkMacSystemFont,"Inter","Segoe UI",sans-serif }
+  button { font:inherit; color:inherit; cursor:pointer }
+  .controls { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center; margin-bottom:16px; padding:8px 12px;
+    background:var(--bg); border-radius:8px }
+  .seg { display:inline-flex; background:var(--card); border-radius:6px; padding:2px }
+  .seg button { border:0; background:none; padding:4px 10px; border-radius:5px }
+  .seg button[aria-pressed=true] { background:var(--btn); font-weight:600 }
+  .places { display:flex; gap:24px; align-items:flex-start; flex-wrap:wrap }
+  .cap { color:#fff; font-weight:600; margin:0 0 6px }
+  .panelwin { width:340px; background:var(--bg); border-radius:10px; box-shadow:0 8px 30px #0005; flex:none }
+  .cmds { padding:6px; border-bottom:1px solid var(--line) }
+  .cmds div { padding:4px 8px; display:flex; justify-content:space-between }
+  .cmds span { color:var(--dim) }
+  .hosts { padding:12px; display:flex; flex-direction:column; gap:14px; max-height:560px; overflow:auto }
+  .two { width:680px } .two .hosts { flex-direction:row } .col { flex:1; min-width:0; display:flex; flex-direction:column; gap:14px }
+  .host { display:flex; gap:8px; align-items:center }
+  .host b { font-weight:600; display:block }
+  .dim { color:var(--dim) }
+  .prows { padding-left:14px; display:flex; flex-direction:column; gap:2px; margin-top:4px }
+  .win { flex:1 1 760px; min-width:700px; max-width:1040px; background:var(--bg); border-radius:10px; box-shadow:0 8px 30px #0005;
+    display:flex; overflow:hidden; min-height:620px }
+  .sidebar { width:160px; background:var(--side); padding:40px 8px; flex:none }
+  .sidebar button { display:block; width:100%; text-align:left; border:0; background:none; padding:6px 8px; border-radius:6px }
+  .sidebar button[aria-current=true] { background:var(--card); font-weight:600 }
+  .page { flex:1; padding:20px; min-width:0 }
+  .tabs { display:flex; background:var(--card); border-radius:7px; padding:2px; margin:14px 0 18px }
+  .tabs div { flex:1; text-align:center; padding:5px }
+  .tabs div:first-child { background:var(--btn); border-radius:6px; font-weight:600 }
+  .cols { display:flex; gap:18px; align-items:flex-start }
+  .main { flex:1; min-width:0 }
+  .vit { width:170px; flex:none; background:var(--card); border-radius:8px; padding:12px; color:var(--dim) }
+  .vit p { margin:0 0 12px; padding-bottom:12px; border-bottom:1px solid var(--line); display:flex; justify-content:space-between }
+  h3 { font-size:14px; margin:0 0 6px; display:flex; align-items:baseline; gap:8px }
+  h3 small { font-weight:400; color:var(--dim); font-size:12px }
+  .group { margin-bottom:18px }
+  .card { background:var(--card); border-radius:8px; padding:4px 10px }
+  .row { display:flex; align-items:center; gap:8px; padding:7px 0; min-width:0 }
+  .prows .row { padding:4px 6px; border-radius:6px }
+  .prows .row.click:hover, .running:hover { background:var(--card) }
+  .card > .wrap + .wrap { border-top:1px solid var(--line) }
+  .txt { flex:1; min-width:0; text-align:left; border:0; background:none; padding:0 }
+  .prows .txt > div { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+  .prows .txt > .dim { white-space:normal; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical }
+  .strong { font-weight:600 }
+  .m { width:14px; height:14px; flex:none; display:grid; place-items:center; border-radius:50%; font-size:10px; font-weight:700; color:#fff }
+  .m.wait { background:var(--orange) } .m.fail { background:var(--red) }
+  .m.work::before { content:""; width:8px; height:8px; border-radius:50%; background:var(--green) }
+  .m.quiet::before { content:""; width:7px; height:7px; border-radius:50%; border:1.5px solid var(--dim) }
+  .shape { width:17px; height:17px; flex:none; fill:none; stroke:var(--dim); stroke-width:1.2; stroke-linejoin:round; stroke-linecap:round }
+  .lead { position:relative; width:24px; height:22px; flex:none } .lead .shape { width:19px; height:19px }
+  .lead .m { position:absolute; right:-1px; bottom:-2px; width:12px; height:12px; font-size:9px; box-shadow:0 0 0 1.5px var(--bg) }
+  .card .lead .m { box-shadow:0 0 0 1.5px var(--card) }
+  .lead .m.work, .lead .m.quiet { width:8px; height:8px; right:1px; bottom:0; background:var(--bg) } .lead .m.quiet { display:none }
+  .lead.quiet .shape { opacity:.6 }
+  .act { border:1px solid var(--line); background:var(--btn); border-radius:6px; padding:2px 9px; white-space:nowrap }
+  .ico { border:0; background:none; padding:2px 5px; border-radius:5px } .ico:hover { background:var(--line) }
+  .menu { position:relative } .menu > div { position:absolute; right:0; top:100%; z-index:5; background:var(--btn);
+    border:1px solid var(--line); border-radius:7px; padding:4px; box-shadow:0 4px 14px #0004; min-width:150px }
+  .menu > div button { display:block; width:100%; text-align:left; border:0; background:none; padding:4px 8px; border-radius:4px }
+  .menu > div button:hover { background:var(--blue); color:#fff }
+  .box { background:var(--side); border:1px solid var(--line); border-radius:7px; padding:8px; margin:2px 0 8px 22px }
+  .box pre { margin:0 0 8px; font:11px/1.4 ui-monospace,Menlo,monospace; white-space:pre-wrap; max-height:130px; overflow:auto }
+  .box .end { display:flex; gap:6px; justify-content:flex-end } .prim { background:var(--blue); color:#fff; border-color:var(--blue) }
+  .running { border:0; background:none; text-align:left; color:var(--dim); padding:4px 6px 4px 28px; border-radius:6px; width:100% }
+  .hint { color:var(--dim); display:flex; gap:10px; align-items:center; margin:4px 0 }
+  .fold { border:0; background:none; padding:0; width:14px; color:var(--dim) }
+  .kids { padding-left:22px }
+  .toast { position:fixed; right:16px; bottom:24px; background:#111; color:#fff; padding:8px 12px; border-radius:8px; max-width:330px }
+  .switch { position:fixed; left:50%; bottom:20px; transform:translateX(-50%); background:#111; color:#fff; border-radius:99px;
+    padding:6px 8px; display:flex; gap:6px; align-items:center; box-shadow:0 4px 20px #0008; z-index:9 }
+  .switch button { border:0; background:#333; border-radius:99px; width:32px; height:32px }
+  .switch span { min-width:230px; text-align:center; font-weight:600 }
+</style>
+<div id="app"></div>
+<script>
+const DEV = ['Stop', 'Restart', 'Log', 'Terminal', 'Open in VS Code'], BOX = ['Stop', 'Restart', 'Log', 'Terminal'], OFF = ['Start', 'Log']
+let nextId = 0
+const it = (k, n, s, tone, o = {}) => ({ id: ++nextId, k, n, s, tone, run: tone == 'work' || tone == 'wait', acts: [], ...o })
+const agent = (n, s, tone, p, o) => it('agent', n, s, tone, { p, tool: 'Claude Code', f: '~/code/' + p, ...o })
+const task = (n, s, tone, p, o) => it('task', n, s, tone, { p, f: '~/code/' + p, acts: tone == 'work' ? ['Stop', 'Log'] : ['Run', 'Log'], ...o })
+const dev = (p, on, o) => it('dev', o?.n ?? 'dev container', on ? 'Up 3 hours' : 'Exited 2 days ago', on ? 'work' : 'quiet', { p, f: '~/code/' + p, acts: on ? DEV : OFF, tool: 'Podman', ...o })
+const box = (n, on, p, o) => it('container', n, on ? 'Up 5 days' : 'Exited 4 days ago', on ? 'work' : 'quiet', { p, tool: 'Docker', acts: on ? BOX : OFF, ...o })
+const server = (n, port, p, o) => it('server', n, `port ${port}, running for 2 h`, 'work', { p, f: '~/code/' + p, acts: ['Stop'], ...o })
+const stack = (name, p, names) => names.map(n => box(`${name}-${n}-1`, true, p, { stack: name, f: p && '~/code/' + p }))
+
+const quiet = () => ({ name: 'workstation', path: 'LAN', folders: true, items: [
+  dev('pilotlight', true, { n: 'hopeful_stonebraker', used: 0, pin: true }),
+  task('mise run test', 'succeeded, 3 h ago', 'quiet', 'pilotlight', { used: 1 }),
+  dev('flatlock-site', false, { n: 'recursing_hugle', used: 2 }),
+  task('npm run dev', 'stopped, started 2 days ago', 'quiet', 'flatlock-site', { used: 3, port: true }),
+  box('postgres', true, null, { used: 5 }),
+  box('old-redis', false, null)] })
+const busy = () => ({ name: 'workstation', path: 'Tailscale direct', folders: true, items: [
+  agent('Fix the wake timeout', 'waiting for input', 'wait', 'pilotlight', { place: 'dev container' }),
+  agent('README screenshots', 'working', 'work', 'pilotlight', { tool: 'Codex', wt: 'readme-shots' }),
+  dev('pilotlight', true, { n: 'hopeful_stonebraker', used: 0, pin: true }),
+  task('mise run build', 'running for 4 min', 'work', 'pilotlight', { used: 1, pin: true }),
+  task('mise run test', 'failed with 101, 20 min ago', 'fail', 'pilotlight', { used: 2, ended: 0.3 }),
+  agent('Add the price table', 'waiting for permission to run a command', 'wait', 'flatlock-site', { tool: 'opencode', cmd: 'npm install @astrojs/sitemap', acts: ['Approve', 'Deny'] }),
+  dev('flatlock-site', true, { n: 'recursing_hugle', used: 3 }),
+  server('astro', 4321, 'flatlock-site', { used: 4 }),
+  ...stack('shop', 'shop', ['web', 'worker', 'db']),
+  task('npm run seed', 'succeeded, yesterday', 'quiet', 'shop', { used: 5 }),
+  it('notebook', 'Jupyter', 'port 8888, running for 1 h', 'work', { p: 'forecast', f: '~/code/forecast', acts: ['Stop'], run: true }),
+  task('npm run lint', 'failed with 1, 3 days ago', 'fail', 'old-blog', { ended: 72 }),
+  box('postgres', true, null, { used: 6 }),
+  box('grafana', true, null, { s: 'Up 2 hours (unhealthy)', tone: 'fail', run: true }),
+  box('old-redis', false, null)] })
+const second = () => ({ name: 'mac-studio', path: 'Tailscale relayed (DERP)', folders: true, items: [
+  agent('Port the shaders', 'waiting for input', 'wait', 'render-lab', { tool: 'Grok Build' }),
+  dev('render-lab', false, { n: 'admiring_wu', used: 0 }),
+  task('mise run bench', 'failed with 2, 5 h ago', 'fail', 'render-lab', { used: 1, ended: 5 }),
+  server('vite', 5173, 'viewer'),
+  ...stack('media', null, ['app', 'cache'])] })
+const DAYS = {
+  quiet: ['Quiet day', () => [quiet()]],
+  busy: ['Busy day', () => [busy()]],
+  fresh: ['New user', () => [{ name: 'workstation', path: 'LAN', folders: false, items: [dev('my-app', true, { n: 'eager_lamarr' }), box('postgres', true, null), agent('my-app', 'idle', 'quiet', 'my-app', { run: true })] }]],
+  empty: ['Nothing runs', () => [{ name: 'workstation', path: 'LAN', folders: false, items: [] }]],
+  two: ['Two hosts', () => [busy(), second()]],
+  three: ['Three hosts', () => [busy(), second(), { ...quiet(), name: 'homelab' }]] }
+const VARIANTS = { A: 'By project', B: 'Plain list', T: 'Today, with pins' }
+
+const q = new URLSearchParams(location.search)
+const st = { v: VARIANTS[q.get('variant')] ? q.get('variant') : 'A', day: DAYS[q.get('day')] ? q.get('day') : 'busy', rows: q.get('rows') == 'all' ? 'all' : 'few', cols: q.get('cols') == '1' ? '1' : '2', icons: ['none', 'beside'].includes(q.get('icons')) ? q.get('icons') : 'badge', sel: 0, open: null, menu: null, folds: {}, toast: '' }
+let hosts
+const snap = () => hosts.forEach(h => h.items.forEach(i => i.ord = i.used))
+const load = () => { hosts = DAYS[st.day][1](); st.sel = 0; st.open = st.menu = null; st.folds = {}; snap() }
+
+// ---- The rules of #96 and #98
+const inTrouble = i => ['dev', 'container'].includes(i.k) && i.tone == 'fail'
+const failed = i => ['task', 'notebook'].includes(i.k) && i.tone == 'fail' && i.ended <= 24
+const waits = i => i.k == 'agent' && i.tone == 'wait'
+const needs = i => waits(i) || failed(i) || inTrouble(i)
+const builds = i => i.k == 'task' && i.run && !i.port
+const byUse = key => (a, b) => (a[key] ?? 1e9) - (b[key] ?? 1e9)
+const first = (list, f) => [...list.filter(f), ...list.filter(i => !f(i))]
+function continues(h) {
+  const devs = h.items.filter(i => i.k == 'dev')
+  let last
+  if (st.v == 'A') {
+    const use = p => Math.min(...h.items.filter(i => i.p == p).map(i => i.ord ?? 1e9))
+    last = devs.filter(d => use(d.p) < 1e9).sort((a, b) => use(a.p) - use(b.p) || b.run - a.run)[0]
+  } else last = devs.filter(d => d.ord != null).sort(byUse('ord'))[0]
+  const on = devs.filter(d => d.run)
+  return last ?? (on.length == 1 ? on[0] : null)
+}
+function counts(items) {
+  const n = { server: 0, agent: 0, notebook: 0, container: 0 }
+  items.forEach(i => { if (i.run) n[i.k == 'task' ? 'server' : i.k == 'dev' ? 'container' : i.k]++ })
+  const names = { server: 'dev server', agent: 'coding agent', notebook: 'notebook server', container: 'container' }
+  return Object.entries(n).filter(e => e[1]).map(([k, c]) => `${c} ${names[k]}${c > 1 ? 's' : ''}`).join(', ')
+}
+
+// ---- Rows
+const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+// The type of an item. In the app: SF Symbols.
+const SHAPE = {
+  agent: '<path d="M8 1.5 9.6 6.4 14.5 8 9.6 9.6 8 14.5 6.4 9.6 1.5 8 6.4 6.4Z"/>',
+  task: '<path d="M9 2.5 13.5 7l-2 2L7 4.5zM8.7 6.8 2.5 13"/>',
+  server: '<circle cx="8" cy="8" r="6"/><path d="M2 8h12M8 2c4 4 4 8 0 12M8 2c-4 4-4 8 0 12"/>',
+  notebook: '<path d="M4 2h9v12H4zM4 5H2.5M4 8H2.5M4 11H2.5M7 5.5h3"/>',
+  container: '<path d="M8 1.8 14 5v6l-6 3.2L2 11V5zM2 5l6 3.2L14 5M8 8.2v6"/>',
+  dev: '<path d="M8 1.8 14 5v6l-6 3.2L2 11V5zM6.6 6 4.6 8l2 2M9.4 6l2 2-2 2"/>',
+  stack: '<path d="M8 2 14 5 8 8 2 5zM2 8l6 3 6-3M2 11l6 3 6-3"/>' }
+const TYPE = { agent: 'Coding agent', task: 'Task', server: 'Dev server', notebook: 'Notebook server', container: 'Container', dev: 'Dev container', stack: 'Compose stack' }
+const shape = k => `<svg class="shape" viewBox="0 0 16 16" role="img" aria-label="${TYPE[k]}"><title>${TYPE[k]}</title>${SHAPE[k]}</svg>`
+const dot = i => `<span class="m ${i.tone}">${i.tone == 'wait' || i.tone == 'fail' ? '!' : ''}</span>`
+const mark = i => st.v == 'T' || st.icons == 'none' ? dot(i) : st.icons == 'beside' ? dot(i) + shape(i.k) : `<span class="lead ${i.tone}">${shape(i.k)}${dot(i)}</span>`
+/// VS Code makes up the name of a dev container, so it is only a detail.
+const nameOf = i => st.v != 'T' && i.k == 'dev' ? 'Dev container' : i.n
+const ICON = { Log: '▤', Terminal: '&gt;_' }
+const btn = (i, a, where, cls = 'act') => `<button class="${cls}" title="${a} ${esc(i.n)}" data-do="act" data-id="${i.id}" data-a="${a}" data-w="${where}">${cls == 'ico' ? ICON[a] : a}</button>`
+function menu(i, acts, where) {
+  const key = where + i.id
+  if (!acts.length) return ''
+  return `<span class="menu"><button class="ico" title="More for ${esc(i.n)}" data-do="menu" data-key="${key}">•••</button>${st.menu == key
+    ? `<div>${acts.map(a => btn(i, a, where, '')).join('')}</div>` : ''}</span>`
+}
+function box2(i, where) {
+  const o = st.open
+  if (!o || o.id != i.id || o.w != where) return ''
+  if (o.a == 'Log') return `<div class="box"><pre>${esc(i.k == 'task' && i.tone == 'fail' ? 'running 214 tests\ntest wake_host::times_out ... FAILED\n\nassertion failed: left == right\ntest result: FAILED. 213 passed; 1 failed' : i.n + ': started\nlistening\nlast line of the log')}</pre><div class="end"><button class="act" data-do="close">Done</button></div></div>`
+  const text = o.a == 'Approve' ? `Allow the ${i.tool} session ${i.n} to run a command, only this time?` : `${o.a} ${i.n}?`
+  return `<div class="box"><p style="margin:0 0 8px">${esc(text)}</p>${i.cmd && o.a == 'Approve' ? `<pre>${esc(i.cmd)}</pre>` : ''}<div class="end"><button class="act" data-do="close">Cancel</button><button class="act prim" data-do="yes">${o.a}</button></div></div>`
+}
+const folder = i => (i.f ?? '') + (i.wt ? ` (worktree ${i.wt})` : '')
+
+function panelRow(i, title) {
+  let shown, sub = i.s
+  if (title) shown = i.run ? ['Open in VS Code', 'Terminal'] : ['Start']
+  else if (i.k == 'agent') { shown = i.acts.filter(a => a != 'Stop'); sub = [i.s, i.tool, folder(i)].join(' · ') }
+  else { shown = ['Log']; sub = [i.s, i.p ? folder(i) : i.tool].filter(Boolean).join(' · ') }
+  if (title) sub = [title.sub, i.s].join(' · ')
+  const rest = i.acts.filter(a => !shown.includes(a))
+  return `<div><div class="row click">${mark(i)}<button class="txt" data-do="go" data-k="${i.k}"><div>${esc(title ? title.name : nameOf(i))}</div><div class="dim" title="${esc(sub)}">${esc(sub)}</div></button>
+    ${shown.map(a => `<button class="act" title="${a} ${esc(i.n)}" data-do="act" data-id="${i.id}" data-a="${a}" data-w="p">${a == 'Open in VS Code' ? 'Open' : a}</button>`).join('')}${menu(i, rest, 'p')}</div>${box2(i, 'p')}</div>`
+}
+function todayPanelRow(i) {
+  const ic = { Stop: '■', Start: '▶', Run: '▶', Restart: '↻', Log: '▤', Terminal: '&gt;_', 'Open in VS Code': '&lt;/&gt;' }
+  return `<div><div class="row">${mark(i)}<div class="txt"><div>${esc(i.n)}</div><div class="dim">${esc(i.s)}</div></div>${i.acts.map(a => `<button class="ico" title="${a}" data-do="act" data-id="${i.id}" data-a="${a}" data-w="p">${ic[a] ?? a}</button>`).join('')}</div>${box2(i, 'p')}</div>`
+}
+function panelHost(h, n) {
+  let rows
+  if (st.v == 'T') {
+    const now = h.items.filter(i => waits(i) || i.k == 'task' && i.run)
+    rows = [...now, ...h.items.filter(i => i.pin && !now.includes(i))].map(todayPanelRow).join('')
+  } else {
+    const need = [...h.items.filter(waits), ...h.items.filter(i => failed(i) || inTrouble(i))], build = h.items.filter(builds)
+    const c = continues(h), own = [...need, ...build], few = st.rows == 'few' && need.length > 3
+    const cont = c && !own.includes(c) ? panelRow(c, { name: c.p, sub: st.v == 'A' ? 'Continue' : `Continue in ${c.n}` }) : ''
+    const rest = counts(h.items.filter(i => !own.includes(i) && !(cont && i == c)))
+    rows = (few ? need.slice(0, 3) : need).map(i => panelRow(i)).join('')
+      + (few ? `<button class="running strong" data-do="over" data-n="${n}">${need.length - 3} more need you</button>` : '')
+      + build.map(i => panelRow(i)).join('') + cont
+      + (rest ? `<button class="running" data-do="over" data-n="${n}">Running: ${rest}</button>` : '')
+  }
+  return `<div><div class="host"><span style="font-size:17px;color:var(--blue)">${h.path == 'LAN' ? '⌂' : '≈'}</span><div><b>${h.name}</b><span class="dim">${h.path}</span></div></div><div class="prows">${rows}</div></div>`
+}
+
+function mainRow(i, showsFolder) {
+  const icons = i.acts.filter(a => ICON[a]), more = i.acts.filter(a => a == 'Restart' || a.startsWith('Open')), big = i.acts.filter(a => !icons.includes(a) && !more.includes(a))
+  const kind = { dev: st.v == 'T' ? 'dev container' : i.n, task: 'task', server: 'dev server', notebook: 'notebook server' }[i.k]
+  const sub = [i.k == 'agent' || i.k == 'container' ? i.tool : kind, showsFolder ? folder(i) : i.wt && `worktree ${i.wt}`, i.place].filter(Boolean).join(', ')
+  return `<div class="wrap"><div class="row">${mark(i)}<div class="txt"><div>${esc(nameOf(i))}</div><div><span class="${needs(i) ? 'strong' : ''}">${esc(i.s)}</span> <span class="dim">· ${esc(sub)}</span></div></div>
+    ${big.map(a => btn(i, a, 'm')).join('')}${icons.map(a => btn(i, a, 'm', 'ico')).join('')}${menu(i, more, 'm')}</div>${box2(i, 'm')}</div>`
+}
+/// Compose stacks as one line, at the place of their first container.
+function list(items, showsFolder) {
+  const seen = new Set()
+  return items.map(i => {
+    if (!i.stack || needs(i)) return mainRow(i, showsFolder)
+    if (seen.has(i.stack)) return ''
+    seen.add(i.stack)
+    const all = items.filter(x => x.stack == i.stack), open = st.folds[i.stack]
+    return `<div class="wrap"><div class="row"><button class="fold" data-do="fold" data-key="${i.stack}">${open ? '▾' : '▸'}</button>${st.v == 'T' || st.icons == 'none' ? '' : shape('stack')}<div class="txt"><div>${i.stack}</div><div>${all.filter(x => x.run).length} of ${all.length} running <span class="dim">· Compose stack${showsFolder && i.f ? ', ' + i.f : ''}</span></div></div></div>${open ? `<div class="kids">${all.map(x => mainRow(x)).join('')}</div>` : ''}</div>`
+  }).join('')
+}
+const group = (title, small, body) => `<div class="group"><h3>${esc(title)}${small ? `<small>${esc(small)}</small>` : ''}</h3><div class="card">${body}</div></div>`
+
+function overviewA(h) {
+  const names = [...new Set(h.items.map(i => i.p).filter(Boolean))]
+  const of = p => h.items.filter(i => (i.p ?? null) == p)
+  const use = p => Math.min(...of(p).map(i => i.ord ?? 1e9))
+  const alive = p => of(p).some(i => needs(i) || i.run)
+  const idle = names.filter(p => !alive(p) && use(p) < 1e9).sort((a, b) => use(a) - use(b)).slice(0, 3)
+  const order = names.filter(p => alive(p) || idle.includes(p)).sort((a, b) => use(a) - use(b) || a.localeCompare(b))
+  if (alive(null)) order.push(null)
+  return first(order, p => of(p).some(needs)).map(p => {
+    const all = of(p), need = first(all.filter(needs), waits), d = p ? all.filter(i => i.k == 'dev' && !need.includes(i)) : []
+    const on = all.filter(i => i.run && !need.includes(i) && !d.includes(i))
+    const recent = all.filter(i => !i.run && !need.includes(i) && !d.includes(i) && i.used != null).sort(byUse('used')).slice(0, 3)
+    return group(p ?? 'Other', p ? '~/code/' + p : 'without a project', list([...need, ...d, ...on, ...recent]))
+  }).join('')
+}
+function overviewB(h) {
+  const need = first(h.items.filter(needs), waits), on = h.items.filter(i => i.run && !needs(i)).sort(byUse('ord'))
+  const recent = h.items.filter(i => !i.run && !needs(i) && i.used != null).sort(byUse('used')).slice(0, 5)
+  return [['Needs you', need], ['Running', on], ['Last used', recent]].filter(s => s[1].length).map(s => group(s[0], '', list(s[1], true))).join('')
+}
+function overviewT(h) {
+  const now = h.items.filter(i => waits(i) || i.k == 'task' && i.run), pins = h.items.filter(i => i.pin && !now.includes(i))
+  const recent = h.items.filter(i => i.used != null && !now.includes(i) && !i.pin).sort(byUse('used')).slice(0, 3)
+  return (now.length ? group('Now', '', list(now, true)) : '') + group('Pinned', '', pins.length ? list(pins, true) : '<div class="row">Pin a container or a task to keep it here and in the menu bar.</div>')
+    + (recent.length ? group('Last used', '', list(recent, true)) : '<h3>Last used</h3><p class="dim">Containers and tasks you use show here.</p>')
+}
+function overview(h) {
+  if (st.v == 'T') return overviewT(h)
+  return ((st.v == 'A' ? overviewA : overviewB)(h) || '<p>Nothing is running on this host.</p>')
+    + (h.folders ? '' : '<div class="hint">Add a project folder to see tasks, dev servers and notebooks.<button class="act" data-do="say" data-t="Opens Settings">Settings…</button></div>')
+}
+
+function render() {
+  history.replaceState(null, '', `?variant=${st.v}&day=${st.day}&rows=${st.rows}&icons=${st.icons}&cols=${st.cols}`)
+  const h = hosts[st.sel]
+  const seg = (key, all) => `<span class="seg">${all.map(([k, n]) => `<button data-do="set" data-key="${key}" data-v="${k}" aria-pressed="${st[key] == k}">${n}</button>`).join('')}</span>`
+  document.getElementById('app').innerHTML = `
+  <div class="controls"><b>PROTOTYPE</b>${seg('day', Object.entries(DAYS).map(([k, d]) => [k, d[0]]))}
+    <span>Panel with many rows: ${seg('rows', [['all', 'Show all'], ['few', 'At most 3 that need you']])}</span>
+    <span>Several hosts: ${seg('cols', [['2', 'Two columns'], ['1', 'One column']])}</span>
+    <span>Type of item: ${seg('icons', [['badge', 'Icon with state'], ['beside', 'State, then icon'], ['none', 'No icon']])}</span>
+    <button class="act" data-do="event">A coding agent starts to wait</button><button class="act" data-do="reopen">Close and open again</button></div>
+  <div class="places"><div><p class="cap">Menu-bar panel</p><div class="panelwin ${st.cols == '2' && hosts.length > 1 ? 'two' : ''}"><div class="cmds"><div>Open Pilotlight<span>⌘O</span></div><div>Settings…<span>⌘,</span></div><div>Quit Pilotlight<span>⌘Q</span></div></div>
+    <div class="hosts">${st.cols == '2' && hosts.length > 1 ? [0, 1].map(c => `<div class="col">${hosts.map((x, n) => n % 2 == c ? panelHost(x, n) : '').join('')}</div>`).join('') : hosts.map(panelHost).join('')}</div></div></div>
+  <div style="flex:1 1 700px"><p class="cap">Overview in the main window</p><div class="win"><div class="sidebar">${hosts.map((x, n) => `<button data-do="over" data-n="${n}" aria-current="${n == st.sel}">${x.name}</button>`).join('')}</div>
+    <div class="page"><b style="font-size:16px">${h.path}</b><div class="tabs"><div>Overview</div><div>Containers</div><div>Agents</div><div>Projects</div><div>Vitals</div></div>
+    <div class="cols"><div class="main">${overview(h)}</div><div class="vit"><b>Vitals</b><br><br><p>CPU <span>12 %</span></p><p>Memory <span>17 of 62 GiB</span></p><p>Disk <span>103 of 928 GiB</span></p><p>Host agent <span>✓</span></p></div></div></div></div></div></div>
+  ${st.toast ? `<div class="toast" role="status">${esc(st.toast)}</div>` : ''}
+  <div class="switch"><button data-do="cycle" data-by="-1" aria-label="Previous">←</button><span>${st.v == 'T' ? '' : st.v + ': '}${VARIANTS[st.v]}</span><button data-do="cycle" data-by="1" aria-label="Next">→</button></div>`
+}
+
+const find = id => hosts.flatMap(h => h.items).find(i => i.id == id)
+function run(i, a) {
+  const h = hosts.find(h => h.items.includes(i))
+  h.items.forEach(x => { if (x.used != null) x.used++ })
+  i.used = 0
+  if (a == 'Log') { st.open = { id: i.id, a, w: st.lastW }; return }
+  if (a == 'Terminal' || a.startsWith('Open')) { st.toast = `${a}: ${i.n}`; return }
+  if (a == 'Approve' || a == 'Deny') Object.assign(i, { tone: 'work', s: 'working', acts: [], cmd: null })
+  if (a == 'Restart') Object.assign(i, { tone: 'work', s: 'Up 1 second', run: true })
+  if (a == 'Stop') Object.assign(i, { tone: 'quiet', run: false, s: 'stopped just now', acts: ['dev', 'container'].includes(i.k) ? OFF : i.k == 'task' ? ['Run', 'Log'] : [] })
+  if (a == 'Run' || a == 'Start') Object.assign(i, { tone: 'work', run: true, s: i.k == 'task' ? 'running for 1 s' : 'Up 1 second', acts: i.k == 'dev' ? DEV : i.k == 'container' ? BOX : ['Stop', 'Log'] })
+  // A dev server or a session that stopped is gone.
+  if (a == 'Stop' && ['server', 'agent'].includes(i.k)) h.items.splice(h.items.indexOf(i), 1)
+  st.toast = `${a}: ${i.n}`
+}
+const cycle = by => { const k = Object.keys(VARIANTS); st.v = k[(k.indexOf(st.v) + by + k.length) % k.length]; st.open = st.menu = null; snap() }
+const DO = {
+  set: d => { st[d.key] = d.v; if (d.key == 'day') load() },
+  cycle: d => cycle(+d.by),
+  over: d => { st.sel = +d.n; st.toast = 'Opens the overview of ' + hosts[st.sel].name },
+  go: d => { st.toast = 'Opens the main window on the tab ' + ({ agent: 'Agents', dev: 'Containers', container: 'Containers' }[d.k] ?? 'Projects') },
+  say: d => { st.toast = d.t },
+  fold: d => { st.folds[d.key] = !st.folds[d.key] },
+  close: () => { st.open = null },
+  yes: () => { const o = st.open; st.open = null; run(find(o.id), o.a) },
+  act: d => { const i = find(d.id); st.lastW = d.w; if (['Stop', 'Restart', 'Approve'].includes(d.a)) st.open = { id: i.id, a: d.a, w: d.w }; else run(i, d.a) },
+  event: () => { const i = hosts.flatMap(h => h.items).find(i => i.k == 'agent' && i.tone != 'wait'); if (i) Object.assign(i, { tone: 'wait', s: 'waiting for input', run: true }); st.toast = i ? `${i.n} now waits for you` : 'No other coding agent here' },
+  reopen: () => { snap(); st.open = st.menu = null; st.toast = 'The order by last use is new now' } }
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-do]'), key = st.menu
+  st.menu = null
+  if (b) { st.toast = ''; b.dataset.do == 'menu' ? st.menu = key == b.dataset.key ? null : b.dataset.key : DO[b.dataset.do](b.dataset) } else if (!key) return
+  render()
+})
+document.addEventListener('keydown', e => { const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (by) { cycle(by); render() } })
+load(); render()
+</script>
+</html>
