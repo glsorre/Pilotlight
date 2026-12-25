@@ -14,6 +14,7 @@
 </p>
 
 <p align="center">
+  <a href="#how-it-works">How it works</a> ·
   <a href="#get-started">Get started</a> ·
   <a href="#private-by-design">Privacy</a> ·
   <a href="#contributing">Contributing</a>
@@ -35,7 +36,7 @@ Pilotlight answers from the menu bar. It runs entirely on your own devices and y
 
 ### Know how you are connected
 
-See how your Mac reaches each machine right now: home LAN, Tailscale direct or relayed, another VPN, or the internet. You also see if it is asleep or unreachable.
+See how your Mac reaches each machine right now: home LAN, Tailscale direct or relayed, another VPN, or the internet. If it does not answer, see whether it is asleep or unreachable.
 
 <p align="center">
   <img src="docs/images/panel.png" width="340" alt="The menu-bar panel with two hosts, a waiting coding agent and a running container">
@@ -43,7 +44,7 @@ See how your Mac reaches each machine right now: home LAN, Tailscale direct or r
 
 ### Wake it from anywhere
 
-At home, your Mac wakes the machine itself. Away, a small relay on your home LAN does it. You get a notification when the machine is up.
+One click, at home or away, and a notification when the machine is up.
 
 ### No surprise downloads
 
@@ -51,7 +52,7 @@ Know before you connect whether the server that your editor needs is already the
 
 ### Keep an eye on your coding agents
 
-See what your Claude Code, Codex and opencode sessions are doing, which ones wait for you, and which Grok Build sessions are open. Allow or deny a command or an edit of opencode, once.
+See what your Claude Code, Codex and opencode sessions are doing, and which ones wait for you. When opencode asks to run a command or edit a file, allow it once or deny it. For Grok Build, see which sessions are open.
 
 <p align="center">
   <img src="docs/images/agents.png" width="800" alt="The Agents tab, with a Claude Code session that waits for input">
@@ -59,7 +60,8 @@ See what your Claude Code, Codex and opencode sessions are doing, which ones wai
 
 ### Act without opening your editor
 
-- Start, stop and restart containers, read their last log lines, and open a terminal or a dev container in them.
+- Start, stop and restart containers, even those inside another container, and read their last log lines.
+- Open a terminal in a container, or a dev container in your editor.
 - Run the tasks of your projects, from mise, `package.json` or `tasks.json`.
 - See and stop dev servers and Jupyter servers.
 
@@ -70,6 +72,41 @@ CPU, memory, GPU, temperature, disk, network, uptime and containers, with graphs
 <p align="center">
   <img src="docs/images/vitals.png" width="800" alt="The Vitals tab: graphs of CPU, memory, GPU and temperature">
 </p>
+
+## How it works
+
+Pilotlight has three parts, all on your own devices. Only the Mac app is required.
+
+```mermaid
+flowchart LR
+    accTitle: The parts of Pilotlight
+    accDescr: The Mac app runs quick actions on a host over SSH, and gets the state of the host from the host agent over Tailscale. Away from home, the Mac app asks the relay over Tailscale to wake a host, and the relay sends the wake packet on the home LAN.
+
+    subgraph mac["Your Mac, at home or away"]
+        app["<b>Mac app</b><br>in the menu bar"]
+    end
+
+    subgraph lan["Your home LAN"]
+        relay["<b>Relay</b> (optional)<br>on an always-on device"]
+        subgraph host["Host (one or more)"]
+            machine["<b>Your dev machine</b><br>containers, tasks, coding agents"]
+            agent["<b>Host agent</b> (optional)<br>read-only"]
+        end
+    end
+
+    app -->|"quick actions, over SSH"| machine
+    agent -->|"state, over Tailscale"| app
+    app -.->|"wake request, over Tailscale"| relay
+    relay -.->|"wake packet, on the LAN"| machine
+```
+
+The dotted lines show a wake while you are away. A wake packet works only inside your home LAN, and Tailscale cannot carry it, so the relay sends it for you. At home, your Mac sends it straight to the host.
+
+| Part | Runs on | What it does | Without it |
+|---|---|---|---|
+| **Mac app** | your Mac | Shows your hosts, wakes them and runs quick actions | |
+| **Host agent** | each host | Reports vitals, installed editor servers and when the host goes to sleep. Read-only | A sleeping host shows as "unreachable". The app reads the main vitals and the editor servers of a Linux host over SSH, only while its window is in front, without GPU and temperature. A Mac host shows neither |
+| **Relay** | an always-on Linux device at home, such as a Raspberry Pi | Wakes your hosts while you are away | You can wake hosts only from home |
 
 ## Private by design
 
@@ -89,21 +126,11 @@ CPU, memory, GPU, temperature, disk, network, uptime and containers, with graphs
 - For wake: Wake-on-LAN turned on in each host. A MacBook used as a host may wake only on AC power.
 - For quick actions, and for vitals without the host agent: SSH access to the host.
 
-Pilotlight has three parts:
-
-| Part | Runs on | What it does |
-|---|---|---|
-| **Mac app** | your Mac | The menu-bar app |
-| **Host agent** | each host | Reports its state. Read-only |
-| **Relay** | an always-on Linux device at home, such as a Raspberry Pi | Wakes your hosts while you are away |
-
-The host agent and the relay are optional. Without the host agent, the app reads the main vitals and the VS Code server check of a Linux host over SSH, only while its window is in front. GPU and temperature need the host agent, and a sleeping host shows as "unreachable". A Mac host without it has no vitals and no server check. Without the relay, you can wake hosts only from home.
-
 ### 1. Build the Mac app
 
 [Build it with Xcode](docs/DEVELOPMENT.md#build-on-a-mac), then add your hosts in its Settings.
 
-### 2. Install the host agent
+### 2. Install the host agent (optional)
 
 On each Linux host:
 
@@ -113,7 +140,7 @@ curl -fsSL https://github.com/glsorre/Pilotlight/releases/latest/download/instal
 
 [All steps for Linux](host-agent/README.md), including the firewall. For a host that is a Mac, [build it yourself](host-agent/README-macos.md).
 
-### 3. Install the relay
+### 3. Install the relay (optional)
 
 On an always-on Linux device on your home LAN:
 
