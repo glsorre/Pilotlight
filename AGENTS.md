@@ -88,11 +88,13 @@ Starts after the core prototype works.
 | `apple/` | SwiftUI app: menu-bar panel, main window, Settings; `HostPage.swift` has the tabs of the host page; `Terminal.swift` runs the terminal script. XcodeGen makes the Xcode project |
 | `relay/` | Relay setup steps, example config, service file |
 | `host-agent/` | Host agent setup steps, example config, service file |
-| `install/` | `install.sh`: installs, updates and removes the relay and host agent on Linux. The timer that runs it once a day |
+| `install/` | `install.sh`: installs, updates and removes the relay and host agent on Linux, and the host agent on a Mac. The systemd timer that runs it once a day, and the LaunchDaemon that runs it every hour on a Mac |
 | `scripts/package-services.sh`, `scripts/sign-services.sh` | Pack and sign a release of the relay and host agent, for `release-services.yml` |
+| `scripts/mac-test-release.sh` | Makes a release of the Mac host agent in a folder, to test `install.sh` and updates on a Mac before a public release |
+| `scripts/sign-mac-agent.sh` | Signs the Mac host agent with Developer ID, in `release-services.yml`. A `services-vtest-*` tag runs only this, and publishes nothing |
 | `spike/` | Example client config, sandbox check, VS Code Server watcher, look for containers inside containers |
 
-The host agent runs on Linux and macOS. It sends the sleep notice, the server builds and the vitals. The update check is in Mac builds only, through Apple's own TLS, behind the `update-check` feature. The host agent for a Mac is built with `--no-default-features --features temperature`, so the relay and host agent contain no HTTP code. On Linux, a systemd timer updates them with `install.sh`, as root and apart from them. The design is in #65. The app is built without `temperature`, which needs private macOS functions that the App Store refuses. The devcontainer has no Apple SDK: it can type-check for macOS, but only a Mac or CI can link.
+The host agent runs on Linux and macOS. It sends the sleep notice, the server builds and the vitals. The update check is in Mac builds only, through Apple's own TLS, behind the `update-check` feature. The host agent for a Mac is built with `--no-default-features --features temperature`, so the relay and host agent contain no HTTP code. On Linux, a systemd timer updates them with `install.sh`, as root and apart from them. The design is in #65. On a Mac with Apple silicon, a LaunchDaemon does the same: it starts every hour, but looks for an update only once a day and not in a dark wake. The design is in #85. `release-services.yml` publishes the Mac agent only if the repository variable `MAC_HOST_AGENT` is `yes`: do not set it before the tests in #85 have passed. The app is built without `temperature`, which needs private macOS functions that the App Store refuses. The devcontainer has no Apple SDK: it can type-check for macOS, but only a Mac or CI can link.
 
 Checks, as in CI:
 
@@ -130,7 +132,7 @@ The app builds only on macOS: see `docs/DEVELOPMENT.md`. `README.md` is the publ
 
 ## 6. Do not build yet
 
-Putting a host to sleep or keeping it awake during a task, actions on a whole Compose stack, a terminal inside Pilotlight, live logs, opening notebooks in the Mac's browser, prompts or any other input to coding agents except Approve and Deny, hosts on different LANs, mesh networks other than Tailscale and NetBird, VPS providers, automatic route switching, Docker updates, installers and auto-update for the Mac app or for hosts that are Macs.
+Putting a host to sleep or keeping it awake during a task, actions on a whole Compose stack, a terminal inside Pilotlight, live logs, opening notebooks in the Mac's browser, prompts or any other input to coding agents except Approve and Deny, hosts on different LANs, mesh networks other than Tailscale and NetBird, VPS providers, automatic route switching, Docker updates, installers and auto-update for the Mac app, a relay on a Mac.
 
 ## 7. What the spikes found
 

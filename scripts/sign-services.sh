@@ -7,7 +7,10 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 
 cp "$root/install/install.sh" "$out/"
 cd "$out"
-{ echo "version $version"; sha256sum ./*.tar.gz | sed 's|  \./|  |'; } > manifest
+# sha256sum is not on every Mac.
+sum=(sha256sum)
+command -v sha256sum > /dev/null || sum=(shasum -a 256)
+{ echo "version $version"; "${sum[@]}" ./*.tar.gz | sed 's|  \./|  |'; } > manifest
 rm -f manifest.sig
 ssh-keygen -q -Y sign -f "$key" -n pilotlight-release manifest
 

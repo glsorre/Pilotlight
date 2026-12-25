@@ -1,10 +1,12 @@
 #!/bin/sh
-# Installs the Pilotlight relay or host agent as a systemd service, updates it, and removes it.
+# Installs the Pilotlight relay or host agent as a service, updates it, and removes it. On Linux
+# with systemd, and the host agent also on a Mac, with launchd.
 #
 #   curl -fsSL https://github.com/glsorre/Pilotlight/releases/latest/download/install.sh | sh -s -- relay
 #
 # A copy stays in /usr/local/lib/pilotlight. A systemd timer runs it once a day as root, with
-# "update". Setup steps: relay/README.md and host-agent/README.md.
+# "update". On a Mac, launchd runs it every hour, with "scheduled": see there. Setup steps:
+# relay/README.md, host-agent/README.md and host-agent/README-macos.md.
 set -eu
 
 RELEASES=https://github.com/glsorre/Pilotlight/releases
@@ -15,14 +17,22 @@ RELEASE_KEY='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILuNMPD580UxeiRgNmt4K3OJwqNmuwN
 BIN=/usr/local/bin
 LIB=/usr/local/lib/pilotlight
 ETC=/etc/pilotlight
+# On a Mac: see choose.
 UNITS=/etc/systemd/system
 STATE=/var/lib/pilotlight
+# Only on a Mac: the names of the two LaunchDaemons, and their logs.
+LABEL=studio.flatlock.pilotlight.host-agent
+UPDATE_LABEL=$LABEL-update
+LOG=/Library/Logs/pilotlight-host-agent.log
+UPDATE_LOG=/Library/Logs/pilotlight-update.log
 
 say() { printf '%s\n' "$@"; }
 die() {
   printf 'pilotlight: %s\n' "$*" >&2
   exit 1
 }
+
+on_mac() { [ "$SYSTEM" = Darwin ]; }
 
 usage() {
   cat <<'END'
@@ -53,10 +63,21 @@ choose() {
     host-agent) PORT=7778 OTHER=pilotlight-relay UNIT=$PROGRAM@.service SERVICES="$PROGRAM@*.service" ;;
     *) die "\"$COMPONENT\" must be relay or host-agent" ;;
   esac
+  SERVICE_FILES="$UNIT pilotlight-update@.service pilotlight-update@.timer"
+  if on_mac; then
+    [ "$COMPONENT" = host-agent ] || die "the relay is for Linux only, not for a Mac"
+    UNITS=/Library/LaunchDaemons STATE=/var/db/pilotlight
+    UNIT=$LABEL.plist SERVICES=$LABEL
+    SERVICE_FILES="$UNIT $UPDATE_LABEL.plist"
+  fi
 }
 
 # The services of this program that run now.
 running() {
+  if on_mac; then
+    [ -z "$(process_of "$LABEL")" ] || say "$LABEL"
+    return
+  fi
   systemctl list-units --plain --no-legend --state=active "$SERVICES" | cut -d' ' -f1
 }
 
@@ -65,6 +86,15 @@ enabled() {
   for link in "$UNITS"/multi-user.target.wants/$SERVICES; do
     [ ! -L "$link" ] || say "${link##*/}"
   done
+}
+
+# The process of a service, or nothing.
+process_of() {
+  if on_mac; then
+    launchctl print "system/$1" 2> /dev/null | sed -n 's/^[[:space:]]*pid = \([0-9]*\)$/\1/p' | head -n 1
+  else
+    systemctl show -p MainPID --value "$1" | grep -vx 0 || true
+  fi
 }
 
 installed_version() {
@@ -99,6 +129,11 @@ fetch_manifest() {
   say "$VERSION" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' || die "the release has no valid version"
 }
 
+# sha256sum is not on every Mac.
+check_sum() {
+  if command -v sha256sum > /dev/null; then sha256sum -c "$1"; else shasum -a 256 -c "$1"; fi
+}
+
 # Puts the files of the release in $WORK/new.
 fetch_files() {
   case $(uname -m) in
@@ -107,12 +142,14 @@ fetch_files() {
     armv7l) arch=armv7 ;;
     *) die "there is no version for this processor: $(uname -m)" ;;
   esac
+  # check_mac has checked the processor.
+  ! on_mac || arch=macos-aarch64
   archive=$PROGRAM-$arch.tar.gz
   grep "^[0-9a-f]\{64\}  $archive\$" "$WORK/manifest" > "$WORK/checksum" ||
-    die "there is no $PROGRAM for this processor: $(uname -m)"
+    die "release $VERSION has no $PROGRAM for this device: $archive"
   # Not "latest": that may be another release by now.
   download "download/services-v$VERSION/$archive" "$WORK/$archive"
-  (cd "$WORK" && sha256sum -c checksum > /dev/null 2>&1) ||
+  (cd "$WORK" && check_sum checksum > /dev/null 2>&1) ||
     die "the download is damaged, so nothing was installed"
   mkdir "$WORK/new"
   tar -xzf "$WORK/$archive" -C "$WORK/new" --no-same-owner
@@ -130,54 +167,152 @@ put() {
 # has the old version, so the next one repeats it.
 put_files() {
   $SUDO install -d "$BIN" "$LIB" "$UNITS"
-  put 644 "$1/$UNIT" "$UNITS/$UNIT"
-  put 644 "$1/pilotlight-update@.service" "$UNITS/pilotlight-update@.service"
-  put 644 "$1/pilotlight-update@.timer" "$UNITS/pilotlight-update@.timer"
+  for file in $SERVICE_FILES; do
+    # Only the files for a Mac have something to fill in. The minute spreads the downloads.
+    sed -e "s/YOUR_ACCOUNT/$ACCOUNT/" -e "s/UPDATE_MINUTE/$(($$ % 60))/" "$1/$file" > "$WORK/service"
+    put 644 "$WORK/service" "$UNITS/$file"
+  done
   put 755 "$1/install.sh" "$LIB/install.sh"
   put 755 "$1/$PROGRAM" "$BIN/$PROGRAM"
-  $SUDO systemctl daemon-reload
+  on_mac || $SUDO systemctl daemon-reload
+}
+
+restart() {
+  if on_mac; then
+    unload "$1"
+    load "$1"
+  else
+    $SUDO systemctl restart "$1"
+  fi
 }
 
 # Whether a service still has the same process 10 seconds after its start.
 stays_up() {
-  pid=$(systemctl show -p MainPID --value "$1")
-  [ "$pid" != 0 ] || return 1
+  # launchd does not wait until the program runs.
+  ! on_mac || sleep 1
+  pid=$(process_of "$1")
+  [ -n "$pid" ] || return 1
   sleep 10
-  systemctl is-active --quiet "$1" && [ "$(systemctl show -p MainPID --value "$1")" = "$pid" ]
+  on_mac || systemctl is-active --quiet "$1" || return 1
+  [ "$(process_of "$1")" = "$pid" ]
 }
 
 # Restarts the services in $1. Fails if one does not stay up.
 restart_all() {
   for service in $1; do
-    $SUDO systemctl restart "$service" && stays_up "$service" || return 1
+    restart "$service" && stays_up "$service" || return 1
   done
+}
+
+# --- Only on a Mac ---------------------------------------------------------------------------
+
+check_mac() {
+  # Not uname: it says x86_64 in a terminal that runs under Rosetta.
+  [ "$(sysctl -n hw.optional.arm64 2> /dev/null)" = 1 ] ||
+    die "on a Mac, this needs Apple silicon. For an Intel Mac, build it: host-agent/README-macos.md"
+  [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 14 ] || die "this needs macOS 14 or later"
+  # The updater runs these files as root, so nobody else may replace them. Homebrew on an Intel Mac
+  # gave some of these folders to the user, and they can move to a new Mac.
+  for folder in /usr/local "$BIN" /usr/local/lib "$LIB"; do
+    [ -e "$folder" ] || continue
+    [ -z "$(find "$folder" -maxdepth 0 \( ! -user root -o -perm -020 -o -perm -002 \))" ] ||
+      die "not only root can change $folder, so automatic updates are not safe there. To correct it:
+  sudo chown root:wheel $folder && sudo chmod 755 $folder"
+  done
+}
+
+loaded() { launchctl print "system/$1" > /dev/null 2>&1; }
+
+load() {
+  $SUDO launchctl enable "system/$1"
+  $SUDO launchctl bootstrap system "$UNITS/$1.plist"
+}
+
+# launchd may need a moment to stop a service, and cannot load it again before that.
+unload() {
+  loaded "$1" || return 0
+  $SUDO launchctl bootout "system/$1" 2> /dev/null || true
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    loaded "$1" || return 0
+    sleep 1
+  done
+  return 1
+}
+
+# The account in the LaunchDaemon file that is installed.
+account_on_mac() {
+  [ ! -e "$UNITS/$UNIT" ] || plutil -extract UserName raw -o - "$UNITS/$UNIT" 2> /dev/null || true
+}
+
+# Whether this is a dark wake: the Mac works for a moment, with the screen off, and sleeps again. An
+# agent that starts then says hello, and the app would show a sleeping host as awake. If macOS does
+# not say it in the way that is known here, this is false.
+dark_wake() {
+  can=$(pmset -g systemstate 2> /dev/null | grep 'Capabilities are:') || return 1
+  case $can in
+    *Graphics*) return 1 ;;
+    *CPU*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# Keeps the end of a log of more than 1 MB. In place, because launchd keeps the file open.
+shorten() {
+  [ -f "$1" ] && [ "$(wc -c < "$1")" -gt 1000000 ] || return 0
+  tail -n 2000 "$1" > "$WORK/log"
+  cat "$WORK/log" > "$1"
+}
+
+# Every hour, from launchd: a Mac that mostly sleeps would miss one fixed time in the day. Without a
+# full day since the last look, or in a dark wake, it ends without network traffic.
+scheduled() {
+  on_mac || die "\"scheduled\" is only for a Mac"
+  shorten "$LOG"
+  shorten "$UPDATE_LOG"
+  [ -z "$(find "$STATE/$COMPONENT.looked" -mmin -1440 2> /dev/null)" ] || return 0
+  ! dark_wake || return 0
+  update
+}
+
+# After this, "scheduled" waits a day. Not after a failed download: that is tried again in an hour.
+looked() {
+  on_mac || return 0
+  mkdir -p "$STATE"
+  : > "$STATE/$COMPONENT.looked"
 }
 
 # --- Update ----------------------------------------------------------------------------------
 
 update() {
-  [ "$(id -u)" = 0 ] || die "an update needs root: sudo systemctl start pilotlight-update@$COMPONENT"
+  [ "$(id -u)" = 0 ] || die "an update needs root: $UPDATE_NOW"
   [ -x "$BIN/$PROGRAM" ] || die "$PROGRAM is not installed"
+  if on_mac; then
+    ACCOUNT=$(account_on_mac)
+    [ -n "$ACCOUNT" ] || die "there is no account in $UNITS/$UNIT. Run the install command again"
+  fi
   before=$(installed_version)
   fetch_manifest
   if [ "$before" = "$VERSION" ] || { [ -n "$before" ] && older "$VERSION" "$before"; }; then
+    looked
     say "$PROGRAM $before is up to date"
     return
   fi
   failed=$STATE/$COMPONENT.failed
   if [ -f "$failed" ] && [ "$(cat "$failed")" = "$VERSION" ]; then
+    looked
     say "$PROGRAM $VERSION did not work here, so $before stays until the next release"
     return
   fi
   fetch_files
+  looked
 
   # One step back.
   previous=$STATE/$COMPONENT.previous
   rm -rf "$previous"
   mkdir -p "$previous"
-  for file in "$BIN/$PROGRAM" "$LIB/install.sh" "$UNITS/$UNIT" \
-    "$UNITS/pilotlight-update@.service" "$UNITS/pilotlight-update@.timer"; do
-    cp -p "$file" "$previous/"
+  cp -p "$BIN/$PROGRAM" "$LIB/install.sh" "$previous/"
+  for file in $SERVICE_FILES; do
+    cp -p "$UNITS/$file" "$previous/"
   done
 
   # A service that does not run stays like that: maybe the user stopped it.
@@ -207,10 +342,26 @@ ask() {
 
 can_ask() { (: < /dev/tty) 2> /dev/null; }
 
+# On a Mac, the command is often only inside the app.
+tailscale() {
+  app=/Applications/Tailscale.app/Contents/MacOS/Tailscale
+  if ! (unset -f tailscale && command -v tailscale > /dev/null) && [ -x $app ]; then
+    TAILSCALE_BE_CLI=1 $app "$@"
+  else
+    command tailscale "$@"
+  fi
+}
+
 find_address() {
   [ -z "$LISTEN" ] || return 0
-  command -v tailscale > /dev/null || die "Tailscale is not installed on this device"
   address=$(tailscale ip -4 2> /dev/null | head -n 1) || true
+  if on_mac && [ -z "$address" ] && can_ask; then
+    ask "Tailscale address of this Mac, from its Tailscale menu:"
+    address=$ANSWER
+  fi
+  if [ -z "$address" ] && ! on_mac; then
+    (unset -f tailscale && command -v tailscale > /dev/null) || die "Tailscale is not installed on this device"
+  fi
   [ -n "$address" ] || die "Tailscale has no address. Is it connected? See: tailscale status"
   LISTEN=$address:$PORT
 }
@@ -251,6 +402,11 @@ make_config() {
     [ -z "$given" ] || die "wrong config: $problem"
     say "That does not work: $problem" "Again, please."
     ALLOW='' HOSTS=''
+    # On a Mac, this address may have been an answer too.
+    if on_mac; then
+      LISTEN=''
+      find_address
+    fi
   done
 }
 
@@ -259,7 +415,12 @@ choose_service() {
     SERVICE=$UNIT
     return
   fi
-  old=$(enabled | head -n 1)
+  if on_mac; then
+    old=''
+    [ -n "$ACCOUNT" ] || ACCOUNT=$(account_on_mac)
+  else
+    old=$(enabled | head -n 1)
+  fi
   if [ -z "$ACCOUNT" ]; then
     if [ -n "$old" ]; then
       ACCOUNT=${old#"$PROGRAM@"}
@@ -273,9 +434,21 @@ choose_service() {
   [ -n "$ACCOUNT" ] || die "choose the account that you connect to this host with: --user <account>"
   id "$ACCOUNT" > /dev/null 2>&1 || die "there is no account \"$ACCOUNT\""
   SERVICE=$PROGRAM@$ACCOUNT.service
+  ! on_mac || SERVICE=$LABEL
 }
 
 firewall_hint() {
+  if on_mac; then
+    firewall=/usr/libexec/ApplicationFirewall/socketfilterfw
+    case $($firewall --getglobalstate 2> /dev/null) in
+      *enabled*)
+        say "" "This Mac has its firewall on. If your own Mac cannot connect, allow the program:" \
+          "  sudo $firewall --add $BIN/$PROGRAM" \
+          "  sudo $firewall --unblockapp $BIN/$PROGRAM"
+        ;;
+    esac
+    return
+  fi
   port=$(sed -n 's/^[[:space:]]*listen[[:space:]]*=.*:\([0-9]*\)[[:space:]]*$/\1/p' "$CONFIG")
   if systemctl is-active --quiet firewalld; then
     say "" "This device has a firewall. If your Mac cannot connect, open the port:" \
@@ -312,26 +485,48 @@ install_program() {
     put 644 "$WORK/config" "$CONFIG"
   fi
 
-  # The host agent now runs as another account.
-  for old in $(enabled) $(running); do
-    [ "$old" = "$SERVICE" ] || $SUDO systemctl disable --now "$old"
-  done
   $SUDO rm -f "$STATE/$COMPONENT.failed"
-  $SUDO systemctl enable "$SERVICE"
+  if on_mac; then
+    # launchd opens the log as the agent's account, which cannot make files there.
+    [ -e "$LOG" ] || $SUDO install -m 644 /dev/null "$LOG"
+    $SUDO chown "$ACCOUNT" "$LOG"
+  else
+    # The host agent now runs as another account.
+    for old in $(enabled) $(running); do
+      [ "$old" = "$SERVICE" ] || $SUDO systemctl disable --now "$old"
+    done
+    $SUDO systemctl enable "$SERVICE"
+  fi
   if ! restart_all "$SERVICE"; then
-    $SUDO journalctl -u "$SERVICE" -n 10 --no-pager -o cat || true
+    if on_mac; then
+      tail -n 10 "$LOG" || true
+    else
+      $SUDO journalctl -u "$SERVICE" -n 10 --no-pager -o cat || true
+    fi
     die "$PROGRAM is installed, but does not stay up. The reason is above"
   fi
 
-  if [ "$AUTO_UPDATE" = yes ]; then
+  log="journalctl -u $SERVICE"
+  if on_mac; then
+    log=$LOG
+    unload "$UPDATE_LABEL" || die "launchd does not stop the updater. Run the install command again"
+    if [ "$AUTO_UPDATE" = yes ]; then
+      load "$UPDATE_LABEL"
+      updates="It updates itself once a day. To turn that off, install it again with --no-auto-update"
+    else
+      # Stays off after a restart too.
+      $SUDO launchctl disable "system/$UPDATE_LABEL"
+      updates="It does not update itself. To update it: $UPDATE_NOW"
+    fi
+  elif [ "$AUTO_UPDATE" = yes ]; then
     $SUDO systemctl enable --now "pilotlight-update@$COMPONENT.timer"
     updates="It updates itself once a day. To turn that off: sudo systemctl disable --now pilotlight-update@$COMPONENT.timer"
   else
     $SUDO systemctl disable --now "pilotlight-update@$COMPONENT.timer"
-    updates="It does not update itself. To update it: sudo systemctl start pilotlight-update@$COMPONENT"
+    updates="It does not update itself. To update it: $UPDATE_NOW"
   fi
   say "" "$PROGRAM $VERSION runs, and starts with this device." "$updates" \
-    "Config: $CONFIG" "Log: journalctl -u $SERVICE" \
+    "Config: $CONFIG" "Log: $log" \
     "Address for the app: $(sed -n 's/^[[:space:]]*listen[[:space:]]*=[[:space:]]*//p' "$CONFIG")"
   firewall_hint
 }
@@ -340,6 +535,18 @@ install_program() {
 
 uninstall() {
   [ -e "$BIN/$PROGRAM" ] || [ -e "$UNITS/$UNIT" ] || die "$PROGRAM is not installed"
+  if on_mac; then
+    for service in "$UPDATE_LABEL" "$LABEL"; do
+      unload "$service" || die "launchd does not stop $service. Try again"
+    done
+    for file in $SERVICE_FILES; do
+      $SUDO rm -f "$UNITS/$file"
+    done
+    $SUDO rm -f "$BIN/$PROGRAM" "$LOG" "$UPDATE_LOG"
+    $SUDO rm -rf "$LIB" "$STATE"
+    removed
+    return
+  fi
   [ ! -e "$UNITS/pilotlight-update@.timer" ] ||
     $SUDO systemctl disable --now "pilotlight-update@$COMPONENT.timer"
   for service in $(enabled) $(running); do
@@ -353,6 +560,10 @@ uninstall() {
     $SUDO rm -rf "$LIB" "$STATE"
   fi
   $SUDO systemctl daemon-reload
+  removed
+}
+
+removed() {
   say "$PROGRAM is removed."
   [ ! -e "$CONFIG" ] || say "Your config is still there: $CONFIG"
 }
@@ -361,6 +572,7 @@ uninstall() {
 
 # Everything is in functions, so a download that stops half way runs nothing.
 main() {
+  SYSTEM=$(uname -s)
   ACTION=install AUTO_UPDATE=yes COMPONENT='' LISTEN='' ALLOW='' HOSTS='' ACCOUNT=''
   while [ $# -gt 0 ]; do
     case $1 in
@@ -394,6 +606,8 @@ main() {
       --uninstall) ACTION=uninstall ;;
       # For the systemd timer.
       update) ACTION=update ;;
+      # For launchd.
+      scheduled) ACTION=scheduled ;;
       -*) die "unknown option $1. See --help" ;;
       *)
         [ -z "$COMPONENT" ] || die "one program at a time"
@@ -410,16 +624,27 @@ main() {
   [ "$COMPONENT" = relay ] || [ -z "$HOSTS" ] || die "--host is for the relay only"
   [ "$COMPONENT" = host-agent ] || [ -z "$ACCOUNT" ] || die "--user is for the host agent only"
 
-  [ "$(uname -s)" = Linux ] || die "this script is for Linux. For a Mac: host-agent/README-macos.md"
-  [ -d /run/systemd/system ] || die "this device does not use systemd"
+  case $SYSTEM in
+    Linux)
+      [ -d /run/systemd/system ] || die "this device does not use systemd"
+      UPDATE_NOW="sudo systemctl start pilotlight-update@$COMPONENT"
+      ;;
+    Darwin)
+      [ $ACTION = uninstall ] || check_mac
+      UPDATE_NOW="sudo sh $LIB/install.sh update $COMPONENT"
+      ;;
+    *) die "this script is for Linux, and for a host that is a Mac" ;;
+  esac
   SUDO=''
   if [ "$(id -u)" != 0 ]; then
     command -v sudo > /dev/null || die "there is no sudo here. Run this as root"
     SUDO=sudo
   fi
   if [ $ACTION != uninstall ]; then
-    for tool in curl tar sha256sum; do
-      command -v $tool > /dev/null || die "$tool is missing. Install it first"
+    sum=sha256sum
+    ! on_mac || sum=shasum
+    for tool in curl tar $sum; do
+      command -v "$tool" > /dev/null || die "$tool is missing. Install it first"
     done
     command -v ssh-keygen > /dev/null ||
       die "ssh-keygen is missing. Install openssh-client (Debian, Ubuntu) or openssh (Fedora, Arch) first"
@@ -431,6 +656,7 @@ main() {
   case $ACTION in
     install) install_program ;;
     update) update ;;
+    scheduled) scheduled ;;
     uninstall) uninstall ;;
   esac
 }

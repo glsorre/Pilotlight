@@ -1,9 +1,4 @@
-[env]
-CLAUDE_CONFIG_DIR = "/home/vscode/.claude"
-
 [tools]
-claude = { version = "latest", auto_update = true }
-gh = { version = "latest", auto_update = true }
 node = { version = "lts", auto_update = true }
 rust = { version = "latest", auto_update = true }
 zig = { version = "latest", auto_update = true }

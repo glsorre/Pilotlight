@@ -152,6 +152,22 @@ CI runs the agent as a LaunchDaemon on GitHub's macOS 15 runner, without Tailsca
 | OrbStack stopped | "Is it running?", and heartbeats go on | not tested |
 | The app shows this host as "Asleep" | "Asleep", also during a dark wake | not tested |
 
+## Installing and updating the host agent on a Mac (issue #85)
+
+The Mac is the host, and the Linux laptop is the client, so nothing here shows the app with a sleeping Mac host. CI runs `install.sh` under launchd on GitHub's macOS 15 runner, without Tailscale, sleep or firewall. Install and update with a test release: "Test the Mac installer without a release" in `docs/DEVELOPMENT.md`.
+
+| Case | Expected | Result |
+|---|---|---|
+| `pmset -g systemstate` with the Mac in use | a line "Capabilities are:" with "Graphics" | not tested |
+| The same with the Mac in use and the display off | the same | not tested |
+| The same in a dark wake | the line without "Graphics" | not tested |
+| Install over the agent installed by hand | it runs, the config stays, and the client gets `Hello` | not tested |
+| Install on a Mac without a config | it finds the Tailscale address, asks for the other one, and runs | not tested |
+| Firewall on, program allowed as the script shows | the client gets `Hello` | not tested |
+| Firewall on, after an update, both signed with Developer ID | the client gets `Hello`, and macOS does not ask | not tested |
+| Automatic updates on, for a day with some sleep | `/Library/Logs/pilotlight-update.log` shows one look for an update | not tested |
+| Uninstall | nothing left but the config | not tested |
+
 ## Server builds (issue #9)
 
 On the Mac, `pilotlight --config pilotlight.json vscode <host>` shows the builds that the host agent reports. On the host, `spike/watch-vscode-server.sh` lists them independently.
