@@ -107,7 +107,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-CI runs for pull requests and for pushes to `main`, but not if they change only Markdown files. The repository is public, so its runners, Macs included, cost nothing. The macOS job builds the app without signing it, so it is the only check of the Swift code outside a Mac. Still run these checks before a push straight to `main`.
+CI runs for pull requests and for pushes to `main`, but not if they change only Markdown files. Both `ci.yml` and `security.yml` can also be started by hand, on any branch: `gh workflow run ci.yml --ref <branch>`. The repository is public, so its runners, Macs included, cost nothing. The macOS job builds the app without signing it, so it is the only check of the Swift code outside a Mac. Still run these checks before a push straight to `main`.
 
 `security.yml` runs `cargo deny check` with `deny.toml` (advisories, and licences that allow MIT), CodeQL for Rust and the workflows, and dependency review on pull requests; weekly too. Dependabot (`.github/dependabot.yml`) opens weekly pull requests for Cargo, GitHub Actions and the devcontainer image. A new dependency with a licence that is not in `deny.toml` fails CI: ask Giuseppe before adding it there.
 
