@@ -21,7 +21,7 @@ enum HostTab: String, CaseIterable {
         switch self {
         case .overview: "square.grid.2x2"
         case .containers: "shippingbox"
-        case .agents: "terminal"
+        case .agents: ItemKind.codingAgent.symbol
         case .projects: "hammer"
         case .vitals: "waveform.path.ecg"
         }
@@ -78,7 +78,7 @@ struct HostPage: View {
     private var quickActions: some View {
         QuickActionsView(
             host: host, tab: chosen, asked: $asked, openGroups: $openGroups, showsInactive: $showsInactive
-        ) { chosen = $0 }
+        )
     }
 }
 

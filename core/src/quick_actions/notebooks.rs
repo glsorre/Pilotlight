@@ -9,8 +9,8 @@ use super::tasks::{
     State, HAS_DEV_CONTAINER, LOST,
 };
 use super::{
-    find_program, plain_text, project_folders, quote, ItemFolders, Plugin, QuickAction,
-    QuickActionItem, QuickActionResult, QuickActionTone, ACCOUNT, NOT_FOUND,
+    find_program, is_recent, plain_text, project_folders, quote, ItemFolders, ItemKind, Plugin,
+    QuickAction, QuickActionItem, QuickActionResult, QuickActionTone, ACCOUNT, NOT_FOUND,
 };
 use crate::settings::HostSettings;
 use crate::vitals::{duration, problem};
@@ -256,10 +256,14 @@ fn project_item(project: &Project, listing: &Listing, host: &str) -> QuickAction
         None => "not running".into(),
     };
     let tone = match last.map(|run| &run.state) {
-        Some(State::Ended { code, .. }) if *code != 0 => QuickActionTone::Failed,
+        Some(State::Ended { code, .. }) if *code != 0 && !is_running => QuickActionTone::Failed,
         _ if is_running => QuickActionTone::Working,
         _ => QuickActionTone::Quiet,
     };
+    let ended = last.and_then(|run| match run.state {
+        State::Ended { at, .. } => Some(at),
+        _ => None,
+    });
     QuickActionItem {
         pin_key: None,
         id: project.key.clone(),
@@ -273,6 +277,10 @@ fn project_item(project: &Project, listing: &Listing, host: &str) -> QuickAction
         inside_of: None,
         folders: ItemFolders::First(vec![project.folder.into()]),
         project: None,
+        kind: Some(ItemKind::NotebookServer),
+        needs_user: tone == QuickActionTone::Failed
+            && ended.is_some_and(|at| is_recent(at, listing.now)),
+        listens: false,
         is_active: is_running,
         actions,
     }
@@ -314,6 +322,9 @@ fn server_item(server: &Server, home: &str, host: &str) -> QuickActionItem {
         inside_of: None,
         folders: ItemFolders::First(vec![server.root_dir.clone()]),
         project: None,
+        kind: Some(ItemKind::NotebookServer),
+        needs_user: false,
+        listens: false,
         is_active: true,
         actions: vec![stop],
     }

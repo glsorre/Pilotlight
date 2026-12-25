@@ -282,6 +282,9 @@ mod tests {
                 inside_of: None,
                 folders,
                 project: None,
+                kind: None,
+                needs_user: false,
+                listens: false,
                 is_active: false,
                 actions: vec![],
             };

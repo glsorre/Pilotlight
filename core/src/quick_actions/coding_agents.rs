@@ -9,7 +9,7 @@ mod opencode;
 
 use super::containers::{self, in_item, in_place, place_of, Container, DevContainer, ANSWER};
 use super::{
-    find_program, ItemFolders, Plugin, QuickAction, QuickActionItem, QuickActionResult,
+    find_program, ItemFolders, ItemKind, Plugin, QuickAction, QuickActionItem, QuickActionResult,
     QuickActionTone, ACCOUNT, NOT_FOUND,
 };
 use crate::settings::HostSettings;
@@ -151,6 +151,9 @@ impl Plugin for CodingAgents {
                     inside_of: None,
                     folders: ItemFolders::NONE,
                     project: None,
+                    kind: None,
+                    needs_user: false,
+                    listens: false,
                     is_active: false,
                     actions: vec![],
                 };
@@ -200,6 +203,9 @@ impl Plugin for CodingAgents {
                 inside_of: None,
                 folders: ItemFolders::NONE,
                 project: None,
+                kind: None,
+                needs_user: false,
+                listens: false,
                 is_active: false,
                 actions: vec![],
             });
@@ -418,6 +424,7 @@ fn rows(
             request.denies_others.then_some(others),
         ];
         QuickActionItem {
+            needs_user: true,
             state: format!("{WAITS_FOR_PERMISSION} to {kind}"),
             tone: QuickActionTone::Waiting,
             detail: details.into_iter().flatten().collect::<Vec<_>>().join(", "),
@@ -505,6 +512,9 @@ fn item(
         inside_of: None,
         folders: ItemFolders::NONE,
         project: None,
+        kind: Some(ItemKind::CodingAgent),
+        needs_user: tone(&session.state) == QuickActionTone::Waiting,
+        listens: false,
         is_active: session.is_active,
         actions: can_stop.then(stop).into_iter().collect(),
         id,

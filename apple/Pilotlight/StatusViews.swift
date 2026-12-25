@@ -599,7 +599,7 @@ struct SectionTitle: View {
         case "Temperature": "thermometer.medium"
         case "Disk": "internaldrive"
         case "Network": "network"
-        case "Coding agent sessions": "terminal"
+        case "Coding agent sessions": ItemKind.codingAgent.symbol
         case "Containers": "shippingbox"
         case "Tasks": "hammer"
         case "Dev servers": "server.rack"
@@ -1015,6 +1015,56 @@ struct ToneMark: View {
     }
 }
 
+extension ItemKind {
+    var symbol: String {
+        switch self {
+        case .codingAgent: "sparkle"
+        case .task: "hammer"
+        case .devServer: "globe"
+        case .notebookServer: "book"
+        case .container: "shippingbox"
+        case .devContainer: "curlybraces.square"
+        }
+    }
+
+    /// For VoiceOver and the pointer.
+    var name: String {
+        switch self {
+        case .codingAgent: "Coding agent"
+        case .task: "Task"
+        case .devServer: "Dev server"
+        case .notebookServer: "Notebook server"
+        case .container: "Container"
+        case .devContainer: "Dev container"
+        }
+    }
+}
+
+/// The type of an item, with its state as a small badge. The text beside it says the state too.
+struct KindMark: View {
+    let kind: ItemKind
+    let tone: QuickActionTone
+
+    var body: some View {
+        Image(systemName: kind.symbol)
+            .font(.system(size: 14))
+            .foregroundStyle(.secondary)
+            .frame(width: 20, height: 18)
+            .overlay(alignment: .bottomTrailing) {
+                if tone != .quiet {
+                    // The ring keeps it apart from the icon.
+                    ToneMark(tone: tone)
+                        .scaleEffect(0.75)
+                        .frame(width: 9, height: 9)
+                        .background(Circle().fill(.background).padding(-1))
+                        .offset(x: 3, y: 2)
+                }
+            }
+            .help(kind.name)
+            .accessibilityLabel(kind.name)
+    }
+}
+
 /// What the user can do on the host over SSH. It does not know what the actions are about.
 struct QuickActionsView: View {
     let host: HostSettings
@@ -1023,8 +1073,10 @@ struct QuickActionsView: View {
     /// Groups that show all their items.
     @Binding var openGroups: Set<String>
     @Binding var showsInactive: Bool
-    let open: (HostTab) -> Void
+    /// What the user had used when the overview opened: its projects keep that order.
+    @State private var order: [UsedItem] = []
     @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
 
     private var isBusy: Bool { model.runningActions[host.id] != nil || model.actionReads[host.id] != nil }
 
@@ -1053,8 +1105,8 @@ struct QuickActionsView: View {
                 .panel()
             }
             if let sections = model.quickActions[host.id] {
-                if tab == .overview {
-                    overview
+                if tab == .overview, let shown = model.overview(of: host, order: order) {
+                    overview(shown)
                 } else {
                     let listed = sections.filter { tab.lists($0.title) }
                     // One section alone is what the tab is called.
@@ -1068,11 +1120,13 @@ struct QuickActionsView: View {
                 .panel()
             }
         }
+        .onAppear { order = model.usedItems(on: host.id) }
+        .onChange(of: host.id) { order = model.usedItems(on: host.id) }
     }
 
     private var header: some View {
         HStack {
-            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+            Text(tab.fullTitle).font(.headline).accessibilityAddTraits(.isHeader)
             Spacer()
             Group {
                 if let action = model.runningActions[host.id] {
@@ -1100,80 +1154,80 @@ struct QuickActionsView: View {
         }
     }
 
-    private var title: String {
-        guard tab == .overview else { return tab.fullTitle }
-        guard let rows = model.panelItems(of: host) else { return "Quick actions" }
-        // Without anything under "Now", the pins always show: their items, or the hint to pin one.
-        return rows.contains(where: \.mattersNow) ? "Now" : "Pinned"
-    }
-
-    /// As in the menu-bar panel, what matters now and the pinned items. After them, always, what the user
-    /// used last, only here.
+    /// By project: the core decides what shows, and in what order.
     @ViewBuilder
-    private var overview: some View {
-        let rows = model.panelItems(of: host) ?? []
-        let now = rows.filter(\.mattersNow)
-        let pinned = rows.filter { !$0.mattersNow }
-        let recent = model.recentItems(of: host, besides: rows)
-        if !now.isEmpty { list(now) }
-        // With all pins under "Now", there is nothing to say.
-        if !pinned.isEmpty || host.pinned.isEmpty {
-            if !now.isEmpty { heading("Pinned") }
-            if pinned.isEmpty {
-                HStack {
-                    Text("Pin a container or a task to keep it here and in the menu bar.")
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer()
-                    Button("Show containers") { open(.containers) }
+    private func overview(_ shown: Overview) -> some View {
+        if let reason = shown.unavailable {
+            Text("Not available: \(reason)").foregroundStyle(.secondary).textSelection(.enabled).panel()
+        } else if shown.groups.isEmpty {
+            Text("Nothing is running on this host.").foregroundStyle(.secondary).panel()
+        }
+        ForEach(shown.groups, id: \.folder) { group in
+            Text(group.name)
+                .font(.headline)
+                .help(group.folder ?? "In no project")
+                .accessibilityAddTraits(.isHeader)
+                .padding(.top, 4)
+            projectRows(group).panel()
+        }
+        if host.projectFolders.isEmpty {
+            HStack {
+                Text("Add a project folder to see tasks, dev servers and notebooks")
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button("Settings…") {
+                    model.settingsHost = host.id
+                    openWindow(id: SettingsView.windowID)
                 }
-                .panel()
-            } else {
-                list(pinned)
             }
-        }
-        heading("Last used")
-        if recent.isEmpty {
-            // Plain, so that the box of the pins above stays the one thing to do.
-            Text("Containers and tasks you use show here.")
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        } else {
-            list(recent)
+            .font(.callout)
+            .foregroundStyle(.secondary)
         }
     }
 
-    /// The first one is the title of the whole part.
-    private func heading(_ text: String) -> some View {
-        Text(text).font(.headline).accessibilityAddTraits(.isHeader).padding(.top, 8)
-    }
-
-    private func list(_ rows: [PanelItem]) -> some View {
-        let items = rows.compactMap { row -> QuickActionItem? in
-            if case .item(let item) = row.content { item } else { nil }
+    private func projectRows(_ group: ProjectGroup) -> some View {
+        let items = group.rows.flatMap { row -> [QuickActionItem] in
+            switch row {
+            case .item(let shown): [shown.item]
+            case .stack(_, let items): items.map(\.item)
+            }
         }
         let slots = Self.slots(for: items)
         return VStack(alignment: .leading, spacing: 12) {
-            ForEach(rows, id: \.pin) { shown in
-                switch shown.content {
-                case .item(let item):
-                    row(item, in: shown.pin.section, slots: slots, isAlone: true)
-                case .missing(let reason):
-                    HStack(spacing: 8) {
-                        Image(systemName: "pin").foregroundStyle(.secondary).frame(width: 20).accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(shown.pin.label)
-                            Text(reason).font(.callout).foregroundStyle(.secondary)
-                        }
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityElement(children: .combine)
-                        Spacer()
-                        PinButton(host: host, pin: shown.pin)
-                    }
+            ForEach(group.rows, id: \.id) { shown in
+                switch shown {
+                case .item(let shown): row(shown.item, in: shown.section, slots: slots, isAlone: true)
+                case .stack(let name, let items):
+                    stack(name, items, foldId: "overview/\(group.folder ?? "")/\(name)", slots: slots)
                 }
             }
         }
-        .panel()
+    }
+
+    /// One line for a Compose stack. Its containers show below it only while it is open.
+    @ViewBuilder
+    private func stack(_ name: String, _ items: [ShownItem], foldId: String, slots: [String]) -> some View {
+        let isOpen = openGroups.contains(foldId)
+        let active = items.filter(\.item.isActive).count
+        Button { openGroups.formSymmetricDifference([foldId]) } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "square.3.layers.3d")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 20)
+                    .accessibilityLabel("Compose stack")
+                Text(name)
+                Text("\(active) of \(items.count) running").foregroundStyle(.secondary).monospacedDigit()
+                FoldMark(isOpen: isOpen)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(isOpen ? "Shown" : "Hidden")
+        if isOpen {
+            ForEach(items, id: \.item.id) { shown in
+                row(shown.item, in: shown.section, slots: slots, isAlone: true).padding(.leading, 28)
+            }
+        }
     }
 
     private func panel(for section: QuickActionSection, showsTitle: Bool) -> some View {
@@ -1336,7 +1390,7 @@ struct QuickActionsView: View {
         }
     }
 
-    /// `isAlone`: without the group around it, so it says which one that is.
+    /// `isAlone`: in the overview, without its tab and group around it, so it says what these are.
     private func row(
         _ item: QuickActionItem, in section: String, slots: [String], isAlone: Bool = false
     ) -> some View {
@@ -1346,7 +1400,11 @@ struct QuickActionsView: View {
         return HStack(spacing: 8) {
             Group {
                 if running == nil {
-                    ToneMark(tone: item.tone)
+                    if isAlone, let kind = item.kind {
+                        KindMark(kind: kind, tone: item.tone)
+                    } else {
+                        ToneMark(tone: item.tone)
+                    }
                 } else {
                     ProgressView().controlSize(.small).accessibilityHidden(true)
                 }
@@ -1386,7 +1444,7 @@ struct QuickActionsView: View {
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
-            if !item.actions.isEmpty { buttons(of: item, pin: pin, slots: slots) }
+            if !item.actions.isEmpty { buttons(of: item, pin: isAlone ? nil : pin, slots: slots) }
         }
     }
 
@@ -1401,7 +1459,7 @@ struct QuickActionsView: View {
     }
 
     @ViewBuilder
-    private func buttons(of item: QuickActionItem, pin: PinnedItem, slots: [String]) -> some View {
+    private func buttons(of item: QuickActionItem, pin: PinnedItem?, slots: [String]) -> some View {
         // While the host is checked again, the last list stays, but nothing can run.
         let isOff = isBusy || model.actionRoute(of: host) == nil
         ForEach(item.actions.filter { $0.spot == .button }, id: \.label) { action in
@@ -1438,17 +1496,21 @@ struct QuickActionsView: View {
         Image(systemName: symbol ?? "circle").frame(width: 16, height: 16)
     }
 
-    private func menu(of item: QuickActionItem, pin: PinnedItem, isOff: Bool) -> some View {
+    private func menu(of item: QuickActionItem, pin: PinnedItem?, isOff: Bool) -> some View {
         let actions = item.actions.filter { $0.spot == .menu }
-        let isPinned = host.isPinned(pin)
+        // Without anything in it, it only keeps the column.
+        let isEmpty = actions.isEmpty && pin == nil
         return Menu {
             ForEach(actions, id: \.label) { action in
                 Button { perform(action) } label: { Label(action.label, systemImage: action.symbol ?? "circle") }
                     .disabled(isOff)
             }
-            if !actions.isEmpty { Divider() }
-            Button { model.setPinned(pin, !isPinned, on: host.id) } label: {
-                Label(isPinned ? "Unpin" : "Pin", systemImage: isPinned ? "pin.slash" : "pin")
+            if let pin {
+                let isPinned = host.isPinned(pin)
+                if !actions.isEmpty { Divider() }
+                Button { model.setPinned(pin, !isPinned, on: host.id) } label: {
+                    Label(isPinned ? "Unpin" : "Pin", systemImage: isPinned ? "pin.slash" : "pin")
+                }
             }
         } label: {
             Image(systemName: "ellipsis").frame(width: 16, height: 16)
@@ -1459,6 +1521,9 @@ struct QuickActionsView: View {
         .fixedSize()
         .help("More for \(item.label)")
         .accessibilityLabel("More for \(item.label)")
+        .opacity(isEmpty ? 0 : 1)
+        .disabled(isEmpty)
+        .accessibilityHidden(isEmpty)
     }
 
     private func perform(_ action: QuickAction) {
@@ -1747,6 +1812,16 @@ private struct PanelActions: View {
             if let dismiss { Button("OK", action: dismiss) }
         }
         .font(.callout)
+    }
+}
+
+extension OverviewRow {
+    /// Different for each row of a project.
+    fileprivate var id: String {
+        switch self {
+        case .item(let shown): "\(shown.section)/\(shown.item.id)"
+        case .stack(let name, let items): "stack/\(name)/\(items.first?.item.id ?? "")"
+        }
     }
 }
 

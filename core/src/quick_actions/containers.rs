@@ -6,7 +6,7 @@ mod inside;
 
 use super::open::{base64, DevContainerTarget, Opening, EDITORS, TERMINAL};
 use super::{
-    find_program, plain_text, project_folders, quote, ItemFolders, Plugin, QuickAction,
+    find_program, plain_text, project_folders, quote, ItemFolders, ItemKind, Plugin, QuickAction,
     QuickActionItem, QuickActionResult, QuickActionTone, ACCOUNT, NOT_FOUND,
 };
 use crate::settings::HostSettings;
@@ -222,6 +222,9 @@ impl Plugin for Containers {
                 inside_of: None,
                 folders: ItemFolders::NONE,
                 project: None,
+                kind: None,
+                needs_user: false,
+                listens: false,
                 is_active: false,
                 actions: vec![],
             };
@@ -418,9 +421,10 @@ fn container(tool: &str, line: &str, host: &str) -> Option<QuickActionItem> {
         });
     }
     let is_active = matches!(state, "running" | "paused" | "restarting");
+    // From the health check of the container.
+    let is_unhealthy = state == "running" && status.contains("(unhealthy)");
     let tone = match state {
-        // From the health check of the container.
-        "running" if status.contains("(unhealthy)") => QuickActionTone::Failed,
+        _ if is_unhealthy => QuickActionTone::Failed,
         "running" | "restarting" => QuickActionTone::Working,
         _ => QuickActionTone::Quiet,
     };
@@ -436,6 +440,9 @@ fn container(tool: &str, line: &str, host: &str) -> Option<QuickActionItem> {
         inside_of: None,
         folders: ItemFolders::Same(stack_folder.iter().map(|f| f.to_string()).collect()),
         project: None,
+        kind: Some(ItemKind::Container),
+        needs_user: state == "restarting" || is_unhealthy,
+        listens: false,
         is_active,
         actions,
         // A recreated container keeps its name, not its id. Each tool has its own names.
@@ -479,7 +486,7 @@ fn tool_of(item: &QuickActionItem) -> String {
 }
 
 /// For the user: the group of the dev containers without a Compose stack.
-const DEV_CONTAINERS: &str = "Dev containers";
+pub(super) const DEV_CONTAINERS: &str = "Dev containers";
 
 /// Two tools can each have a stack of the same name, and these are not one group. So the tool is added
 /// where the name alone is not clear.
@@ -526,6 +533,7 @@ fn mark_dev_containers(items: &mut [QuickActionItem], devs: &[DevContainer], hom
             continue;
         };
         let folder = project_folders::short(&dev.local_folder, home);
+        item.kind = Some(ItemKind::DevContainer);
         item.detail = format!("for {folder}, {}", dev.container.tool);
         item.group.get_or_insert(DEV_CONTAINERS.into());
         // Its name is random, and VS Code makes it again for the same folder.
@@ -1133,6 +1141,20 @@ mod tests {
             row("web_1", Some("web (Podman)")),
         ];
         assert_eq!(rows(&both), expected);
+    }
+
+    #[test]
+    fn only_a_container_in_trouble_needs_the_user() {
+        for (state, status, expected) in [
+            ("running", "Up 1 hour (healthy)", false),
+            ("running", "Up 1 hour (unhealthy)", true),
+            ("restarting", "Restarting (1) 5 seconds ago", true),
+            ("exited", "Exited (1) 2 hours ago", false),
+        ] {
+            let line = format!("{ID}\t{state}\tdb\tpostgres\t{status}");
+            let item = container("Docker", &line, "laptop").unwrap();
+            assert_eq!(item.needs_user, expected, "{status}");
+        }
     }
 
     #[test]

@@ -24,8 +24,9 @@ use super::containers::{
 };
 use super::dev_servers::{on_ports, LISTENING};
 use super::{
-    find_program, plain_text, project_folders, quote, ItemFolders, Plugin, QuickAction,
-    QuickActionItem, QuickActionResult, QuickActionTone, ACCOUNT, NOT_FOUND, READ_LIMIT,
+    find_program, is_recent, plain_text, project_folders, quote, ItemFolders, ItemKind, Plugin,
+    QuickAction, QuickActionItem, QuickActionResult, QuickActionTone, ACCOUNT, NOT_FOUND,
+    READ_LIMIT,
 };
 use crate::settings::HostSettings;
 use crate::ssh::{run_script, Script};
@@ -123,6 +124,7 @@ impl Plugin for Tasks {
                     task: Err("no longer in this project".into()),
                     place: place_of(key).and_then(|(_, place)| place),
                     place_name: None,
+                    is_task: true,
                     can_start: false,
                 };
                 items.push(item(&found, Some(run), listing.now, host));
@@ -336,6 +338,8 @@ struct Found<'a> {
     place: Option<Container>,
     /// Of the container in `place`, for the user, if it is known.
     place_name: Option<String>,
+    /// False = it only says why the tasks of a project cannot be read.
+    is_task: bool,
     /// The row offers to start `place`.
     can_start: bool,
 }
@@ -457,6 +461,7 @@ fn read(output: &str) -> Listing<'_> {
                             task: Ok((folder, task)),
                             place: place.clone(),
                             place_name: place.as_ref().map(|_| place_name.to_string()),
+                            is_task: true,
                             can_start: false,
                         }
                     })),
@@ -468,6 +473,7 @@ fn read(output: &str) -> Listing<'_> {
                         task: Err(e),
                         place: None,
                         place_name: None,
+                        is_task: false,
                         can_start: false,
                     }),
                 }
@@ -493,6 +499,7 @@ fn read(output: &str) -> Listing<'_> {
             folder: project.folder.into(),
             label: "Dev container".into(),
             task: Err(reason),
+            is_task: false,
             can_start,
             place_name: dev.map(|d| d.name.clone()),
             place,
@@ -713,6 +720,10 @@ fn item(found: &Found, last: Option<&LastRun>, now: u64, host: &str) -> QuickAct
         Some(State::Running | State::Leftover { .. }) => QuickActionTone::Working,
         _ => QuickActionTone::Quiet,
     };
+    let ended = last.and_then(|run| match run.state {
+        State::Ended { at, .. } | State::Leftover { at, .. } => Some(at),
+        _ => None,
+    });
     // The reason is the state of a task that never ran.
     let (state, detail) = match (state, reason.cloned()) {
         (Some(state), reason) => (state, reason.unwrap_or_default()),
@@ -736,6 +747,9 @@ fn item(found: &Found, last: Option<&LastRun>, now: u64, host: &str) -> QuickAct
         inside_of: None,
         folders: ItemFolders::First(vec![found.folder.clone()]),
         project: None,
+        kind: found.is_task.then_some(ItemKind::Task),
+        needs_user: tone == QuickActionTone::Failed && ended.is_some_and(|at| is_recent(at, now)),
+        listens: is_running && last.is_some_and(|run| !run.ports.is_empty()),
         is_active: is_running,
         actions,
     }
@@ -1189,6 +1203,31 @@ mod tests {
             ("Dev container", why)
         );
         assert_eq!(items[0].folders, folders);
+    }
+
+    #[test]
+    fn a_failure_needs_the_user_for_a_day() {
+        let key = key("tasks.json", "/a", "a");
+        let item = |run: &str| {
+            let text = format!(
+                "now\t100000\nrun\t{key}\t5\t{run}\n /a\n tasks.json: a\n a\nports\t{key}\t80\n\
+                 project\t/a\t/a\ntasks\ttasks.json\tfile\n \
+                 {{\"tasks\": [{{\"label\": \"a\", \"type\": \"shell\", \"command\": \"a\"}}]}}\n"
+            );
+            Tasks.items(&text, "host").unwrap().remove(0)
+        };
+        for (run, expected) in [
+            ("ended 1 99000", true),
+            ("ended 1 13601", true),
+            ("ended 1 13600", false),
+            ("ended 0 99000", false),
+            ("stopped", false),
+            ("lost", false),
+            ("running", false),
+        ] {
+            assert_eq!(item(run).needs_user, expected, "{run}");
+        }
+        assert!(item("running").listens && !item("ended 1 99000").listens);
     }
 
     #[test]

@@ -693,8 +693,6 @@ On the Mac, in the main window. The layout was written without a Mac.
 | Case | How | Expected | Result |
 |---|---|---|---|
 | Tabs | click each tab, then ⌘1 to ⌘5 | Overview, Containers, Agents, Projects and Vitals. The number is how many run. After a restart of the app, the last tab opens | not tested |
-| Overview | compare it with the menu-bar panel | the same items: "Now" with waiting coding agents and running tasks, then "Pinned" in the order of the pins | not tested |
-| Nothing pinned | unpin all | a line about pins, and a button that opens Containers | not tested |
 | Marks | an unhealthy container, and a coding agent that waits | red on Containers, orange on Agents | not tested |
 | Buttons | look at the rows of each tab | Start, Stop or Run with a label, Log and Terminal as icons in one column, the others and Pin behind "…". A pinned item has a small pin after its name | not tested |
 | Groups | unfold a stack, go to another tab and back | it is still unfolded | not tested |
@@ -703,6 +701,28 @@ On the Mac, in the main window. The layout was written without a Mac.
 | Small window | the smallest size of the window, in light and dark | the tabs lose their symbols, the vitals are below the quick actions, and no text is cut off or overlaps | not tested |
 | No SSH | a host without an SSH address in Settings | no tabs: the state and the vitals | not tested |
 | VoiceOver | move through the page | each tab says its name, what runs and whether it is selected; each button names its item | not tested |
+
+## Host page: the overview by project
+
+On the Mac, with a Linux host. #102, steps 1 and 2. The layout and the symbols were chosen without a Mac.
+
+| Case | How | Expected | Result |
+|---|---|---|---|
+| One project | a dev container, a coding agent in a worktree, a task in a subfolder and a Compose stack of one repository | all in one project. The row of the coding agent names the worktree | not tested |
+| Not approved | a coding agent in a repository that is not in Settings | it shows as a project, and none of its tasks can run | not tested |
+| Order | with several projects, let a coding agent of a lower one wait | its project moves to the top. Nothing else moves while the overview is open, also after an action | not tested |
+| Failed task | let a task fail, then run it again | first in its project with a red badge, until it runs again or 24 hours have passed | not tested |
+| Compose stack | a stack with a stopped container | one line, such as "2 of 3 running". A click shows its containers | not tested |
+| Last used | stop a task that was started from the app | it stays in its project, after what runs | not tested |
+| Other | a container without Compose and without a dev container | in "Other", at the end | not tested |
+| New user | a host without project folders | a line about them at the end, with a button to Settings | not tested |
+| Nothing | a host where nothing runs, never used in the app | "Nothing is running on this host." | not tested |
+| Icons | look at each type of item, in light and dark | each has its icon, with the state as a badge. The symbols fit | not tested |
+| Claude Code moves | `cwd` in `claude agents --json` after `/cd`, and for a background session that moved to a worktree | known if it follows the session | not tested |
+| Compose label | `docker ps` and `podman ps` for a stack started in a folder behind a link, and one with a dev container | the label with its folder | not tested |
+| Other coding agents | Codex, opencode and Grok Build in a subfolder and in their own worktrees | in the project of the main repository | not tested |
+| Worktree in VS Code | the label `devcontainer.local_folder` of a worktree, and of a repository cloned in a volume | the worktree. For the volume it is not known | not tested |
+| Mac as the host | the sources of mounts with Docker Desktop and OrbStack | folders of the Mac | not tested |
 
 ## Host page: keeps its content while a host is checked again
 
