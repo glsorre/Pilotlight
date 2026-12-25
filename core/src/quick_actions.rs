@@ -7,6 +7,7 @@ mod containers;
 mod dev_servers;
 mod notebooks;
 mod open;
+mod overview;
 pub(crate) mod project_folders;
 mod projects;
 mod tasks;
@@ -17,6 +18,7 @@ use crate::ssh_route::{active_ssh_route, SshRoute};
 use crate::status::Path;
 use crate::CoreError;
 pub use open::{AppChoice, Opening};
+pub use overview::{Overview, OverviewRow, ProjectGroup, ShownItem, UsedItem};
 pub use projects::{ItemFolders, Project};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -68,9 +70,26 @@ pub struct QuickActionItem {
     pub folders: ItemFolders,
     /// None = it belongs to none, or that is not known.
     pub project: Option<Project>,
+    /// None = it only says something about a list, such as that a tool does not run.
+    pub kind: Option<ItemKind>,
+    /// It waits for the user, or it has a problem that is not old.
+    pub needs_user: bool,
+    /// A task that listens on a port now, so it is a dev server too.
+    pub listens: bool,
     /// It runs now. The app shows the others after it, and less prominently.
     pub is_active: bool,
     pub actions: Vec<QuickAction>,
+}
+
+/// For the icon of an item, and its place among others.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ItemKind {
+    CodingAgent,
+    Task,
+    DevServer,
+    NotebookServer,
+    Container,
+    DevContainer,
 }
 
 /// How the app marks the state of an item.
@@ -209,6 +228,14 @@ const PLUGINS: &[&dyn Plugin] = &[
     &notebooks::Notebooks,
 ];
 
+/// A failure needs the user until it runs again, but not for longer than this.
+const FAILURE_IS_OLD: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Both by the clock of the host.
+fn is_recent(at: u64, now: u64) -> bool {
+    now.saturating_sub(at) < FAILURE_IS_OLD.as_secs()
+}
+
 // For the user.
 const NOT_FOUND: &str = "not found on this host";
 const ACCOUNT: &str = "this SSH account";
@@ -344,55 +371,6 @@ pub fn panel_quick_actions(
             is_pinned: true,
             matters_now: false,
             content,
-        });
-    }
-    rows
-}
-
-/// At most this many under "Last used" in the overview.
-const RECENT_LIMIT: usize = 3;
-
-/// The items whose actions the user used last, newest first in `recent`, for the overview in the main
-/// window. Without those that `shown` has already, such as the pins and what matters now, and without
-/// those that are gone: an item gone is not worth a row here.
-#[uniffi::export]
-pub fn recent_quick_actions(
-    sections: Vec<QuickActionSection>,
-    recent: Vec<PinnedItem>,
-    shown: Vec<PinnedItem>,
-) -> Vec<PanelItem> {
-    let mut rows: Vec<PanelItem> = Vec::new();
-    for pin in recent {
-        if rows.len() == RECENT_LIMIT {
-            break;
-        }
-        if shown
-            .iter()
-            .chain(rows.iter().map(|r| &r.pin))
-            .any(|p| p.is_same(&pin))
-        {
-            continue;
-        }
-        let Some(QuickActionContent::Items(items)) = sections
-            .iter()
-            .find(|s| s.title == pin.section)
-            .map(|s| &s.content)
-        else {
-            continue;
-        };
-        let same = || {
-            items
-                .iter()
-                .filter(|i| pin_of(pin.section.clone(), (*i).clone()).is_same(&pin))
-        };
-        let Some(item) = same().find(|i| i.is_active).or_else(|| same().next()) else {
-            continue;
-        };
-        rows.push(PanelItem {
-            pin: pin_of(pin.section.clone(), item.clone()),
-            is_pinned: false,
-            matters_now: false,
-            content: PanelContent::Item(item.clone()),
         });
     }
     rows
@@ -559,6 +537,9 @@ mod tests {
             inside_of: None,
             folders: ItemFolders::NONE,
             project: None,
+            kind: None,
+            needs_user: false,
+            listens: false,
             is_active,
             actions: vec![],
         }
@@ -685,49 +666,6 @@ mod tests {
             missing,
             ["Not available: no Jupyter", "Not on the host now"]
         );
-    }
-
-    #[test]
-    fn last_used_skips_what_shows_already_and_what_is_gone() {
-        use QuickActionTone::Quiet;
-        let pin = |section: &str, item: &str| PinnedItem {
-            section: section.into(),
-            item: item.into(),
-            label: String::new(),
-        };
-        let sections = [
-            section(
-                "Containers",
-                vec![item("db", Quiet, false), item("web", Quiet, false)],
-            ),
-            section(
-                "Tasks",
-                vec![item("build", Quiet, false), item("test", Quiet, false)],
-            ),
-        ];
-        let recent = [
-            pin("Tasks", "build"),
-            pin("Containers", "gone"),
-            pin("Containers", "web"),
-            pin("Tasks", "build"),
-            pin("Containers", "db"),
-            pin("Tasks", "test"),
-            pin("Containers", "db"),
-        ];
-        let rows = recent_quick_actions(
-            sections.to_vec(),
-            recent.to_vec(),
-            vec![pin("Containers", "web")],
-        );
-        let shown: Vec<_> = rows
-            .iter()
-            .map(|r| (r.pin.section.as_str(), r.pin.item.as_str()))
-            .collect();
-        assert_eq!(
-            shown,
-            [("Tasks", "build"), ("Containers", "db"), ("Tasks", "test")]
-        );
-        assert!(rows.iter().all(|r| !r.is_pinned && !r.matters_now));
     }
 
     #[test]

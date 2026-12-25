@@ -13,8 +13,8 @@ use super::tasks::{
     NO_DEV_CONTAINER,
 };
 use super::{
-    plain_text, project_folders, quote, ItemFolders, Plugin, QuickAction, QuickActionItem,
-    QuickActionResult, QuickActionTone, ACCOUNT,
+    plain_text, project_folders, quote, ItemFolders, ItemKind, Plugin, QuickAction,
+    QuickActionItem, QuickActionResult, QuickActionTone, ACCOUNT,
 };
 use crate::settings::HostSettings;
 use crate::vitals::{duration, problem};
@@ -352,6 +352,9 @@ fn item(server: &Server, host: &str) -> QuickActionItem {
         inside_of: None,
         folders: ItemFolders::First(server.folders.clone()),
         project: None,
+        kind: Some(ItemKind::DevServer),
+        needs_user: false,
+        listens: false,
         is_active: true,
         actions: vec![stop],
     }
@@ -390,6 +393,9 @@ fn unread<'a>(listing: &'a Listing) -> impl Iterator<Item = QuickActionItem> + '
             inside_of: None,
             folders: ItemFolders::First(vec![project.folder.into()]),
             project: None,
+            kind: None,
+            needs_user: false,
+            listens: false,
             is_active: false,
             actions: vec![],
         })

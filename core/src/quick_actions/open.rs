@@ -464,6 +464,9 @@ mod tests {
             inside_of: None,
             folders: ItemFolders::NONE,
             project: None,
+            kind: None,
+            needs_user: false,
+            listens: false,
             is_active: true,
             actions: ["Stop", "Terminal", "Open in VS Code", "Open in Cursor"]
                 .map(action)
