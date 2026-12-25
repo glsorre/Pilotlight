@@ -974,17 +974,21 @@ Prepare, with the app built from this change:
 1. The host needs an SSH name in Settings, and Pilotlight's public key.
 2. On the host, make the test containers and the dev container of the spike above, each with its container `inner`. Do it once with Podman as the outer tool, and once with Docker.
 
+On 25 December 2026, Giuseppe reported that it works in the Mac app. Which outer tool and which cases is not recorded. The inner containers were then still in groups of their own, "Inside …", at the end of the list. The rows below are for the version that shows them below their outer container.
+
 | Case | How | Expected | Outer Podman | Outer Docker |
 |---|---|---|---|---|
-| List | select the host, look under "Containers" | the groups "Inside pl-dind", "Inside pl-podman", "Inside pl-podman-user" and "Inside" with the name of the dev container, each with `inner` | not tested | not tested |
-| No tool inside | look for `pl-init` | the container itself, and no "Inside pl-init" | not tested | not tested |
-| Log, Stop, Start, Restart | on `inner` in each group | Stop and Restart ask first, and name `inner`, the outer container and the host. The state changes after each action | not tested | not tested |
-| Stopped container | `podman stop inner` in `pl-podman-user`, then Refresh | `inner` as "Exited". In `pl-podman`, where Podman runs as root, the group goes away: no process is left to see | not tested | not tested |
-| No access | `chmod 600 /run/docker.sock` as root in the dev container, then Refresh | "Docker inside …: not available: the container's user has no access to it". The other containers stay | not tested | not tested |
+| List | select the host, look under "Containers" | `inner` right below each outer container, joined to it by a line | not tested | not tested |
+| No tool inside | look for `pl-init` | the container itself, and nothing below it | not tested | not tested |
+| Log, Stop, Start, Restart | on each `inner` | Stop and Restart ask first, and name `inner`, the outer container and the host. The state changes after each action | not tested | not tested |
+| Stopped container | `podman stop inner` in `pl-podman-user`, then Refresh | `inner` as "Exited". In `pl-podman`, where Podman runs as root, `inner` goes away: no process is left to see | not tested | not tested |
+| No access | `chmod 600 /run/docker.sock` as root in the dev container, then Refresh | below the dev container, "Docker inside", "not available: the container's user has no access to it". The other containers stay | not tested | not tested |
 | Tool stopped after the list | end `dockerd` in the dev container without Refresh, then press Stop on `inner` | "Docker no longer runs in the container", and `dockerd` stays stopped | not tested | not tested |
-| Outer container stopped | stop `pl-dind`, then Refresh | its group goes away | not tested | not tested |
-| Pin | pin `inner` of `pl-dind`, make it again with the same name, then Refresh | the panel still shows it | not tested | not tested |
+| Outer container stopped | stop `pl-dind`, then Refresh | its `inner` goes away | not tested | not tested |
+| Pin | pin `inner` of `pl-dind`, make it again with the same name, then Refresh | the panel still shows it, with "container pl-dind" | not tested | not tested |
 | Connection lost | as for issue #39, with Stop on an `inner` | "Result unknown", and it ran once | not tested | not tested |
+| Many | more than three stopped containers in `pl-dind`, and one that runs | "4 not running" below it, which opens them. The line goes on to the last row | not tested | not tested |
+| Look | light and dark appearance, a narrow window, and a row whose text wraps | the line starts below the mark of the outer container and meets the mark of each row. The buttons of all rows line up | not tested | not tested |
 | Time | compare Refresh with and without the test containers | still a few seconds | not tested | not tested |
 | Phone hotspot | List, Log and Stop | as at home | not tested | not tested |
 

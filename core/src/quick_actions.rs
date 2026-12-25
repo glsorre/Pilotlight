@@ -59,6 +59,9 @@ pub struct QuickActionItem {
     /// For the user: where it runs, if that is not the host itself, such as "dev container web".
     /// Items of one group have the same one.
     pub place: Option<String>,
+    /// `id` of the item of the same section that it runs inside, such as the container around a container.
+    /// The app shows it right below that one.
+    pub inside_of: Option<String>,
     /// It runs now. The app shows the others after it, and less prominently.
     pub is_active: bool,
     pub actions: Vec<QuickAction>,
@@ -129,6 +132,8 @@ pub struct PanelItem {
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+// UniFFI has no Box, and there are only a few rows.
+#[allow(clippy::large_enum_variant)]
 pub enum PanelContent {
     Item(QuickActionItem),
     /// A pinned item that is not there now. The reason, written for the user.
@@ -536,6 +541,7 @@ mod tests {
             command: None,
             group: None,
             place: None,
+            inside_of: None,
             is_active,
             actions: vec![],
         }

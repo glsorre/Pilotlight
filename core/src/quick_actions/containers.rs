@@ -217,6 +217,7 @@ impl Plugin for Containers {
                 command: None,
                 group: None,
                 place: None,
+                inside_of: None,
                 is_active: false,
                 actions: vec![],
             };
@@ -420,6 +421,7 @@ fn container(tool: &str, line: &str, host: &str) -> Option<QuickActionItem> {
         command: None,
         group: stack.map(|s| s.to_string()),
         place: None,
+        inside_of: None,
         is_active,
         actions,
         // A recreated container keeps its name, not its id. Each tool has its own names.

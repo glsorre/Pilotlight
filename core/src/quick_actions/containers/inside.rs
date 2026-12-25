@@ -112,6 +112,7 @@ struct Outer<'a> {
     container: Container,
     item: &'a QuickActionItem,
     tools: Vec<&'static Tool>,
+    is_dev: bool,
     /// Pilotlight cannot tell which user VS Code uses in it, so nothing runs there.
     has_unknown_user: bool,
 }
@@ -136,6 +137,7 @@ fn outers<'a>(items: &'a [QuickActionItem], devs: &[DevContainer], output: &str)
             container,
             item,
             tools,
+            is_dev: dev.is_some(),
             has_unknown_user: dev.is_some_and(|d| d.has_unknown_user),
         })
     };
@@ -232,8 +234,7 @@ fi
     (!script.is_empty()).then_some(script)
 }
 
-/// The containers inside, in a group for each container of the host, and a line for each tool that did
-/// not answer.
+/// The containers inside each container of the host, and a line for each tool that did not answer.
 pub(super) fn items(
     items: &[QuickActionItem],
     devs: &[DevContainer],
@@ -271,24 +272,23 @@ pub(super) fn items(
                     let inner = lines.lines().filter_map(|l| container(tool.name, l, host));
                     found.extend(inner.map(|i| nested(i, tool, outer, &place, host)));
                 }
-                // Without the group: the app hides what does not run while a group is folded.
                 Err(why) => found.push(QuickActionItem {
                     id: in_item(tool.name, Some(&outer.container)),
                     pin_key: None,
-                    label: format!("{} inside {place}", tool.name),
+                    label: format!("{} inside", tool.name),
                     state: format!("not available: {why}"),
                     tone: QuickActionTone::Quiet,
                     detail: String::new(),
                     command: None,
                     group: None,
                     place: None,
+                    inside_of: Some(outer.item.id.clone()),
                     is_active: false,
                     actions: vec![],
                 }),
             }
         }
     }
-    found.sort_by_cached_key(|i| i.group.clone());
     found
 }
 
@@ -325,7 +325,14 @@ fn nested(
     // A recreated outer container keeps the pins too.
     let outer_key = outer.item.pin_key.as_ref().unwrap_or(&outer.item.id);
     item.pin_key = Some(format!("{}/{} inside {outer_key}", tool.name, item.label));
-    item.group = Some(format!("Inside {place}"));
+    // As the other sections name a dev container.
+    let kind = match outer.is_dev {
+        true => "dev container",
+        false => "container",
+    };
+    item.group = None;
+    item.place = Some(format!("{kind} {place}"));
+    item.inside_of = Some(outer.item.id.clone());
     item.actions.retain(|a| verb(a).is_some());
     for action in &mut item.actions {
         action.item = item.id.clone();
@@ -387,10 +394,11 @@ mod tests {
         )
     }
 
+    /// The label, the state and the place.
     fn rows(output: &str) -> Vec<(String, String, Option<String>)> {
         let items = Containers.items(output, "laptop").unwrap();
         let inner = items.into_iter().filter(|i| i.id.contains('@'));
-        inner.map(|i| (i.label, i.state, i.group)).collect()
+        inner.map(|i| (i.label, i.state, i.place)).collect()
     }
 
     fn script(output: &str) -> Option<String> {
@@ -412,7 +420,7 @@ mod tests {
         let [(label, state, None)] = &rows(&unknown)[..] else {
             panic!("not one line");
         };
-        assert_eq!(label, "Docker inside web");
+        assert_eq!(label, "Docker inside");
         assert!(state.starts_with("not available: Pilotlight cannot tell"));
     }
 
@@ -430,22 +438,25 @@ mod tests {
         let row = |a: &str, b: &str, c: Option<&str>| (a.into(), b.into(), c.map(String::from));
         let expected = [
             row(
-                "Docker inside ci",
+                "Docker inside",
                 "not available: the container's user has no access to it",
                 None,
             ),
             row(
-                "Podman inside ci",
+                "Podman inside",
                 "not available: not used by the user of this container",
                 None,
             ),
-            row("db", "Up 5 minutes", Some("Inside web")),
+            row("db", "Up 5 minutes", Some("dev container web")),
         ];
         assert_eq!(rows(&output), expected);
 
         let items = Containers.items(&output, "laptop").unwrap();
         let db = items.iter().find(|i| i.label == "db").unwrap();
         assert_eq!(db.id, format!("Docker/{DB}@Podman/{WEB}/me"));
+        let web = format!("Podman/{WEB}");
+        assert_eq!(db.inside_of.as_deref(), Some(web.as_str()));
+        assert!(items.iter().any(|i| i.id == web));
         let key = "Docker/db inside dev container /home/me/code/web";
         assert_eq!(db.pin_key.as_deref(), Some(key));
         let labels: Vec<_> = db.actions.iter().map(|a| a.label.as_str()).collect();
@@ -565,7 +576,7 @@ esac"#
             text
         };
         let row = |a: &str, b: &str, c: Option<&str>| (a.into(), b.into(), c.map(String::from));
-        let db = || row("db", "Up 1 hour", Some("Inside web"));
+        let db = || row("db", "Up 1 hour", Some("container web"));
         let act = |tool: &str, label: &str| {
             let action = QuickAction {
                 section: "Containers".into(),
@@ -582,7 +593,7 @@ esac"#
         // Seen, but its own files say that it does not run.
         std::fs::write(dir.path("in/top"), "PID COMMAND\n1 sh\n7 dockerd\n").unwrap();
         let state = "not available: its dockerd was not found";
-        assert_eq!(list(), [row("Docker inside web", state, None)]);
+        assert_eq!(list(), [row("Docker inside", state, None)]);
         assert_eq!(calls(), "entered\n");
 
         children.push(start("dockerd", "in/docker.pid"));

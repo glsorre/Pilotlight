@@ -270,6 +270,7 @@ fn project_item(project: &Project, listing: &Listing, host: &str) -> QuickAction
         command,
         group: Some(group),
         place: None,
+        inside_of: None,
         is_active: is_running,
         actions,
     }
@@ -308,6 +309,7 @@ fn server_item(server: &Server, home: &str, host: &str) -> QuickActionItem {
         command: None,
         group: Some(group),
         place: None,
+        inside_of: None,
         is_active: true,
         actions: vec![stop],
     }

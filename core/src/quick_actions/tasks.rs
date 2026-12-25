@@ -725,6 +725,7 @@ fn item(found: &Found, last: Option<&LastRun>, now: u64, host: &str) -> QuickAct
         command,
         group: Some(found.group.clone()),
         place,
+        inside_of: None,
         is_active: is_running,
         actions,
     }

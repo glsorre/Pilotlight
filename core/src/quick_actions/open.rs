@@ -461,6 +461,7 @@ mod tests {
             command: None,
             group: None,
             place: None,
+            inside_of: None,
             is_active: true,
             actions: ["Stop", "Terminal", "Open in VS Code", "Open in Cursor"]
                 .map(action)
