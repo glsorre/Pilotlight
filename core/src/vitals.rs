@@ -8,6 +8,7 @@ mod gpu;
 pub mod history;
 mod memory;
 mod network;
+pub(crate) mod over_ssh;
 mod processes;
 pub mod summary;
 #[cfg(feature = "temperature")]
@@ -127,6 +128,8 @@ struct Entry {
     /// For the user.
     title: &'static str,
     start: fn() -> Started,
+    /// The same values without a host agent. None = only the agent reads them.
+    over_ssh: Option<over_ssh::Part>,
 }
 
 /// In the order in which the app shows them.
@@ -134,35 +137,43 @@ const PLUGINS: &[Entry] = &[
     Entry {
         title: "CPU",
         start: cpu::start,
+        over_ssh: Some(cpu::OVER_SSH),
     },
     Entry {
         title: "Memory",
         start: memory::start,
+        over_ssh: Some(memory::OVER_SSH),
     },
     Entry {
         title: "GPU",
         start: gpu::start,
+        over_ssh: None,
     },
     #[cfg(feature = "temperature")]
     Entry {
         title: "Temperature",
         start: temperature::start,
+        over_ssh: None,
     },
     Entry {
         title: "Disk",
         start: disk::start,
+        over_ssh: Some(disk::OVER_SSH),
     },
     Entry {
         title: "Network",
         start: network::start,
+        over_ssh: Some(network::OVER_SSH),
     },
     Entry {
         title: "Containers",
         start: containers::start,
+        over_ssh: None,
     },
     Entry {
         title: "Uptime",
         start: uptime::start,
+        over_ssh: Some(uptime::OVER_SSH),
     },
 ];
 

@@ -233,7 +233,7 @@ find_program() {{
 }
 
 /// One word for `sh`, whatever it contains.
-fn quote(text: &str) -> String {
+pub(crate) fn quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 
@@ -257,7 +257,7 @@ fn plain_text(text: &str) -> String {
     plain.trim_end().into()
 }
 
-/// The SSH route for quick actions now. `path` as in `active_ssh_route`. None = they are unavailable:
+/// The SSH route for quick actions now, and for reading a host without a host agent. `path` as in `active_ssh_route`. None = they are unavailable:
 /// the host does not answer, or that is not known yet. An override does not change that.
 #[uniffi::export]
 pub fn quick_action_route(host: HostSettings, path: Option<Path>) -> Option<SshRoute> {

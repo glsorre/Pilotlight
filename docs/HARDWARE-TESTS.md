@@ -993,3 +993,34 @@ On 25 December 2026, Giuseppe reported that it works in the Mac app. Which outer
 | Phone hotspot | List, Log and Stop | as at home | not tested | not tested |
 
 A Mac as the host is not tested, see issue #19.
+
+## Vitals and server builds over SSH, without the host agent (issue #88)
+
+### On Linux, without a Mac
+
+`cargo test` runs the script that the app sends, in a local `sh`, and compares it with what a host agent reads on the same computer. On 25 December 2026, in the devcontainer, without SSH: memory, disk and uptime matched `free`, `df` and `uptime` within normal variation. The output has the same form in `dash` and `bash`, and the script takes about 1.1 s. The devcontainer has no Tailscale interface, so its traffic is not tested there. `top` was not compared.
+
+### On the Mac
+
+Prepare, with the app built from this change: a Linux host with an SSH name in Settings and Pilotlight's public key, and an empty "Host agent port". The host agent may still run on the host.
+
+| Case | How | Expected | Result |
+|---|---|---|---|
+| CPU | keep `top` open on the host during a build | the same usage, within normal variation | not tested |
+| Memory | `free -b` on the host | total and available are the same, within normal variation | not tested |
+| Disk | `df -B1 / "$HOME"` on the host. On a host with `/sysroot`, that instead of `/` | the same used and total | not tested |
+| Network | download something on the host | the default interface and Tailscale show, with the speed of the download | not tested |
+| Uptime | `uptime` on the host | the same | not tested |
+| Server builds | `ls ~/.vscode-server/cli/servers ~/.vscode-server/bin` on the host | "server ready" only if the commit of the Mac's editor is there | not tested |
+| Dev Containers with system Docker | a host with Docker's normal installation | "unknown: this SSH account cannot read Docker's volumes" | not tested |
+| Texts | open the Overview and Vitals tabs | "No host agent", with what "Asleep" needs. The Vitals tab says "Read over SSH" and the time | not tested |
+| Every 15 s | keep the window in front | the time moves on every 15 to 20 s, and the graphs grow without gaps | not tested |
+| App closed | close the main window, then `journalctl -f _COMM=sshd _COMM=sshd-session` on the host | no login while only the menu-bar icon shows. The open panel logs in only for quick actions | not tested |
+| Window behind another | put another app in front for a minute, then come back | no new values meanwhile, then new ones within seconds, and new graphs | not tested |
+| Nothing changes | `ps -u "$USER"` on the host after the window is closed | nothing of Pilotlight runs | not tested |
+| Host asleep | suspend the host | "Unreachable", without vitals. After the wake they come back | not tested |
+| Port that does not answer | set the port, and stop the host agent | the host agent's problem as before, and no values over SSH | not tested |
+| SSH login fails | remove the public key from the host | the reason, in "No host agent" and in the Vitals tab. The last values stay, with their time. The next logins come after 1, 2, 4, 8 and then every 10 minutes: see them in `journalctl` | not tested |
+| Host that is a Mac | turn on "This host is a Mac", without a port | "The vitals come from the host agent. This host has none in Settings." | not tested |
+| Mac without that setting | a Mac host with the setting off, without a port | "This host does not run Linux", and no values | not tested |
+| Phone hotspot | with an SSH address outside Tailscale, Tailscale off | as at home, over the outside route | not tested |

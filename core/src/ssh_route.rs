@@ -1,4 +1,5 @@
-//! Which address of a host quick actions use (issue #11): the one in the mesh network, or the one
+//! Which address of a host the app uses for SSH: quick actions (issue #11), and reading a host without a
+//! host agent (issue #88). The one in the mesh network, or the one
 //! outside it. Only chooses an address: never changes the network.
 
 use crate::settings::{is_argument, name_and_port, HostSettings};
