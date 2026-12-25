@@ -1465,12 +1465,13 @@ private struct TwigLine: Shape {
     let isFirst: Bool
     let isLast: Bool
 
-    func path(in rect: CGRect) -> Path {
+    func path(in rect: CGRect) -> SwiftUI.Path {
         // The middle of the 20 points that a mark has in each row.
         let x = rect.minX + 10
         let y = rect.minY + Self.gap + (rect.height - Self.gap) / 2
         let radius: CGFloat = 6
-        var path = Path()
+        // The core has a `Path` too.
+        var path = SwiftUI.Path()
         // The first one starts closer to the mark of the item above, which is in the middle of its row.
         path.move(to: CGPoint(x: x, y: rect.minY - (isFirst ? 8 : 0)))
         path.addLine(to: CGPoint(x: x, y: y - radius))
