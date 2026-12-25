@@ -317,7 +317,7 @@ pub fn read_quick_actions(
     // dev container.
     if let Some(script) = projects::script(&sections, &host.project_folders) {
         let ended = run_script(&ssh_folder, &host, route, &script, READ_LIMIT);
-        if let Script::Finished { output, .. } = ended {
+        if let Some(output) = projects::answer(&host.id, &script, ended) {
             projects::find(&mut sections, &output);
         }
     }

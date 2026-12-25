@@ -187,7 +187,7 @@ fn rows(project: Option<&str>, own: &[Found], used: &[UsedItem]) -> Vec<Overview
 
     let mut running: Vec<_> = own
         .iter()
-        .filter(|i| i.1.is_active && is_new(&rows, **i))
+        .filter(|i| i.1.is_active && (is_new(&rows, **i) || stack_of(i.1).is_some()))
         .collect();
     running.sort_by_key(|(_, i)| match i.kind {
         Some(ItemKind::Task) if !i.listens => 0,
@@ -205,9 +205,10 @@ fn rows(project: Option<&str>, own: &[Found], used: &[UsedItem]) -> Vec<Overview
             all.push(OverviewRow::Item(shown(*item)));
             continue;
         };
-        if !stacks.contains(&stack) {
+        let items = own.iter().filter(|(_, i)| stack_of(i) == Some(stack));
+        let hides_some = items.clone().any(|i| is_new(&rows, *i));
+        if hides_some && !stacks.contains(&stack) {
             stacks.push(stack);
-            let items = own.iter().filter(|(_, i)| stack_of(i) == Some(stack));
             let in_stack = |i: &Found| {
                 let mut shown = shown(*i);
                 shown.item.group = None;
@@ -400,6 +401,17 @@ pub(super) mod tests {
         let expected =
             "app: asks, sick, dev, build, busy, serve, vite, lab, shop 1/2, c, a, shop-old";
         assert_eq!(look(&all, &used, &used), [expected]);
+    }
+
+    #[test]
+    fn a_stack_has_its_line_unless_all_its_containers_have_a_row() {
+        let mut items = vec![
+            in_group("web", item(DevContainer, "app dev", true)),
+            needs(in_group("web", item(Container, "app db", true))),
+        ];
+        assert_eq!(look(&sections(items.clone()), &[], &[]), ["app: db, dev"]);
+        items.push(in_group("web", item(Container, "app redis", false)));
+        assert_eq!(look(&sections(items), &[], &[]), ["app: db, dev, web 2/3"]);
     }
 
     #[test]

@@ -914,7 +914,7 @@ Tested only against opencode's source (2.6.6) and a fake `opencode` in the unit 
 |---|---|---|---|
 | No server | `opencode service stop`, then look under "Coding agent sessions" | "opencode: not available: its background server does not run", and no server starts: `opencode service status` still says stopped | not tested |
 | Busy | ask opencode for a long task that needs no permission | a row "busy" with the folder and a short id, never the session's title | not tested |
-| Command | ask it to run `ls` | a row "waiting for permission to run a command" with `ls`, in the menu-bar panel under "Now" too | not tested |
+| Command | ask it to run `ls` | a row "waiting for permission to run a command" with `ls`, at the top of the menu-bar panel too | not tested |
 | Approve | Approve, then confirm | the question shows `ls`. opencode runs it once, and asks again for the next `ls` | not tested |
 | Deny | ask for another command, then Deny | no question. opencode gets a plain denial, with no message | not tested |
 | Edit | ask it to change a file | "waiting for permission to edit files" with the path, never the diff | not tested |
