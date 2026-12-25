@@ -152,7 +152,7 @@ The Mac agent is signed with a Developer ID certificate, so that the firewall of
    git push --delete origin services-vtest-1 && git tag -d services-vtest-1
    ```
 
-6. Only after the tests in #85 have passed. From then on, every release has the Mac agent, and Macs update themselves:
+6. Only after the tests for #85 and case 4 in #83 have passed (#93). From then on, every release has the Mac agent, and Macs update themselves:
 
    ```sh
    gh variable set MAC_HOST_AGENT --repo glsorre/Pilotlight --body yes
