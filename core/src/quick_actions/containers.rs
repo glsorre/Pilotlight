@@ -6,14 +6,14 @@ mod inside;
 
 use super::open::{base64, DevContainerTarget, Opening, EDITORS, TERMINAL};
 use super::{
-    find_program, plain_text, project_folders, quote, Plugin, QuickAction, QuickActionItem,
-    QuickActionResult, QuickActionTone, ACCOUNT, NOT_FOUND,
+    find_program, plain_text, project_folders, quote, ItemFolders, Plugin, QuickAction,
+    QuickActionItem, QuickActionResult, QuickActionTone, ACCOUNT, NOT_FOUND,
 };
 use crate::settings::HostSettings;
 use crate::ssh::terminal_line;
 use crate::ssh_route::{address_of, SshRoute};
 use crate::vitals::problem;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A container tool. To support another one, add it to `TOOLS`. The vitals have the same list, for the
 /// host agent: change both. The texts in `sh` use what `PRELUDE`
@@ -31,17 +31,19 @@ struct Tool {
     idle: &'static str,
     /// `sh`: what comes between the program and `ps`.
     options: &'static str,
-    /// For `ps`: the Compose stack of a container, or nothing. The same label for all, which
-    /// podman-compose sets too.
+    /// For `ps`: the Compose stack of a container and its folder, or nothing. The same labels for all,
+    /// which podman-compose sets too. The folder is only for the quick actions, never for the vitals.
     stack: &'static str,
     /// What comes after `top` and the id, for the number and the name of each process and nothing else.
     /// It must not run anything in the container.
     top: &'static str,
 }
 
-const DOCKER_STACK: &str = r#"{{.Label "com.docker.compose.project"}}"#;
+const DOCKER_STACK: &str =
+    "{{.Label \"com.docker.compose.project\"}}\t{{.Label \"com.docker.compose.project.working_dir\"}}";
 /// `.Label` came with Podman 5, and a field that it does not know fails the whole list.
-const PODMAN_STACK: &str = r#"{{index .ListContainer.Labels "com.docker.compose.project"}}"#;
+const PODMAN_STACK: &str = "{{index .ListContainer.Labels \"com.docker.compose.project\"}}\t\
+     {{index .ListContainer.Labels \"com.docker.compose.project.working_dir\"}}";
 
 /// Docker runs `ps` on the host, and needs the number.
 const DOCKER_TOP: &str = "-eo pid,comm";
@@ -218,6 +220,8 @@ impl Plugin for Containers {
                 group: None,
                 place: None,
                 inside_of: None,
+                folders: ItemFolders::NONE,
+                project: None,
                 is_active: false,
                 actions: vec![],
             };
@@ -244,9 +248,10 @@ impl Plugin for Containers {
         if items.is_empty() {
             return Err(format!("Docker and Podman: {NOT_FOUND}"));
         }
-        name_stacks(&mut items);
         let home = output.lines().find_map(|l| l.strip_prefix("home\t"));
         let devs = dev_containers(output);
+        set_folders(&mut items, &devs);
+        name_stacks(&mut items);
         mark_dev_containers(&mut items, &devs, home.unwrap_or_default());
         sort_groups(&mut items);
         let inside = inside::items(&items, &devs, output, from_inside, host);
@@ -370,7 +375,7 @@ fi
     script
 }
 
-/// The Compose stack comes after it.
+/// The Compose stack and its folder come after it.
 const FORMAT: &str = "{{.ID}}\t{{.State}}\t{{.Names}}\t{{.Image}}\t{{.Status}}";
 
 fn container(tool: &str, line: &str, host: &str) -> Option<QuickActionItem> {
@@ -378,7 +383,14 @@ fn container(tool: &str, line: &str, host: &str) -> Option<QuickActionItem> {
     let &[id, state, name, image, status, ref stack @ ..] = &parts[..] else {
         return None;
     };
-    let stack = stack.first().filter(|s| !s.is_empty());
+    let (stack, stack_folder) = match stack {
+        [] => (None, None),
+        [stack, folder] => (Some(stack), Some(folder)),
+        // A folder with a tab in its name is left out.
+        [stack, ..] => (Some(stack), None),
+    };
+    let stack = stack.filter(|s| !s.is_empty());
+    let stack_folder = stack.and(stack_folder).filter(|f| !f.is_empty());
     if !is_id(id) {
         return None;
     }
@@ -422,6 +434,8 @@ fn container(tool: &str, line: &str, host: &str) -> Option<QuickActionItem> {
         group: stack.map(|s| s.to_string()),
         place: None,
         inside_of: None,
+        folders: ItemFolders::Same(stack_folder.iter().map(|f| f.to_string()).collect()),
+        project: None,
         is_active,
         actions,
         // A recreated container keeps its name, not its id. Each tool has its own names.
@@ -430,22 +444,55 @@ fn container(tool: &str, line: &str, host: &str) -> Option<QuickActionItem> {
     })
 }
 
+/// A whole stack is in one project: that of its dev container if it has one, otherwise the folder in its
+/// label. Before `name_stacks`. The mounts of any other container would only be a guess.
+fn set_folders(items: &mut [QuickActionItem], devs: &[DevContainer]) {
+    let mut stacks: BTreeMap<_, [BTreeSet<String>; 2]> = BTreeMap::new();
+    let stack_of = |i: &QuickActionItem| Some((i.group.clone()?, tool_of(i)));
+    for item in &mut *items {
+        let dev = devs.iter().find(|d| d.is(item));
+        let Some(stack) = stack_of(item) else {
+            let folder = dev.map(|d| d.local_folder.clone());
+            item.folders = ItemFolders::First(folder.into_iter().collect());
+            continue;
+        };
+        let [of_devs, of_labels] = stacks.entry(stack).or_default();
+        of_devs.extend(dev.map(|d| d.local_folder.clone()));
+        of_labels.extend(item.folders.all().iter().cloned());
+    }
+    for item in items {
+        let found = stack_of(item).and_then(|stack| stacks.get(&stack));
+        if let Some([of_devs, of_labels]) = found {
+            let folders = if of_devs.is_empty() {
+                of_labels
+            } else {
+                of_devs
+            };
+            item.folders = ItemFolders::Same(folders.iter().cloned().collect());
+        }
+    }
+}
+
+/// `name` of its tool.
+fn tool_of(item: &QuickActionItem) -> String {
+    item.id.split('/').next().unwrap_or_default().into()
+}
+
 /// For the user: the group of the dev containers without a Compose stack.
 const DEV_CONTAINERS: &str = "Dev containers";
 
 /// Two tools can each have a stack of the same name, and these are not one group. So the tool is added
 /// where the name alone is not clear.
 fn name_stacks(items: &mut [QuickActionItem]) {
-    let tool = |i: &QuickActionItem| i.id.split('/').next().unwrap_or_default().to_string();
     let stacks: BTreeSet<_> = items
         .iter()
-        .filter_map(|i| Some((i.group.clone()?, tool(i))))
+        .filter_map(|i| Some((i.group.clone()?, tool_of(i))))
         .collect();
     for item in items {
         let Some(stack) = &item.group else { continue };
         let same = stacks.iter().filter(|(s, _)| s == stack).count();
         if same > 1 || stack == DEV_CONTAINERS {
-            item.group = Some(format!("{stack} ({})", tool(item)));
+            item.group = Some(format!("{stack} ({})", tool_of(item)));
         }
     }
 }
@@ -475,10 +522,7 @@ fn sort_groups(items: &mut [QuickActionItem]) {
 /// a Compose stack stays with its stack.
 fn mark_dev_containers(items: &mut [QuickActionItem], devs: &[DevContainer], home: &str) {
     for item in items {
-        let Some(dev) = devs
-            .iter()
-            .find(|d| item.id == format!("{}/{}", d.container.tool, d.container.id))
-        else {
+        let Some(dev) = devs.iter().find(|d| d.is(item)) else {
             continue;
         };
         let folder = project_folders::short(&dev.local_folder, home);
@@ -567,6 +611,32 @@ pub(super) struct DevContainer {
 }
 
 impl DevContainer {
+    fn is(&self, item: &QuickActionItem) -> bool {
+        item.id == format!("{}/{}", self.container.tool, self.container.id)
+    }
+
+    /// The folder on the host for `inside`, a folder in the container, through the deepest mount.
+    pub fn folder_outside(&self, inside: &str) -> Option<String> {
+        let of_mount = |(from, to): &(String, String)| {
+            let to = to.trim_end_matches('/');
+            let rest = inside.strip_prefix(to)?;
+            let is_inside = rest.is_empty() || rest.starts_with('/');
+            is_inside.then(|| (to.len(), format!("{}{rest}", from.trim_end_matches('/'))))
+        };
+        let found = self.mounts.iter().filter_map(of_mount);
+        found.max_by_key(|m| m.0).map(|(_, folder)| folder)
+    }
+
+    /// Of an item in the container whose folder there is `inside`: this folder on the host, and if that
+    /// says nothing, the one that the container was made for.
+    pub fn folders_of(&self, inside: &str) -> Vec<String> {
+        let folder = self.folder_outside(inside);
+        folder
+            .into_iter()
+            .chain([self.local_folder.clone()])
+            .collect()
+    }
+
     /// Where `local_folder` is in the container, through the deepest mount that holds it.
     pub fn folder_inside(&self) -> Option<String> {
         let inside_mount = |(from, to): &(String, String)| {
@@ -1063,6 +1133,54 @@ mod tests {
             row("web_1", Some("web (Podman)")),
         ];
         assert_eq!(rows(&both), expected);
+    }
+
+    #[test]
+    fn a_stack_is_where_its_dev_container_or_its_label_says() {
+        use ItemFolders::{First, Same};
+        let id = |c: &str| ID.replace('0', c);
+        let (app, db, blog, old, alone, dev) =
+            (id("a"), id("b"), id("c"), id("d"), id("e"), id("f"));
+        let output = format!(
+            "home\t/home/me\n\
+             \ntool\tDocker\truns\n\
+             {app}\trunning\tapp\tx\tUp\tshop\t/home/me/shop/.devcontainer\n\
+             {db}\trunning\tdb\tx\tUp\tshop\t/home/me/shop/.devcontainer\n\
+             {blog}\trunning\tblog\tx\tUp\tblog\t/home/me/blog\n\
+             {old}\texited\told\tx\tExited\tblog\t/home/me/old blog\n\
+             {ID}\trunning\thook\tx\tUp\tblog\t\n\
+             {alone}\trunning\talone\tx\tUp\t\t/home/me/blog\n\
+             {dev}\trunning\twu\tx\tUp\t\t\n\
+             dev container\t{app}\ttrue\t/app\t/home/me/shop\n\
+             dev container\t{dev}\ttrue\t/wu\t/home/me/api\n\
+             \nend\t0\n\
+             \ntool\tPodman\truns\n\
+             {ID}\trunning\tother\tx\tUp\tblog\t/srv/blog\n\nend\t0\n"
+        );
+        let items = Containers.items(&output, "laptop").unwrap();
+        let folders = |name: &str| {
+            items
+                .iter()
+                .find(|i| i.label == name)
+                .unwrap()
+                .folders
+                .clone()
+        };
+        let all = |folders: &[&str]| folders.iter().map(|f| f.to_string()).collect::<Vec<_>>();
+        // Its database has no folder of its own that says so.
+        for name in ["app", "db"] {
+            assert_eq!(folders(name), Same(all(&["/home/me/shop"])), "{name}");
+        }
+        for name in ["blog", "old", "hook"] {
+            assert_eq!(
+                folders(name),
+                Same(all(&["/home/me/blog", "/home/me/old blog"])),
+                "{name}"
+            );
+        }
+        assert_eq!(folders("other"), Same(all(&["/srv/blog"])));
+        assert_eq!(folders("alone"), ItemFolders::NONE);
+        assert_eq!(folders("wu"), First(all(&["/home/me/api"])));
     }
 
     #[test]

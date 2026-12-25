@@ -9,8 +9,8 @@ use super::tasks::{
     State, HAS_DEV_CONTAINER, LOST,
 };
 use super::{
-    find_program, plain_text, project_folders, quote, Plugin, QuickAction, QuickActionItem,
-    QuickActionResult, QuickActionTone, ACCOUNT, NOT_FOUND,
+    find_program, plain_text, project_folders, quote, ItemFolders, Plugin, QuickAction,
+    QuickActionItem, QuickActionResult, QuickActionTone, ACCOUNT, NOT_FOUND,
 };
 use crate::settings::HostSettings;
 use crate::vitals::{duration, problem};
@@ -271,6 +271,8 @@ fn project_item(project: &Project, listing: &Listing, host: &str) -> QuickAction
         group: Some(group),
         place: None,
         inside_of: None,
+        folders: ItemFolders::First(vec![project.folder.into()]),
+        project: None,
         is_active: is_running,
         actions,
     }
@@ -310,6 +312,8 @@ fn server_item(server: &Server, home: &str, host: &str) -> QuickActionItem {
         group: Some(group),
         place: None,
         inside_of: None,
+        folders: ItemFolders::First(vec![server.root_dir.clone()]),
+        project: None,
         is_active: true,
         actions: vec![stop],
     }
@@ -727,6 +731,9 @@ while [ $i -lt 600 ]; do sleep 0.1; i=$((i + 1)); done"#;
                 "running on port 8888, not started by Pilotlight"
             );
             assert_eq!(other.group.as_deref(), Some("~/elsewhere"));
+            let first = |folder: &str| ItemFolders::First(vec![folder.into()]);
+            assert_eq!(other.folders, first(&elsewhere));
+            assert_eq!(project.folders, first(&host.dir.path("code/data")));
             assert_eq!(other.state, "running on port 8888");
             assert_eq!(other.command, None);
             let question = "Stop Jupyter in elsewhere on laptop?";

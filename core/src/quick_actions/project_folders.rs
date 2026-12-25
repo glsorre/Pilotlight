@@ -51,6 +51,14 @@ pub(super) fn short(folder: &str, home: &str) -> String {
     }
 }
 
+/// What `short` made shorter.
+pub(super) fn long(folder: &str, home: &str) -> String {
+    match folder.strip_prefix('~') {
+        Some(rest) => format!("{home}{rest}"),
+        None => folder.into(),
+    }
+}
+
 /// `folder` as from `short`.
 fn is_covered(folder: &str, by: &str, home: &str) -> bool {
     let by = short(by.trim_end_matches('/'), home);

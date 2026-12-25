@@ -8,6 +8,7 @@ mod dev_servers;
 mod notebooks;
 mod open;
 pub(crate) mod project_folders;
+mod projects;
 mod tasks;
 
 use crate::settings::HostSettings;
@@ -16,6 +17,7 @@ use crate::ssh_route::{active_ssh_route, SshRoute};
 use crate::status::Path;
 use crate::CoreError;
 pub use open::{AppChoice, Opening};
+pub use projects::{ItemFolders, Project};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -62,6 +64,10 @@ pub struct QuickActionItem {
     /// `id` of the item of the same section that it runs inside, such as the container around a container.
     /// The app shows it right below that one.
     pub inside_of: Option<String>,
+    /// From which `read_quick_actions` finds `project`.
+    pub folders: ItemFolders,
+    /// None = it belongs to none, or that is not known.
+    pub project: Option<Project>,
     /// It runs now. The app shows the others after it, and less prominently.
     pub is_active: bool,
     pub actions: Vec<QuickAction>,
@@ -432,13 +438,22 @@ pub fn read_quick_actions(
         }
     };
     // At the same time, each over its own connection: none waits for a slow one.
-    std::thread::scope(|scope| {
+    let mut sections: Vec<_> = std::thread::scope(|scope| {
         let reads: Vec<_> = PLUGINS
             .iter()
             .map(|plugin| scope.spawn(|| read(*plugin)))
             .collect();
         reads.into_iter().map(|r| r.join().unwrap()).collect()
-    })
+    });
+    // Once for all sections, because the folders are known only now: some come from JSON, or from a
+    // dev container.
+    if let Some(script) = projects::script(&sections, &host.project_folders) {
+        let ended = run_script(&ssh_folder, &host, route, &script, READ_LIMIT);
+        if let Script::Finished { output, .. } = ended {
+            projects::find(&mut sections, &output);
+        }
+    }
+    sections
 }
 
 /// Runs the action once, after the user answered its question. Read the actions again afterwards,
@@ -542,6 +557,8 @@ mod tests {
             group: None,
             place: None,
             inside_of: None,
+            folders: ItemFolders::NONE,
+            project: None,
             is_active,
             actions: vec![],
         }
