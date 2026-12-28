@@ -150,7 +150,7 @@ curl -fsSL https://github.com/glsorre/Pilotlight/releases/latest/download/instal
 
 [All steps for the relay](relay/README.md). If your hosts are on several LANs, install one relay on each.
 
-The host agent and the relay update themselves once a day from signed releases.
+The host agent and the relay update themselves once a day from signed releases, unless you built them yourself.
 
 ## Project status
 

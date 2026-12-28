@@ -2,9 +2,9 @@
 
 **For a home machine that is a Mac.** For Linux, and for what the host agent does, see [Pilotlight host agent](README.md).
 
-One command installs the agent, and it then updates itself. It changes nothing on the Mac. It only holds back its sleep for 2 seconds at most, so that the message to your own Mac gets out.
+One command installs the agent and keeps it up to date. The agent itself changes nothing on the host. It only holds back its sleep for 2 seconds at most, so that the message to your own Mac gets out.
 
-> **Not tested on a real Mac yet:** sleep, wake and OrbStack. After a wake, the app may go on showing "Asleep" while the host is in use.
+> **Not tested on a real Mac yet:** installing and updating with this command, the firewall, sleep, wake and OrbStack. After a wake, the app may go on showing "Asleep" while the host is in use.
 
 In this guide, the **host** is the Mac at home, and **your own Mac** is the one with the Pilotlight app.
 
@@ -37,7 +37,7 @@ Add `--allow` with the address of your own Mac. As `root`, also add `--user` wit
 curl -fsSL https://github.com/glsorre/Pilotlight/releases/latest/download/install.sh | sh -s -- host-agent --allow 100.64.0.2 --user me
 ```
 
-If the script cannot find the host's own address, also add `--listen` with that address and the port, such as `100.64.0.3:7778`.
+If the script cannot find the host's own address, also add `--listen` with that address and the port, such as `100.64.0.3:7778`. If there is a config already, `--allow` and `--listen` change nothing.
 
 </details>
 
@@ -99,12 +99,12 @@ Do not change the LaunchDaemon files in `/Library/LaunchDaemons`: updates replac
 
 ## Updates
 
-The host agent updates itself once a day, while the Mac is awake. It installs only releases with Pilotlight's signature, keeps your config, and goes back to the old version if the new one does not stay up. The download comes from GitHub, which sees the host's IP address. Nothing else about you or the host is sent.
+The host agent updates itself once a day, but not while the host sleeps or wakes only for a moment with its screen off. It installs only releases with Pilotlight's signature, never an older version, keeps your config, and goes back to the old version if the new one does not stay up. The download comes from GitHub, which sees the host's IP address. Nothing else about you or the host is sent.
 
 | To | Do this |
 |---|---|
 | Update now | `sudo sh /usr/local/lib/pilotlight/install.sh update host-agent` |
-| See what the updates did | `cat /Library/Logs/pilotlight-update.log` |
+| See what the automatic updates did | `cat /Library/Logs/pilotlight-update.log` |
 | Turn automatic updates off | Run the install command again with `--no-auto-update` at the end |
 | Turn them on again | Run the install command again |
 
@@ -126,6 +126,8 @@ Your config stays in `/etc/pilotlight`.
 
 `/Library/Logs/pilotlight-host-agent.log` shows every connection, and every message from macOS about sleep.
 
+**If the install command stopped with an error**, correct the cause, then run it again. Otherwise automatic updates may stay off.
+
 | Log or message | What to do |
 |---|---|
 | `not only root can change …` | The install command stopped, because automatic updates are not safe with that folder. Run the command that it shows, then install again |
@@ -133,7 +135,7 @@ Your config stays in `/etc/pilotlight`.
 | `is not a Tailscale address` | Use only addresses in `100.64.0.0/10` or `fd7a:115c:a1e0::/48` for `listen` and `allow` |
 | `cannot listen on …` | Check that Tailscale is up, and that the address is this host's. The agent tries again about every 10 seconds |
 | `refused: not in the allow list` | If it is your device, add its address as an `allow` line |
-| Your own Mac cannot connect, and the agent's log shows no connection | The firewall blocks the program. Repeat step 2 |
+| Your own Mac cannot connect, and the agent's log shows no connection | The firewall blocks the program. [Allow it in the firewall](#2-allow-it-in-the-firewall) again |
 | `did not confirm the sleep notice` | The network went down first, or your own Mac was asleep. The host then shows as "unreachable" |
 
 ## Build it yourself
