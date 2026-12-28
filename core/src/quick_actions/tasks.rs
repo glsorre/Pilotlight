@@ -1014,15 +1014,17 @@ start() {{
 mask=$(umask)
 umask 077
 mkdir -p "$state" && chmod 700 "${{state%/*}}" "$state" || return 1
-# Only one start at a time, also from two Macs. A lock that a lost connection left is removed later.
-if ! mkdir "$dir.lock" 2>/dev/null; then
-  find "$dir.lock" -prune -mmin +1 -exec rmdir {{}} \; 2>/dev/null
+# Only one start at a time, also from two Macs. The shell makes the lock itself: the `mkdir` of uutils,
+# as in Ubuntu 26.04, can let two through. A lock that a lost connection left is removed later. Older
+# apps made a folder.
+if ! (set -C; : >"$dir.lock") 2>/dev/null; then
+  find "$dir.lock" -prune -mmin +1 \( -type d -exec rmdir {{}} \; -o -exec rm -f {{}} \; \) 2>/dev/null
   echo 'another start has not finished yet. Try again in a minute'
   return 1
 fi
 start
 status=$?
-rmdir "$dir.lock"
+rm -f "$dir.lock"
 return "$status""#,
         state = state_functions_in(state),
         about = quote(about),
@@ -1325,7 +1327,7 @@ mod tests {
                     .args(["-c", &script])
                     .env("HOME", self.dir.path(""))
                     .env("SHELL", "/bin/sh")
-                    .env("PATH", "/usr/bin:/bin")
+                    .env("PATH", format!("{}:/usr/bin:/bin", self.dir.path("tools")))
                     .env("XDG_RUNTIME_DIR", self.dir.path("run"))
                     .output()
                     .unwrap();
@@ -1530,7 +1532,23 @@ mod tests {
 
         #[test]
         fn two_starts_at_the_same_time_run_it_once() {
-            let host = Host::new("echo start >>runs; sleep 304");
+            starts_once(&Host::new("echo start >>runs; sleep 304"));
+        }
+
+        /// The `mkdir` of uutils, as in Ubuntu 26.04, can say that it made a folder that another one
+        /// has just made. This one always does.
+        #[test]
+        fn two_starts_run_it_once_with_a_mkdir_that_hides_a_race() {
+            let host = Host::new("echo start >>runs; sleep 306");
+            let mkdir = host.dir.path("tools/mkdir");
+            std::fs::create_dir_all(host.dir.path("tools")).unwrap();
+            let script = "#!/bin/sh\nfor last; do :; done\n/bin/mkdir \"$@\" 2>/dev/null || [ -d \"$last\" ]\n";
+            std::fs::write(&mkdir, script).unwrap();
+            std::fs::set_permissions(&mkdir, PermissionsExt::from_mode(0o755)).unwrap();
+            starts_once(&host);
+        }
+
+        fn starts_once(host: &Host) {
             let run = host.action("Run");
             let script = Tasks
                 .script_from_list(&run, &host.list(), "laptop")
