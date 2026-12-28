@@ -942,6 +942,8 @@ Tested only against Grok Build's source and a fake `grok` in the unit tests. On 
 
 The first build signed for distribution, installed from TestFlight, and the first run of the app since `uniffi` 0.33 (#77). Before, the app was built by hand and signed for development. The relay and the Linux host run `services-v0.1.0`. Remove the app built by hand first, so that only the TestFlight copy is installed.
 
+"Build 13" below is the run number of the workflow. The app installed from TestFlight says **1.0 (1)**: the version settings did not reach the app until 1.0.1.
+
 A failure blocks the beta, except on the Mac host: that one goes into #19.
 
 | Case | How | Expected | Result |
