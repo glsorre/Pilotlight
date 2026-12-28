@@ -6,12 +6,12 @@ A native Mac app: Rust core, SwiftUI front end, joined by [UniFFI](https://mozil
 - `apple/`: SwiftUI app. `project.yml` (XcodeGen) makes the Xcode project.
 - `relay/`: [how to set up the relay](../relay/README.md), which wakes hosts while the Mac is away.
 - `host-agent/`: how to set up the host agent [on Linux](../host-agent/README.md) and [on a Mac](../host-agent/README-macos.md), which tells the Mac when a host goes to sleep and which VS Code Server builds it has.
-- `install/`: the script that installs and updates the relay and the host agent on Linux, and its systemd timer.
+- `install/`: the script that installs and updates the relay and the host agent on Linux, and the host agent on a Mac, with its systemd timer and its LaunchDaemon.
 - `scripts/build-apple.sh`: builds Rust + Swift bindings into `apple/Generated` (macOS only).
 
 ## Install the relay and the host agent
 
-On Linux with systemd and Tailscale. Both start with the device and update themselves once a day from signed releases. To turn that off, add `--no-auto-update`. You can read [the install script](../install/install.sh) first.
+On Linux with systemd and Tailscale, and the host agent also on a Mac with Apple silicon. Both start with the device and update themselves once a day from signed releases. To turn that off, add `--no-auto-update`. You can read [the install script](../install/install.sh) first.
 
 On an always-on device on the home LAN, to wake hosts while the Mac is away:
 

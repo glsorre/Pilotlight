@@ -132,13 +132,13 @@ The dotted lines show a wake while you are away. A wake packet works only inside
 
 ### 2. Install the host agent (optional)
 
-On each Linux host:
+On each host, Linux or a Mac with Apple silicon:
 
 ```sh
 curl -fsSL https://github.com/glsorre/Pilotlight/releases/latest/download/install.sh | sh -s -- host-agent
 ```
 
-[All steps for Linux](host-agent/README.md), including the firewall. For a host that is a Mac, [build it yourself](host-agent/README-macos.md).
+All steps, including the firewall: [for Linux](host-agent/README.md) and [for a Mac](host-agent/README-macos.md). For an Intel Mac, [build it yourself](host-agent/README-macos.md#build-it-yourself).
 
 ### 3. Install the relay (optional)
 
@@ -150,7 +150,7 @@ curl -fsSL https://github.com/glsorre/Pilotlight/releases/latest/download/instal
 
 [All steps for the relay](relay/README.md). If your hosts are on several LANs, install one relay on each.
 
-On Linux, both update themselves once a day from signed releases.
+The host agent and the relay update themselves once a day from signed releases.
 
 ## Project status
 
