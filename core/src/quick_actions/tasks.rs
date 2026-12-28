@@ -1540,12 +1540,35 @@ mod tests {
         #[test]
         fn two_starts_run_it_once_with_a_mkdir_that_hides_a_race() {
             let host = Host::new("echo start >>runs; sleep 306");
-            let mkdir = host.dir.path("tools/mkdir");
             std::fs::create_dir_all(host.dir.path("tools")).unwrap();
-            let script = "#!/bin/sh\nfor last; do :; done\n/bin/mkdir \"$@\" 2>/dev/null || [ -d \"$last\" ]\n";
-            std::fs::write(&mkdir, script).unwrap();
-            std::fs::set_permissions(&mkdir, PermissionsExt::from_mode(0o755)).unwrap();
+            let mkdir = r#"for last; do :; done
+/bin/mkdir "$@" 2>/dev/null || [ -d "$last" ]"#;
+            host.dir.script("tools/mkdir", mkdir);
             starts_once(&host);
+        }
+
+        /// Older apps made a folder.
+        #[test]
+        fn a_lock_that_a_lost_connection_left_goes_after_a_minute() {
+            let host = Host::new("sleep 307");
+            let run = host.action("Run");
+            let script = Tasks
+                .script_from_list(&run, &host.list(), "laptop")
+                .unwrap();
+            let state = host.dir.path(".local/state/pilotlight/tasks");
+            std::fs::create_dir_all(&state).unwrap();
+            let lock = format!("{state}/{}.lock", run.item);
+            for make in ["touch", "mkdir"] {
+                assert!(Command::new(make).arg(&lock).status().unwrap().success());
+                // A new one stays.
+                assert!(!host.run(&script).0);
+                assert!(!host.run(&script).0);
+                let age = ["-t", "202601010000", &lock];
+                assert!(Command::new("touch").args(age).status().unwrap().success());
+                assert!(!host.run(&script).0);
+                assert!(host.run(&script).0, "{make}");
+                assert_eq!(host.act(&host.action("Stop")), QuickActionResult::Done);
+            }
         }
 
         fn starts_once(host: &Host) {
