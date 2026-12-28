@@ -95,11 +95,11 @@ In Xcode, choose your team under **Signing & Capabilities**, then run the app. A
 2. Check `MARKETING_VERSION` in `apple/project.yml`, then tag it with the same version:
 
    ```sh
-   git tag v0.1.0
-   git push origin v0.1.0
+   git tag v1.0.1
+   git push origin v1.0.1
    ```
 
-3. `release.yml` builds, signs and uploads. The build number is the run number of the workflow, so it always increases. When App Store Connect has processed the build, add its **What to Test** text.
+3. `release.yml` builds, signs and uploads. The build number is the run number of the workflow, so it always increases. Before the upload, the workflow checks that the archive has this number and the right version. When App Store Connect has processed the build, add its **What to Test** text.
 4. A fix for the same version: merge it, then **Actions** → **Release to TestFlight** → **Run workflow** on `main`. It uploads the same version with a higher build number. A new tag only for a new version.
 5. Run the TestFlight checks in `docs/HARDWARE-TESTS.md` on the build before it goes to anyone else.
 

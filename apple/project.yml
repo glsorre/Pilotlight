@@ -5,7 +5,7 @@ options:
 settings:
   base:
     ARCHS: arm64
-    MARKETING_VERSION: "0.1.0"
+    MARKETING_VERSION: "1.0.1"
     CURRENT_PROJECT_VERSION: "1"
 targets:
   Pilotlight:
@@ -29,6 +29,9 @@ targets:
       path: Pilotlight/Info.plist
       properties:
         CFBundleDisplayName: Pilotlight
+        # Without these two, XcodeGen writes 1.0 and 1 into every build.
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         # No Dock icon at launch: the app shows it while the main window is open.
         LSUIElement: true
         # macOS asks the user before the app may send a wake packet on the local network.
