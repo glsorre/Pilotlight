@@ -1,6 +1,6 @@
 # Build the relay and the host agent
 
-For Linux, instead of the install command in the guides of the [relay](../relay/README.md) and the [host agent](../host-agent/README.md). For a host that is a Mac, see [Host agent on a Mac](../host-agent/README-macos.md).
+For Linux, instead of the install command in the guides of the [relay](../relay/README.md) and the [host agent](../host-agent/README.md). For a host that is a Mac, see [Build it yourself](../host-agent/README-macos.md#build-it-yourself).
 
 **What you install like this does not update itself.** To change to the version that does, run the install command later. It keeps your config.
 

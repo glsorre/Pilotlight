@@ -84,7 +84,6 @@ The agent reads them only while a Mac is connected.
 | Temperature | The hottest sensor of the CPU and of the GPU |
 | Disk | The disks with the system and with your home folder, or one line if they are the same |
 | Network | The interface of the default route, and Tailscale's. Do not add them up: Tailscale's traffic passes through both. If all traffic goes through an exit node, only Tailscale's may show. Totals usually count from the start of the host |
-| Coding agents | Whether Claude Code and Codex run, also in containers. "Running" does not mean busy. The agent looks only at the names of programs, never at their command lines |
 | Containers | From Docker and Podman, at most every 15 seconds. Containers that Podman runs as root do not show |
 
 **Containers "not available"** is normal with many Docker installations: the agent's account may not list them. Everything else works.
