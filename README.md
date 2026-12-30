@@ -20,7 +20,7 @@
   <a href="#contributing">Contributing</a>
 </p>
 
-> **Early version.** There is no ready-made app to download yet: you [build it yourself](#1-build-the-mac-app).
+> **Early version.** [Join the beta on TestFlight](https://testflight.apple.com/join/dEuXSXnV), or [build it yourself](docs/DEVELOPMENT.md#build-on-a-mac).
 
 <p align="center">
   <img src="docs/images/overview.png" width="800" alt="The main window: how the Mac reaches a host, what waits for you, pinned containers and vitals">
@@ -126,9 +126,11 @@ The dotted lines show a wake while you are away. A wake packet works only inside
 - For wake: Wake-on-LAN turned on in each host. A MacBook used as a host may wake only on AC power.
 - For quick actions, and for vitals without the host agent: SSH access to the host.
 
-### 1. Build the Mac app
+Set up the parts in this order. The host agent and the relay are optional: skip the steps that you do not need.
 
-[Build it with Xcode](docs/DEVELOPMENT.md#build-on-a-mac), then add your hosts in its Settings.
+### 1. Set up Tailscale
+
+Install [Tailscale](https://tailscale.com/download) on the Mac, on each host and on the relay, and sign them all in to the same tailnet.
 
 ### 2. Install the host agent (optional)
 
@@ -151,6 +153,17 @@ curl -fsSL https://github.com/glsorre/Pilotlight/releases/latest/download/instal
 [All steps for the relay](relay/README.md). If your hosts are on several LANs, install one relay on each.
 
 The host agent and the relay update themselves once a day from signed releases, unless you built them yourself.
+
+### 4. Get the Mac app
+
+- **Join the beta:** open the [Pilotlight beta on TestFlight](https://testflight.apple.com/join/dEuXSXnV) on your Mac, install Apple's TestFlight app if it asks, then install Pilotlight from it.
+- **Or build it yourself:** [build it with Xcode](docs/DEVELOPMENT.md#build-on-a-mac).
+
+Then add your hosts in its Settings.
+
+### 5. Add Pilotlight's public key to each host
+
+Quick actions, and vitals without the host agent, use SSH with Pilotlight's own key, not the keys in your `~/.ssh`. Copy the key from Settings, under "Pilotlight's public key", and add it to the allowed keys of the SSH account on each host. That is often `~/.ssh/authorized_keys`, but some SSH servers read only a system file, so check where yours looks.
 
 ## Project status
 
