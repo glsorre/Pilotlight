@@ -640,7 +640,6 @@ struct SectionTitle: View {
         case "Dev servers": "server.rack"
         case "Notebooks": "book"
         case "Uptime": "clock"
-        case "Changes": "arrow.triangle.branch"
         default: "gauge.medium"
         }
     }
@@ -1166,8 +1165,6 @@ struct QuickActionsView: View {
                     let listed = sections.filter { tab.lists($0.title) }
                     // One section alone is what the tab is called.
                     ForEach(listed, id: \.title) { panel(for: $0, showsTitle: listed.count > 1) }
-                    // Last: it comes after the rest, and must not move what the user is about to click.
-                    checkoutsByProject
                 }
             } else {
                 HStack(spacing: 8) {
@@ -1235,21 +1232,7 @@ struct QuickActionsView: View {
                 .help(group.folder ?? "In no project")
                 .accessibilityAddTraits(.isHeader)
                 .padding(.top, 4)
-            VStack(alignment: .leading, spacing: 12) {
-                projectRows(group)
-                if let folder = group.folder, !checkouts(in: folder).isEmpty {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        // In the column of the marks above.
-                        Image(systemName: "arrow.triangle.branch")
-                            .foregroundStyle(.secondary)
-                            .frame(width: 20)
-                            .help("Changes")
-                            .accessibilityLabel("Changes")
-                        VStack(alignment: .leading, spacing: 4) { checkouts(of: folder) }
-                    }
-                }
-            }
-            .panel()
+            projectRows(group).panel()
         }
         if host.projectFolders.isEmpty {
             HStack {
@@ -1266,109 +1249,30 @@ struct QuickActionsView: View {
         }
     }
 
-    /// In the tabs whose sections are not by project, below them. Nothing until the first read.
-    @ViewBuilder
-    private var checkoutsByProject: some View {
-        let shown = Set(shownProjects.map(\.folder))
-        // Those of one project are next to each other.
-        let names = (model.checkouts[host.id] ?? []).filter { shown.contains($0.project) }
-            .reduce(into: [(folder: String, name: String)]()) {
-                if $0.last?.folder != $1.project { $0.append(($1.project, $1.projectName)) }
-            }
-        if !names.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                SectionTitle(title: "Changes")
-                ForEach(names, id: \.folder) { project in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(project.name).fontWeight(.medium).help(project.folder)
-                        checkouts(of: project.folder)
-                    }
-                    .padding(.leading, 26)
-                }
-            }
-            .panel()
+    /// The one that the item is in. Nil also until it is read.
+    private func checkout(of item: QuickActionItem) -> Checkout? {
+        guard let project = item.project else { return nil }
+        let folder = project.worktreeFolder ?? project.folder
+        return model.checkouts[host.id]?.first { $0.folder == folder }
+    }
+
+    /// The one that all of them are in, so that the line above them can show it once.
+    private func sharedCheckout(of items: [QuickActionItem]) -> Checkout? {
+        guard let first = items.first.flatMap(checkout(of:)),
+            items.allSatisfy({ checkout(of: $0)?.folder == first.folder })
+        else { return nil }
+        return first
+    }
+
+    /// Below the name of what is in it, in the same column. `id`: of that.
+    private func changes(_ checkout: Checkout, id: String, showsWorktree: Bool = true) -> some View {
+        let foldId = "changes/\(id)"
+        return CheckoutView(
+            checkout: checkout, showsWorktree: showsWorktree, isOpen: openGroups.contains(foldId)
+        ) {
+            openGroups.formSymmetricDifference([foldId])
         }
-    }
-
-    /// `folder`: that of the project.
-    private func checkouts(of folder: String) -> some View {
-        ForEach(checkouts(in: folder), id: \.folder) { checkout($0) }
-    }
-
-    private func checkouts(in folder: String) -> [Checkout] {
-        (model.checkouts[host.id] ?? []).filter { $0.project == folder }
-    }
-
-    /// One line, and its changed files below it while it is open.
-    private func checkout(_ checkout: Checkout) -> some View {
-        let foldId = "checkout/\(checkout.folder)"
-        let isOpen = openGroups.contains(foldId)
-        return VStack(alignment: .leading, spacing: 4) {
-            if checkout.files.isEmpty {
-                line(of: checkout)
-            } else {
-                Button { openGroups.formSymmetricDifference([foldId]) } label: {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        line(of: checkout)
-                        FoldMark(isOpen: isOpen)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityValue(isOpen ? "Shown" : "Hidden")
-                .accessibilityHint("Shows the changed files")
-                if isOpen { changedFiles(of: checkout) }
-            }
-        }
-        .font(.callout)
-    }
-
-    /// What is left to commit or push stands out, so that a checkout with nothing to do is quiet.
-    private func line(of checkout: Checkout) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            // The text beside it says the same.
-            if checkout.hasConflicts {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
-                    .accessibilityHidden(true)
-            }
-            checkout.line.reduce(Text(verbatim: "")) { text, piece in
-                let next: Text = Text(verbatim: piece.text)
-                    .foregroundStyle(piece.standsOut ? .primary : .secondary)
-                return Text("\(text)\(next)")
-            }
-            .monospacedDigit()
-            .multilineTextAlignment(.leading)
-            .fixedSize(horizontal: false, vertical: true)
-        }
-        .help(checkout.help ?? "")
-    }
-
-    private func changedFiles(of checkout: Checkout) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            // Two files can show the same path.
-            ForEach(Array(checkout.files.enumerated()), id: \.offset) { _, file in
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(file.state)
-                        .foregroundStyle(file.hasConflict ? .primary : .secondary)
-                        .frame(width: 64, alignment: .leading)
-                    Text(file.path).lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(file.path)
-                    Spacer(minLength: 8)
-                    if let lines = file.lines {
-                        Text(lines).foregroundStyle(.secondary).monospacedDigit().fixedSize()
-                    }
-                }
-                .accessibilityElement(children: .combine)
-            }
-            if checkout.moreFiles > 0 {
-                // Below the paths.
-                Text("and \(checkout.moreFiles) more").foregroundStyle(.secondary).padding(.leading, 72)
-            }
-        }
-        .padding(.leading, 12)
-        .padding(.bottom, 4)
-        // In a wide window, the counts stay close to their paths.
-        .frame(maxWidth: 560, alignment: .leading)
+        .padding(.leading, 28)
     }
 
     private func projectRows(_ group: ProjectGroup) -> some View {
@@ -1390,23 +1294,28 @@ struct QuickActionsView: View {
     private func stack(_ name: String, _ items: [ShownItem], foldId: String, slots: [String]) -> some View {
         let isOpen = openGroups.contains(foldId)
         let active = items.filter(\.item.isActive).count
-        Button { openGroups.formSymmetricDifference([foldId]) } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "square.3.layers.3d")
-                    .foregroundStyle(.secondary)
-                    .frame(width: 20)
-                    .accessibilityLabel("Compose stack")
-                Text(name)
-                Text("\(active) of \(items.count) running").foregroundStyle(.secondary).monospacedDigit()
-                FoldMark(isOpen: isOpen)
+        let shared = sharedCheckout(of: items.map(\.item))
+        VStack(alignment: .leading, spacing: 6) {
+            Button { openGroups.formSymmetricDifference([foldId]) } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "square.3.layers.3d")
+                        .foregroundStyle(.secondary)
+                        .frame(width: 20)
+                        .accessibilityLabel("Compose stack")
+                    Text(name)
+                    Text("\(active) of \(items.count) running").foregroundStyle(.secondary).monospacedDigit()
+                    FoldMark(isOpen: isOpen)
+                }
+                .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .accessibilityValue(isOpen ? "Shown" : "Hidden")
+            if let shared { changes(shared, id: foldId, showsWorktree: false) }
         }
-        .buttonStyle(.plain)
-        .accessibilityValue(isOpen ? "Shown" : "Hidden")
         if isOpen {
             ForEach(items, id: \.item.id) { shown in
-                row(shown.item, in: shown.section, slots: slots, isAlone: true).padding(.leading, 28)
+                row(shown.item, in: shown.section, slots: slots, isAlone: true, showsChanges: shared == nil)
+                    .padding(.leading, 28)
             }
         }
     }
@@ -1483,11 +1392,12 @@ struct QuickActionsView: View {
     /// `rows`, many stopped ones are folded.
     @ViewBuilder
     private func branch(
-        _ item: QuickActionItem, of all: [QuickActionItem], in section: String, slots: [String]
+        _ item: QuickActionItem, of all: [QuickActionItem], in section: String, slots: [String],
+        showsChanges: Bool = true
     ) -> some View {
         let inner = all.filter { $0.insideOf == item.id }
         if inner.isEmpty {
-            row(item, in: section, slots: slots)
+            row(item, in: section, slots: slots, showsChanges: showsChanges)
         } else {
             let inactive = inner.filter { !$0.isActive && !$0.actions.isEmpty }
             let others = inner.filter { $0.isActive || $0.actions.isEmpty }
@@ -1496,12 +1406,16 @@ struct QuickActionsView: View {
             let isOpen = openGroups.contains(foldId)
             let first = folds ? others : others + inactive
             let folded = folds && isOpen ? inactive : []
+            let hasChanges = showsChanges && checkout(of: item) != nil
             VStack(alignment: .leading, spacing: 0) {
-                row(item, in: section, slots: slots)
+                row(item, in: section, slots: slots, showsChanges: showsChanges, isAboveTwig: true)
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(first, id: \.id) { one in
-                        row(one, in: section, slots: slots)
-                            .twig(isFirst: one.id == first.first?.id, isLast: !folds && one.id == first.last?.id)
+                        // Its changes are those of the item above.
+                        row(one, in: section, slots: slots, showsChanges: false)
+                            .twig(
+                                isFirst: !hasChanges && one.id == first.first?.id,
+                                isLast: !folds && one.id == first.last?.id)
                     }
                     if folds {
                         Button { openGroups.formSymmetricDifference([foldId]) } label: {
@@ -1517,7 +1431,7 @@ struct QuickActionsView: View {
                         .twig(isFirst: false, isLast: folded.isEmpty)
                     }
                     ForEach(folded, id: \.id) { one in
-                        row(one, in: section, slots: slots)
+                        row(one, in: section, slots: slots, showsChanges: false)
                             .twig(isFirst: false, isLast: one.id == folded.last?.id)
                     }
                 }
@@ -1537,29 +1451,36 @@ struct QuickActionsView: View {
             let isOpen = openGroups.contains(id)
             let active = all.filter(\.isActive)
             let hidesFailed = !isOpen && all.contains { !$0.isActive && $0.tone == .failed }
-            Button { openGroups.formSymmetricDifference([id]) } label: {
-                HStack(spacing: 8) {
-                    FoldMark(isOpen: isOpen).frame(width: 20)
-                    Text(all.first?.group ?? "").fontWeight(.medium)
-                    Text("\(active.count) of \(all.count) running")
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                    // Folded, nothing else shows what does not run.
-                    if hidesFailed { ToneMark(tone: .failed) }
-                    // Its tasks run there, not on the host. Folded, its line is all that shows whether
-                    // that runs.
-                    if let place = all.first?.place {
-                        PlaceMark(place: place, isRunning: !all.contains(where: \.startsPlace))
-                            .padding(.leading, 4)
+            // That line names a project or a stack. Only "Dev containers" has any project in it.
+            let isOfOne = !all.contains { $0.kind == .devContainer }
+            let shared = isOfOne ? sharedCheckout(of: all) : nil
+            VStack(alignment: .leading, spacing: 6) {
+                Button { openGroups.formSymmetricDifference([id]) } label: {
+                    HStack(spacing: 8) {
+                        FoldMark(isOpen: isOpen).frame(width: 20)
+                        Text(all.first?.group ?? "").fontWeight(.medium)
+                        Text("\(active.count) of \(all.count) running")
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                        // Folded, nothing else shows what does not run.
+                        if hidesFailed { ToneMark(tone: .failed) }
+                        // Its tasks run there, not on the host. Folded, its line is all that shows whether
+                        // that runs.
+                        if let place = all.first?.place {
+                            PlaceMark(place: place, isRunning: !all.contains(where: \.startsPlace))
+                                .padding(.leading, 4)
+                        }
                     }
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .help(hidesFailed ? "Something in it has a problem" : "")
+                .accessibilityValue((isOpen ? "Shown" : "Hidden") + (hidesFailed ? ", with a problem" : ""))
+                if let shared { changes(shared, id: "\(section.title)/\(id)") }
             }
-            .buttonStyle(.plain)
-            .help(hidesFailed ? "Something in it has a problem" : "")
-            .accessibilityValue((isOpen ? "Shown" : "Hidden") + (hidesFailed ? ", with a problem" : ""))
             ForEach(isOpen ? all : active, id: \.id) {
-                branch($0, of: items, in: section.title, slots: slots).padding(.leading, 28)
+                branch($0, of: items, in: section.title, slots: slots, showsChanges: shared == nil)
+                    .padding(.leading, 28)
             }
         }
     }
@@ -1572,51 +1493,66 @@ struct QuickActionsView: View {
     }
 
     /// `isAlone`: in the overview, without its tab and group around it, so it says what these are.
+    /// `isAboveTwig`: the line to what runs inside it starts at its mark.
     private func row(
-        _ item: QuickActionItem, in section: String, slots: [String], isAlone: Bool = false
+        _ item: QuickActionItem, in section: String, slots: [String], isAlone: Bool = false,
+        showsChanges: Bool = true, isAboveTwig: Bool = false
     ) -> some View {
         let running = model.runningActions[host.id].flatMap { $0.item == item.id ? $0 : nil }
         let isBelowOther = item.group != nil || item.insideOf != nil
-        return HStack(spacing: 8) {
-            Group {
-                if running == nil {
-                    if isAlone, let kind = item.kind {
-                        KindMark(kind: kind, tone: item.tone)
-                    } else {
-                        ToneMark(tone: item.tone)
-                    }
-                } else {
-                    ProgressView().controlSize(.small).accessibilityHidden(true)
-                }
-            }
-            .frame(width: 20)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.label)
-                    .foregroundStyle(isBelowOther && item.actions.isEmpty ? .secondary : .primary)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
                 Group {
-                    if let running {
-                        Text("\(running.label)…")
+                    if running == nil {
+                        if isAlone, let kind = item.kind {
+                            KindMark(kind: kind, tone: item.tone)
+                        } else {
+                            ToneMark(tone: item.tone)
+                        }
                     } else {
-                        subtitle(of: item, isAlone: isAlone)
+                        ProgressView().controlSize(.small).accessibilityHidden(true)
                     }
-                    // In a group or below its container, that line already says so.
-                    if !isBelowOther || isAlone, let place = item.place { PlaceMark(place: place) }
                 }
-                .font(.callout)
-                // The question shows all of it, and so does the pointer.
-                if let command = item.command {
-                    Text(command)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .help(command)
+                .frame(width: 20)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.label)
+                        .foregroundStyle(isBelowOther && item.actions.isEmpty ? .secondary : .primary)
+                    Group {
+                        if let running {
+                            Text("\(running.label)…")
+                        } else {
+                            subtitle(of: item, isAlone: isAlone)
+                        }
+                        // In a group or below its container, that line already says so.
+                        if !isBelowOther || isAlone, let place = item.place { PlaceMark(place: place) }
+                    }
+                    .font(.callout)
+                    // The question shows all of it, and so does the pointer.
+                    if let command = item.command {
+                        Text(command)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(command)
+                    }
                 }
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                if !item.actions.isEmpty { buttons(of: item, slots: slots) }
             }
-            .textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
-            if !item.actions.isEmpty { buttons(of: item, slots: slots) }
+            if showsChanges, let found = checkout(of: item) {
+                // The overview says the worktree in the details.
+                changes(found, id: "\(section)/\(item.id)", showsWorktree: !isAlone)
+                    .background(alignment: .leading) {
+                        if isAboveTwig {
+                            // In the column of the twig, from the mark down to it.
+                            Rectangle().fill(.tertiary).frame(width: 1).padding(.leading, 9.5).padding(.top, -14)
+                                .accessibilityHidden(true)
+                        }
+                    }
+            }
         }
     }
 
@@ -1699,6 +1635,153 @@ struct QuickActionsView: View {
         } else {
             asked = AskedAction(action: action, hostId: host.id)
         }
+    }
+}
+
+/// The branch of a checkout and what is left to commit or push. A click unfolds the changed files.
+struct CheckoutView: View {
+    let checkout: Checkout
+    let showsWorktree: Bool
+    let isOpen: Bool
+    let toggle: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if checkout.files.isEmpty {
+                line
+            } else {
+                Button(action: toggle) { line.contentShape(Rectangle()) }
+                    .buttonStyle(.plain)
+                    .accessibilityValue(isOpen ? "Shown" : "Hidden")
+                    .accessibilityHint("Shows the changed files")
+                if isOpen { files }
+            }
+        }
+        .font(.callout)
+    }
+
+    /// Beside each other, or below the branch if that is too long.
+    private var line: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                branch
+                state
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                branch
+                state
+            }
+        }
+    }
+
+    /// The badge of `PlaceMark`, so that the eye finds the branches in a column.
+    @ViewBuilder
+    private var branch: some View {
+        if let name = checkout.branch {
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.triangle.branch")
+                    .imageScale(.small)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Text(name).lineLimit(1).truncationMode(.middle)
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .background(.quaternary, in: Capsule())
+            .help(checkout.worktree.map { "\(name), in the worktree \($0)" } ?? name)
+        }
+    }
+
+    private var state: some View {
+        HStack(spacing: 8) {
+            // The text beside it says the same.
+            if checkout.hasConflicts {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .accessibilityHidden(true)
+            }
+            if showsWorktree, let worktree = checkout.worktree {
+                Text("worktree \(worktree)").foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            }
+            text(checkout.changes)
+            if checkout.added > 0 || checkout.removed > 0 {
+                LinesBar(added: checkout.added, removed: checkout.removed)
+            }
+            if !checkout.commits.isEmpty { text(checkout.commits).help(checkout.help ?? "") }
+            if !checkout.files.isEmpty { FoldMark(isOpen: isOpen) }
+        }
+    }
+
+    /// What is left to do stands out, so that a checkout with nothing to do is quiet.
+    private func text(_ pieces: [LinePiece]) -> some View {
+        pieces.reduce(Text(verbatim: "")) { text, piece in
+            let next: Text = Text(verbatim: piece.text)
+                .foregroundStyle(piece.standsOut ? .primary : .secondary)
+            return Text("\(text)\(next)")
+        }
+        .monospacedDigit()
+        .multilineTextAlignment(.leading)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var files: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            // Two files can show the same path.
+            ForEach(Array(checkout.files.enumerated()), id: \.offset) { _, file in
+                HStack(spacing: 8) {
+                    Text(file.state)
+                        .foregroundStyle(file.hasConflict ? .primary : .secondary)
+                        .frame(width: 60, alignment: .leading)
+                    path(of: file).lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(file.path)
+                    Spacer(minLength: 8)
+                    if let lines = file.lines {
+                        Text(lines).foregroundStyle(.secondary).monospacedDigit().fixedSize()
+                    }
+                    // Without lines, it only keeps the column.
+                    LinesBar(added: file.added, removed: file.removed)
+                }
+                .accessibilityElement(children: .combine)
+            }
+            if checkout.moreFiles > 0 {
+                // Below the paths.
+                Text("and \(checkout.moreFiles) more").foregroundStyle(.secondary).padding(.leading, 68)
+            }
+        }
+        .padding(.leading, 6)
+        .padding(.bottom, 4)
+        // In a wide window, the counts stay close to their paths.
+        .frame(maxWidth: 560, alignment: .leading)
+    }
+
+    /// The name of the file stands out from its folders.
+    private func path(of file: ChangedFile) -> Text {
+        guard let slash = file.path.lastIndex(of: "/") else { return Text(verbatim: file.path) }
+        let start = file.path.index(after: slash)
+        let folders: Text = Text(verbatim: String(file.path[..<start])).foregroundStyle(.secondary)
+        return Text("\(folders)\(Text(verbatim: String(file.path[start...])))")
+    }
+}
+
+/// How much of a change is new lines, and how much removed ones. The text beside it has the numbers.
+struct LinesBar: View {
+    let added: UInt32
+    let removed: UInt32
+    private static let width: CGFloat = 28
+
+    var body: some View {
+        HStack(spacing: 1) {
+            if added > 0 { Rectangle().fill(.green).frame(width: removed > 0 ? addedWidth : nil) }
+            if removed > 0 { Rectangle().fill(.red) }
+        }
+        .frame(width: Self.width, height: 4)
+        .clipShape(Capsule())
+        .accessibilityHidden(true)
+    }
+
+    /// Of both, something always shows.
+    private var addedWidth: CGFloat {
+        let share = CGFloat(added) / (CGFloat(added) + CGFloat(removed))
+        return Self.width * min(max(share, 0.15), 0.85)
     }
 }
 

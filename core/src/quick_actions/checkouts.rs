@@ -18,13 +18,19 @@ use std::time::Duration;
 pub struct Checkout {
     /// On the host. Different for each checkout.
     pub folder: String,
-    /// `folder` of its project.
-    pub project: String,
-    /// `name` of its project.
-    pub project_name: String,
-    /// For the user, such as "main · 5 files +120 −34 · 2 to push", in the pieces to draw one after the other.
-    pub line: Vec<LinePiece>,
-    /// What else to know about `line`, for the user.
+    /// For the user: the name of the linked worktree. None = the main checkout.
+    pub worktree: Option<String>,
+    /// For the user: the branch, or the short commit without one. None = not known.
+    pub branch: Option<String>,
+    /// For the user, such as "5 files +120 −34", or why that is not known. In the pieces to draw one
+    /// after the other.
+    pub changes: Vec<LinePiece>,
+    /// As `changes`, such as "2 to push". Can be empty.
+    pub commits: Vec<LinePiece>,
+    /// Lines, in all changed files.
+    pub added: u32,
+    pub removed: u32,
+    /// What else to know about `commits`, for the user.
     pub help: Option<String>,
     pub has_conflicts: bool,
     /// It took too long. Then do not ask for its changes again until the user does.
@@ -35,12 +41,12 @@ pub struct Checkout {
     pub more_files: u32,
 }
 
-/// Of the line of a checkout.
+/// Of `changes` or `commits`.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct LinePiece {
     /// With the spaces and dots around it.
     pub text: String,
-    /// The branch, and what is not committed or not pushed: the eye must find these first.
+    /// What is not committed or not pushed: the eye must find these first.
     pub stands_out: bool,
 }
 
@@ -53,13 +59,14 @@ pub struct ChangedFile {
     pub has_conflict: bool,
     /// For the user, such as "+3 −1". None = not known, or no line changed.
     pub lines: Option<String>,
+    pub added: u32,
+    pub removed: u32,
 }
 
 /// One to ask the host for.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Wanted {
     project: String,
-    name: String,
     /// None = the main checkout, which comes first.
     worktree: Option<String>,
     folder: String,
@@ -72,7 +79,6 @@ fn wanted(projects: &[Project]) -> Vec<Wanted> {
     for of in projects {
         let main = Wanted {
             project: of.folder.clone(),
-            name: of.name.clone(),
             worktree: None,
             folder: of.folder.clone(),
         };
@@ -383,18 +389,15 @@ fn checkout(wanted: &Wanted, found: &[(&str, &str)]) -> Option<Checkout> {
     let branch = get("branch").map(shown);
     let is_on_branch = branch.is_some();
     let commit = || get("commit").map(|c| c.chars().take(7).collect());
-    let mut line = Line::default();
-    if let Some(name) = &wanted.worktree {
-        line.part(format!("worktree {name}"), false);
-    }
-    if let Some(name) = branch.or_else(commit) {
-        line.part(name, true);
-    }
+    let (mut changes, mut to_sync) = (Line::default(), Line::default());
     let mut checkout = Checkout {
         folder: wanted.folder.clone(),
-        project: wanted.project.clone(),
-        project_name: wanted.name.clone(),
-        line: vec![],
+        worktree: wanted.worktree.clone(),
+        branch: branch.or_else(commit),
+        changes: vec![],
+        commits: vec![],
+        added: 0,
+        removed: 0,
         help: None,
         has_conflicts: false,
         is_too_large: why == Some("large"),
@@ -402,42 +405,44 @@ fn checkout(wanted: &Wanted, found: &[(&str, &str)]) -> Option<Checkout> {
         more_files: 0,
     };
     if let Some(why) = why {
-        line.part(reason(why), false);
+        changes.part(reason(why), false);
     } else if let Some([files, added, removed, conflicts]) = total.as_deref() {
         match files {
-            0 => line.part("no changes", false),
-            1 => line.part("1 file", true),
-            _ => line.part(format!("{files} files"), true),
+            0 => changes.part("no changes", false),
+            1 => changes.part("1 file", true),
+            _ => changes.part(format!("{files} files"), true),
         }
         if let Some(lines) = lines(*added, *removed) {
-            line.add(format!(" {lines}"), false);
+            changes.add(format!(" {lines}"), false);
         }
         match conflicts {
             0 => {}
-            1 => line.part("1 conflict", true),
-            _ => line.part(format!("{conflicts} conflicts"), true),
+            1 => changes.part("1 conflict", true),
+            _ => changes.part(format!("{conflicts} conflicts"), true),
         }
         if let Some([to_push, to_pull]) = numbers("commits").as_deref() {
             if *to_push > 0 {
-                line.part(format!("{to_push} to push"), true);
+                to_sync.part(format!("{to_push} to push"), true);
             }
             if *to_pull > 0 {
                 let text = format!("{to_pull} to pull");
                 match to_push {
-                    0 => line.part(text, false),
-                    _ => line.add(format!(", {text}"), false),
+                    0 => to_sync.part(text, false),
+                    _ => to_sync.add(format!(", {text}"), false),
                 }
             }
             checkout.help = Some("Commits to push and to pull as of the last fetch".into());
         } else if is_on_branch {
-            line.part("no upstream", false);
+            to_sync.part("no upstream", false);
         }
         let all = found.iter().filter(|f| f.0 == "file");
         checkout.files = all.filter_map(|f| changed_file(f.1)).collect();
         checkout.more_files = files.saturating_sub(checkout.files.len() as u32);
+        (checkout.added, checkout.removed) = (*added, *removed);
         checkout.has_conflicts = *conflicts > 0;
     }
-    checkout.line = line.0;
+    checkout.changes = changes.0;
+    checkout.commits = to_sync.0;
     Some(checkout)
 }
 
@@ -473,6 +478,7 @@ fn changed_file(text: &str) -> Option<ChangedFile> {
         _ => "modified",
     };
     let count = |n: &str| n.parse().unwrap_or(0);
+    let (added, removed) = (count(added), count(removed));
     Some(ChangedFile {
         path: match old {
             "" => shown(path),
@@ -480,7 +486,9 @@ fn changed_file(text: &str) -> Option<ChangedFile> {
         },
         state: state.into(),
         has_conflict,
-        lines: lines(count(added), count(removed)),
+        lines: lines(added, removed),
+        added,
+        removed,
     })
 }
 
@@ -589,13 +597,11 @@ mod tests {
         fn read(&self, worktrees: &[(&str, &str)], too_large: &[String]) -> Vec<Checkout> {
             let worktree = |(name, folder): &(&str, &str)| Wanted {
                 project: self.dir.path("app"),
-                name: "app".into(),
                 worktree: Some(name.to_string()),
                 folder: self.dir.path(folder),
             };
             let mut wanted = vec![Wanted {
                 project: self.dir.path("app"),
-                name: "app".into(),
                 worktree: None,
                 folder: self.dir.path("app"),
             }];
@@ -630,12 +636,18 @@ mod tests {
     }
 
     fn line(checkout: &Checkout) -> String {
-        checkout.line.iter().map(|p| p.text.as_str()).collect()
+        let text = |pieces: &[LinePiece]| pieces.iter().map(|p| p.text.as_str()).collect();
+        let worktree = checkout.worktree.iter().map(|w| format!("worktree {w}"));
+        let mut parts: Vec<String> = worktree.chain(checkout.branch.clone()).collect();
+        parts.extend([text(&checkout.changes), text(&checkout.commits)]);
+        parts.retain(|p| !p.is_empty());
+        parts.join(" · ")
     }
 
-    /// What of its line stands out.
+    /// What stands out beside its branch.
     fn outstanding(checkout: &Checkout) -> Vec<&str> {
-        let pieces = checkout.line.iter().filter(|p| p.stands_out);
+        let pieces = checkout.changes.iter().chain(&checkout.commits);
+        let pieces = pieces.filter(|p| p.stands_out);
         pieces.map(|p| p.text.as_str()).collect()
     }
 
@@ -675,7 +687,8 @@ mod tests {
         host.write("app/touched", "touched\n2\n3\n4\n");
         let app = host.app();
         assert_eq!(line(&app), "main · 6 files +2 −5 · no upstream");
-        assert_eq!(outstanding(&app), ["main", "6 files"]);
+        assert_eq!(outstanding(&app), ["6 files"]);
+        assert_eq!((app.added, app.removed), (2, 5));
         let expected = [
             "modified a +1 −1",
             "modified binary",
@@ -746,7 +759,7 @@ mod tests {
         assert_eq!(host.line(), "main · no changes · 2 to push");
         host.git("app", &["fetch", "-q"]);
         assert_eq!(host.line(), "main · no changes · 2 to push, 1 to pull");
-        assert_eq!(outstanding(&host.app()), ["main", "2 to push"]);
+        assert_eq!(outstanding(&host.app()), ["2 to push"]);
         host.git("app", &["config", "status.aheadBehind", "false"]);
         assert_eq!(host.line(), "main · no changes · 2 to push, 1 to pull");
     }
@@ -800,7 +813,6 @@ mod tests {
             "worktree fix-wake · fix/wake · 1 file −2 · no upstream",
         ];
         assert_eq!(lines, expected);
-        assert!(found.iter().all(|c| c.project == host.dir.path("app")));
         assert_eq!(found[1].folder, host.dir.path("trees/fix-wake"));
 
         // Made in a dev container, where the repository has another path.

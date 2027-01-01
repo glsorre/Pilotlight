@@ -761,7 +761,7 @@ On the Mac, with the overview open. #114. Compare each line with `git status -sb
 | Clean | a checkout without changes, in step with its upstream | the branch and "no changes" | not tested | not tested |
 | Changed | change, stage, add, delete and rename files | the same files and line counts as Git itself. A click shows them, and a second one hides them | not tested | not tested |
 | To push and to pull | commit on the host, and push from elsewhere, then `git fetch` on the host | "1 to push, 1 to pull" only after the fetch. The tooltip says "as of the last fetch" | not tested | not tested |
-| Worktree | a coding agent in a linked worktree | a line of its own below that of the main checkout. Without the agent, it goes away | not tested | not tested |
+| Worktree | a coding agent in a linked worktree, and a container of the main checkout | each row shows the branch of its own checkout, and that of the agent names the worktree | not tested | not tested |
 | No upstream | a new branch | "no upstream" | not tested | not tested |
 | Detached HEAD | `git checkout --detach` | the short commit | not tested | not tested |
 | Conflict | a merge with a conflict | an orange mark on the line, and "1 conflict" in it. The project does not move, and the menu-bar panel does not change | not tested | not tested |
@@ -772,12 +772,14 @@ On the Mac, with the overview open. #114. Compare each line with `git status -sb
 | Git LFS | change a file that Git LFS tracks | the branch, and "a changed file uses a filter" | not tested | not tested |
 | Very large | a repository where `git status` takes more than 2 s | the projects and their rows show as fast as without it. Then its branch and "too large to check". It is tried again only after Refresh, or when the overview opens again | not tested | not tested |
 | No command line tools | a Mac without them, and without Homebrew's Git | "Git not found on this host", and no install dialog opens | does not apply | not tested |
-| Overview | open it, with items in several projects | the lines are the last ones in the panel of each project, below its rows, with a branch symbol in the column of the marks | not tested | not tested |
-| Containers, Agents and Projects tabs | open each, with items in several projects | "Changes" at the bottom, with the same lines below the name of each project. When it appears, nothing above it moves | not tested | not tested |
+| Overview | open it, with items in several projects | the branch and changes below the text of each row. A Compose stack shows them once, on its own line | not tested | not tested |
+| Containers, Agents and Projects tabs | open each, with items in several projects | the same below each agent and container. A project or Compose stack shows them once, on its own line, if all in it is in one checkout. Each dev container has its own. A container inside another shows none | not tested | not tested |
 | Only where it shows | open the Vitals tab, then put the window behind others, and look at the logins with `journalctl -f` | one login less for each read than with another tab open. None while the window is behind | not tested | not tested |
 | Opened from the panel | open the panel, wait until it shows the host, then "Open Pilotlight" | the lines show within seconds, without Refresh | not tested | not tested |
 | Nothing written | `stat .git/index` before and after a minute with the overview open | the same time | not tested | not tested |
-| Look | light and dark, a narrow window, a long branch name | the branch, the number of files and the commits to push stand out, and "no changes" does not. The line wraps, a long path is cut in the middle, and the line counts are in one column at the right | not tested | not tested |
+| Look | light and dark, a narrow window, a long branch name | the branch is a badge in the column of the names. The number of files and the commits to push stand out, and "no changes" does not. The bar is green for new lines and red for removed ones. Without room, the rest goes below the branch, and a long branch or path is cut in the middle | not tested | not tested |
+| Containers inside a container | one in a dev container with changes, then open its changed files | the line from the mark of the outer container goes past the changes to the first inner one, without a gap | not tested | not tested |
+| Another tab | open Agents, then Containers, then Agents again | the rows of Agents show their changes at once | not tested | not tested |
 | VoiceOver | move over a line with a conflict, then open it | it says the line with the number of conflicts, and whether the files show | not tested | not tested |
 
 ## Host page: keeps its content while a host is checked again

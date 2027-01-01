@@ -109,7 +109,7 @@ final class AppModel {
     private(set) var actionReads: [String: UUID] = [:]
     /// By host id: the current read of the quick actions, seen or timed. An older one no longer counts.
     @ObservationIgnored private var currentReads: [String: UUID] = [:]
-    /// By host id: the checkouts of the tab that shows them, as read. Only in memory.
+    /// By host id: the checkouts of the items that the tabs showed, as last read. Only in memory.
     private(set) var checkouts: [String: [Checkout]] = [:]
     /// By host id: the read of its checkouts that runs now. An older one no longer counts.
     @ObservationIgnored private var currentCheckoutReads: [String: UUID] = [:]
@@ -385,7 +385,9 @@ final class AppModel {
         guard currentCheckoutReads[host.id] == read else { return }
         currentCheckoutReads[host.id] = nil
         if let found = try? result.get() {
-            checkouts[host.id] = found
+            // Those of other tabs stay, so that their rows do not change height when the user goes back.
+            let asked = Set(projects.flatMap { [$0.folder, $0.worktreeFolder].compactMap { $0 } })
+            checkouts[host.id] = (checkouts[host.id] ?? []).filter { !asked.contains($0.folder) } + found
         } else if triesLarge {
             triesLargeCheckouts.insert(host.id)
         }
