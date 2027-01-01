@@ -1,4 +1,4 @@
-//! The checkouts that the overview shows: the branch of each, what changed in it, and what is not pushed.
+//! The checkouts that the overview and the Containers, Agents and Projects tabs show: the branch of each, what changed in it, and what is not pushed.
 //! The app only draws them.
 //!
 //! Git can run programs that the config of a repository names, also while it only reads, and a program
@@ -6,7 +6,7 @@
 //! which turns all of that off. Where it cannot, or where the answer would be wrong, only the branch
 //! shows, with the reason.
 
-use super::{find_program, quote, Overview, OverviewRow, READ_LIMIT};
+use super::{find_program, quote, Project, READ_LIMIT};
 use crate::settings::HostSettings;
 use crate::ssh::{run_script, Script};
 use crate::ssh_route::SshRoute;
@@ -18,11 +18,19 @@ use std::time::Duration;
 pub struct Checkout {
     /// On the host. Different for each checkout.
     pub folder: String,
-    /// `folder` of its project.
-    pub project: String,
-    /// For the user, such as "main · 5 files +120 −34 · 2 to push".
-    pub line: String,
-    /// What else to know about `line`, for the user.
+    /// For the user: the name of the linked worktree. None = the main checkout.
+    pub worktree: Option<String>,
+    /// For the user: the branch, or the short commit without one. None = not known.
+    pub branch: Option<String>,
+    /// For the user, such as "5 files +120 −34", or why that is not known. In the pieces to draw one
+    /// after the other.
+    pub changes: Vec<LinePiece>,
+    /// As `changes`, such as "2 to push". Can be empty.
+    pub commits: Vec<LinePiece>,
+    /// Lines, in all changed files.
+    pub added: u32,
+    pub removed: u32,
+    /// What else to know about `commits`, for the user.
     pub help: Option<String>,
     pub has_conflicts: bool,
     /// It took too long. Then do not ask for its changes again until the user does.
@@ -33,18 +41,30 @@ pub struct Checkout {
     pub more_files: u32,
 }
 
+/// Of `changes` or `commits`.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct LinePiece {
+    /// With the spaces and dots around it.
+    pub text: String,
+    /// What is not committed or not pushed: the eye must find these first.
+    pub stands_out: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct ChangedFile {
     /// In its checkout, for the user. Two files can have the same one: some characters show as "?".
     pub path: String,
     /// For the user, such as "modified".
     pub state: String,
+    pub has_conflict: bool,
     /// For the user, such as "+3 −1". None = not known, or no line changed.
     pub lines: Option<String>,
+    pub added: u32,
+    pub removed: u32,
 }
 
 /// One to ask the host for.
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Wanted {
     project: String,
     /// None = the main checkout, which comes first.
@@ -52,31 +72,24 @@ struct Wanted {
     folder: String,
 }
 
-/// The main checkout of each project, and the linked worktrees that an item shown is in.
-fn wanted(overview: &Overview) -> Vec<Wanted> {
+/// The main checkout of each project, and the linked worktrees that an item shown is in. `projects`: that
+/// of each item shown.
+fn wanted(projects: &[Project]) -> Vec<Wanted> {
     let mut all = BTreeSet::new();
-    for group in &overview.groups {
-        let Some(project) = &group.folder else {
-            continue;
-        };
-        all.insert(Wanted {
-            project: project.clone(),
+    for of in projects {
+        let main = Wanted {
+            project: of.folder.clone(),
             worktree: None,
-            folder: project.clone(),
-        });
-        let items = group.rows.iter().flat_map(|row| match row {
-            OverviewRow::Item(shown) => std::slice::from_ref(shown),
-            OverviewRow::Stack { items, .. } => items,
-        });
-        for of in items.filter_map(|shown| shown.item.project.as_ref()) {
-            if let (Some(name), Some(folder)) = (&of.worktree, &of.worktree_folder) {
-                all.insert(Wanted {
-                    project: project.clone(),
-                    worktree: Some(name.clone()),
-                    folder: folder.clone(),
-                });
-            }
+            folder: of.folder.clone(),
+        };
+        if let (Some(name), Some(folder)) = (&of.worktree, &of.worktree_folder) {
+            all.insert(Wanted {
+                worktree: Some(name.clone()),
+                folder: folder.clone(),
+                ..main.clone()
+            });
         }
+        all.insert(main);
     }
     let is_fine = |w: &Wanted| w.folder.starts_with('/') && !w.folder.contains(char::is_control);
     all.into_iter().filter(is_fine).collect()
@@ -376,13 +389,15 @@ fn checkout(wanted: &Wanted, found: &[(&str, &str)]) -> Option<Checkout> {
     let branch = get("branch").map(shown);
     let is_on_branch = branch.is_some();
     let commit = || get("commit").map(|c| c.chars().take(7).collect());
-    let mut parts = Vec::new();
-    parts.extend(wanted.worktree.as_ref().map(|w| format!("worktree {w}")));
-    parts.extend(branch.or_else(commit));
+    let (mut changes, mut to_sync) = (Line::default(), Line::default());
     let mut checkout = Checkout {
         folder: wanted.folder.clone(),
-        project: wanted.project.clone(),
-        line: String::new(),
+        worktree: wanted.worktree.clone(),
+        branch: branch.or_else(commit),
+        changes: vec![],
+        commits: vec![],
+        added: 0,
+        removed: 0,
         help: None,
         has_conflicts: false,
         is_too_large: why == Some("large"),
@@ -390,31 +405,63 @@ fn checkout(wanted: &Wanted, found: &[(&str, &str)]) -> Option<Checkout> {
         more_files: 0,
     };
     if let Some(why) = why {
-        parts.push(reason(why).into());
+        changes.part(reason(why), false);
     } else if let Some([files, added, removed, conflicts]) = total.as_deref() {
-        let lines = lines(*added, *removed).map(|l| format!(" {l}"));
-        parts.push(match files {
-            0 => "no changes".into(),
-            1 => format!("1 file{}", lines.unwrap_or_default()),
-            _ => format!("{files} files{}", lines.unwrap_or_default()),
-        });
-        let commits = numbers("commits");
-        if let Some([to_push, to_pull]) = commits.as_deref() {
-            let counts = [(to_push, "to push"), (to_pull, "to pull")];
-            let counts = counts.iter().filter(|(n, _)| **n > 0);
-            let counts: Vec<_> = counts.map(|(n, what)| format!("{n} {what}")).collect();
-            parts.extend(Some(counts.join(", ")).filter(|c| !c.is_empty()));
+        match files {
+            0 => changes.part("no changes", false),
+            1 => changes.part("1 file", true),
+            _ => changes.part(format!("{files} files"), true),
+        }
+        if let Some(lines) = lines(*added, *removed) {
+            changes.add(format!(" {lines}"), false);
+        }
+        match conflicts {
+            0 => {}
+            1 => changes.part("1 conflict", true),
+            _ => changes.part(format!("{conflicts} conflicts"), true),
+        }
+        if let Some([to_push, to_pull]) = numbers("commits").as_deref() {
+            if *to_push > 0 {
+                to_sync.part(format!("{to_push} to push"), true);
+            }
+            if *to_pull > 0 {
+                let text = format!("{to_pull} to pull");
+                match to_push {
+                    0 => to_sync.part(text, false),
+                    _ => to_sync.add(format!(", {text}"), false),
+                }
+            }
             checkout.help = Some("Commits to push and to pull as of the last fetch".into());
         } else if is_on_branch {
-            parts.push("no upstream".into());
+            to_sync.part("no upstream", false);
         }
         let all = found.iter().filter(|f| f.0 == "file");
         checkout.files = all.filter_map(|f| changed_file(f.1)).collect();
         checkout.more_files = files.saturating_sub(checkout.files.len() as u32);
+        (checkout.added, checkout.removed) = (*added, *removed);
         checkout.has_conflicts = *conflicts > 0;
     }
-    checkout.line = parts.join(" · ");
+    checkout.changes = changes.0;
+    checkout.commits = to_sync.0;
     Some(checkout)
+}
+
+#[derive(Default)]
+struct Line(Vec<LinePiece>);
+
+impl Line {
+    fn add(&mut self, text: impl Into<String>, stands_out: bool) {
+        let text = text.into();
+        self.0.push(LinePiece { text, stands_out });
+    }
+
+    /// With a dot between it and the part before it.
+    fn part(&mut self, text: impl Into<String>, stands_out: bool) {
+        if !self.0.is_empty() {
+            self.add(" · ", false);
+        }
+        self.add(text, stands_out);
+    }
 }
 
 /// As `JOIN` prints it.
@@ -422,6 +469,7 @@ fn changed_file(text: &str) -> Option<ChangedFile> {
     let [state, added, removed, path, old] = text.split('\t').collect::<Vec<_>>()[..] else {
         return None;
     };
+    let has_conflict = state == "U";
     let state = match state {
         "U" => "conflict",
         "A" | "?" => "new",
@@ -430,13 +478,17 @@ fn changed_file(text: &str) -> Option<ChangedFile> {
         _ => "modified",
     };
     let count = |n: &str| n.parse().unwrap_or(0);
+    let (added, removed) = (count(added), count(removed));
     Some(ChangedFile {
         path: match old {
             "" => shown(path),
             old => format!("{} → {}", shown(old), shown(path)),
         },
         state: state.into(),
-        lines: lines(count(added), count(removed)),
+        has_conflict,
+        lines: lines(added, removed),
+        added,
+        removed,
     })
 }
 
@@ -454,18 +506,18 @@ fn shown(name: &str) -> String {
     name.replace(|c: char| c.is_control() || turns(c), "?")
 }
 
-/// The branch and the changes of each checkout that `overview` shows. Takes some seconds, so read it
-/// after the quick actions. Only for while the user looks at the overview. `too_large`: folders of the
+/// The branch and the changes of the checkouts of `projects`: that of each item shown, also more than
+/// once. Takes some seconds, so read it after the quick actions. Only for while the user looks. `too_large`: folders of the
 /// checkouts that were too large, unless the user asked to read them again. None = no answer.
 #[uniffi::export]
 pub fn read_checkouts(
     ssh_folder: String,
     host: HostSettings,
     route: SshRoute,
-    overview: Overview,
+    projects: Vec<Project>,
     too_large: Vec<String>,
 ) -> Option<Vec<Checkout>> {
-    let wanted = wanted(&overview);
+    let wanted = wanted(&projects);
     if wanted.is_empty() {
         return Some(vec![]);
     }
@@ -480,8 +532,6 @@ pub fn read_checkouts(
 /// The script itself, with real repositories.
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use super::super::overview::tests::item;
-    use super::super::{ItemKind, ProjectGroup, ShownItem};
     use super::*;
     use crate::test_dir::TestDir;
     use std::process::{Command, Output};
@@ -571,7 +621,7 @@ mod tests {
         }
 
         fn line(&self) -> String {
-            self.app().line
+            line(&self.app())
         }
 
         /// A command that leaves a trace if anything runs it.
@@ -583,6 +633,22 @@ mod tests {
         fn trap_ran(&self) -> bool {
             std::fs::remove_file(self.dir.path("ran")).is_ok()
         }
+    }
+
+    fn line(checkout: &Checkout) -> String {
+        let text = |pieces: &[LinePiece]| pieces.iter().map(|p| p.text.as_str()).collect();
+        let worktree = checkout.worktree.iter().map(|w| format!("worktree {w}"));
+        let mut parts: Vec<String> = worktree.chain(checkout.branch.clone()).collect();
+        parts.extend([text(&checkout.changes), text(&checkout.commits)]);
+        parts.retain(|p| !p.is_empty());
+        parts.join(" · ")
+    }
+
+    /// What stands out beside its branch.
+    fn outstanding(checkout: &Checkout) -> Vec<&str> {
+        let pieces = checkout.changes.iter().chain(&checkout.commits);
+        let pieces = pieces.filter(|p| p.stands_out);
+        pieces.map(|p| p.text.as_str()).collect()
     }
 
     /// Each as "modified a +1 −1".
@@ -620,7 +686,9 @@ mod tests {
         host.write("app/ignored", "1\n");
         host.write("app/touched", "touched\n2\n3\n4\n");
         let app = host.app();
-        assert_eq!(app.line, "main · 6 files +2 −5 · no upstream");
+        assert_eq!(line(&app), "main · 6 files +2 −5 · no upstream");
+        assert_eq!(outstanding(&app), ["6 files"]);
+        assert_eq!((app.added, app.removed), (2, 5));
         let expected = [
             "modified a +1 −1",
             "modified binary",
@@ -666,7 +734,7 @@ mod tests {
             host.write(&format!("app/new/{n}"), "1\n");
         }
         let app = host.app();
-        assert_eq!(app.line, "main · 62 files · no upstream");
+        assert_eq!(line(&app), "main · 62 files · no upstream");
         assert_eq!((app.files.len(), app.more_files), (50, 12));
     }
 
@@ -682,7 +750,7 @@ mod tests {
         host.git("app", &["fetch", "-q"]);
         host.git("app", &["branch", "-q", "-u", "origin/main"]);
         let app = host.app();
-        assert_eq!(app.line, "main · no changes");
+        assert_eq!(line(&app), "main · no changes");
         assert!(app.help.is_some());
         host.commit("app");
         host.commit("app");
@@ -691,6 +759,7 @@ mod tests {
         assert_eq!(host.line(), "main · no changes · 2 to push");
         host.git("app", &["fetch", "-q"]);
         assert_eq!(host.line(), "main · no changes · 2 to push, 1 to pull");
+        assert_eq!(outstanding(&host.app()), ["2 to push"]);
         host.git("app", &["config", "status.aheadBehind", "false"]);
         assert_eq!(host.line(), "main · no changes · 2 to push, 1 to pull");
     }
@@ -723,7 +792,8 @@ mod tests {
         assert!(!host.run_git("app", &["merge", "other"]).status.success());
         let app = host.app();
         assert!(app.has_conflicts);
-        assert_eq!(app.line, "main · 2 files · no upstream");
+        assert_eq!(line(&app), "main · 2 files · 2 conflicts · no upstream");
+        assert!(app.files.iter().all(|f| f.has_conflict));
         let mut files = files(&app);
         files.sort();
         assert_eq!(files, ["conflict a", "conflict b"]);
@@ -737,13 +807,12 @@ mod tests {
         host.write("trees/fix-wake/a", "1\n");
         let trees = [("fix-wake", "trees/fix-wake"), ("gone", "trees/gone")];
         let found = host.read(&trees, &[]);
-        let lines: Vec<_> = found.iter().map(|c| c.line.as_str()).collect();
+        let lines: Vec<_> = found.iter().map(line).collect();
         let expected = [
             "main · no changes · no upstream",
             "worktree fix-wake · fix/wake · 1 file −2 · no upstream",
         ];
         assert_eq!(lines, expected);
-        assert!(found.iter().all(|c| c.project == host.dir.path("app")));
         assert_eq!(found[1].folder, host.dir.path("trees/fix-wake"));
 
         // Made in a dev container, where the repository has another path.
@@ -751,8 +820,8 @@ mod tests {
             "trees/fix-wake/.git",
             "gitdir: /workspaces/app/.git/worktrees/fix-wake\n",
         );
-        let line = "worktree fix-wake · fix/wake · not checked: made in a dev container";
-        assert_eq!(host.read(&trees, &[])[1].line, line);
+        let expected = "worktree fix-wake · fix/wake · not checked: made in a dev container";
+        assert_eq!(line(&host.read(&trees, &[])[1]), expected);
     }
 
     #[test]
@@ -833,8 +902,8 @@ mod tests {
         assert!(!host.trap_ran());
         assert!(before == index(), "the index was written");
         let filter = "not checked: a changed file uses a filter, such as Git LFS";
-        assert_eq!(found[0].line, format!("main · {filter}"));
-        assert_eq!(found[1].line, format!("worktree tree · tree · {filter}"));
+        assert_eq!(line(&found[0]), format!("main · {filter}"));
+        assert_eq!(line(&found[1]), format!("worktree tree · tree · {filter}"));
 
         // Also while it compares the files: here, no changed one has a filter. Git would note in the index
         // that `a` was only touched, and then run the hooks.
@@ -981,13 +1050,13 @@ mod tests {
             let began = Instant::now();
             let app = host.app();
             assert!(began.elapsed() < Duration::from_secs(CHECK_LIMIT + 3));
-            assert_eq!(app.line, "main · too large to check", "{has_timeout}");
+            assert_eq!(line(&app), "main · too large to check", "{has_timeout}");
             assert!(app.is_too_large);
         }
         let began = Instant::now();
         let app = host.read(&[], &[host.dir.path("app")]).remove(0);
         assert!(began.elapsed() < Duration::from_secs(CHECK_LIMIT));
-        assert_eq!(app.line, "main · too large to check");
+        assert_eq!(line(&app), "main · too large to check");
         assert!(app.is_too_large);
         std::fs::remove_file(pipe).unwrap();
         // Without `timeout`, as on a Mac.
@@ -1020,34 +1089,20 @@ mod tests {
 
     #[test]
     fn asks_for_the_main_checkout_and_the_worktrees_that_show() {
-        let shown = |worktree: Option<&str>| {
-            let mut item = item(ItemKind::Task, "app x", true);
-            let project = item.project.as_mut().unwrap();
-            project.worktree = worktree.map(Into::into);
-            project.worktree_folder = worktree.map(|w| format!("/trees/{w}"));
-            ShownItem {
-                section: "Tasks".into(),
-                item,
-            }
-        };
-        let group = |folder: Option<&str>, rows| ProjectGroup {
-            folder: folder.map(Into::into),
+        let project = |folder: &str, worktree: Option<&str>| Project {
+            folder: folder.into(),
             name: "x".into(),
-            rows,
+            worktree: worktree.map(Into::into),
+            worktree_folder: worktree.map(|w| format!("/trees/{w}")),
         };
-        let stack = OverviewRow::Stack {
-            name: "web".into(),
-            items: vec![shown(Some("b")), shown(None)],
-        };
-        let in_a = || OverviewRow::Item(shown(Some("a")));
-        let overview = Overview {
-            groups: vec![
-                group(Some("/home/me/app"), vec![stack, in_a(), in_a()]),
-                group(None, vec![OverviewRow::Item(shown(None))]),
-            ],
-            unavailable: None,
-        };
-        let folders: Vec<_> = wanted(&overview).into_iter().map(|w| w.folder).collect();
+        let projects = [
+            project("/home/me/app", Some("b")),
+            project("/home/me/app", None),
+            project("/home/me/app", Some("a")),
+            project("/home/me/app", Some("a")),
+            project("relative", None),
+        ];
+        let folders: Vec<_> = wanted(&projects).into_iter().map(|w| w.folder).collect();
         assert_eq!(folders, ["/home/me/app", "/trees/a", "/trees/b"]);
     }
 }

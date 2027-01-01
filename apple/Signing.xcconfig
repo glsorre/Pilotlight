@@ -1,0 +1,2 @@
+// Your team, which scripts/run-mac.sh writes there. Git ignores that file.
+#include? "Local.xcconfig"

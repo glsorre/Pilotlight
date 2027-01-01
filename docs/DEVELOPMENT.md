@@ -56,16 +56,17 @@ To build and install the relay and the host agent by hand: [BUILD-SERVICES.md](B
 
 ## Build on a Mac
 
-You need Xcode, [Rust](https://rustup.rs) and [Homebrew](https://brew.sh). In a copy of this repository:
+You need Xcode, [Rust](https://rustup.rs) and [mise](https://mise.jdx.dev), which installs XcodeGen. In a copy of this repository:
 
 ```sh
-brew install xcodegen
-scripts/build-apple.sh
-xcodegen --spec apple/project.yml
-open apple/Pilotlight.xcodeproj
+mise trust
+mise install
+mise run app
 ```
 
-In Xcode, choose your team under **Signing & Capabilities**, then run the app. Add your hosts in its Settings.
+This builds the Rust core and the app, signs it with the team of your Apple Development certificate, quits a Pilotlight that runs, and starts the new one. Run it again after each change or `git pull`. Without a certificate, add your account in Xcode → Settings → Accounts first.
+
+The team is in `apple/Local.xcconfig`, which Git ignores, so Xcode uses it too: `open apple/Pilotlight.xcodeproj` after the first `mise run app`. Add your hosts in the app's Settings.
 
 ## CI
 

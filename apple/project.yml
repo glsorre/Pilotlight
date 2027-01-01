@@ -11,6 +11,9 @@ targets:
   Pilotlight:
     type: application
     platform: macOS
+    configFiles:
+      Debug: Signing.xcconfig
+      Release: Signing.xcconfig
     sources:
       - Pilotlight
       - Generated/pilotlight_core.swift
