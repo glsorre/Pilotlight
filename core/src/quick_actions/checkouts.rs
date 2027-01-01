@@ -22,8 +22,8 @@ pub struct Checkout {
     pub project: String,
     /// `name` of its project.
     pub project_name: String,
-    /// For the user, such as "main · 5 files +120 −34 · 2 to push".
-    pub line: String,
+    /// For the user, such as "main · 5 files +120 −34 · 2 to push", in the pieces to draw one after the other.
+    pub line: Vec<LinePiece>,
     /// What else to know about `line`, for the user.
     pub help: Option<String>,
     pub has_conflicts: bool,
@@ -35,12 +35,22 @@ pub struct Checkout {
     pub more_files: u32,
 }
 
+/// Of the line of a checkout.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct LinePiece {
+    /// With the spaces and dots around it.
+    pub text: String,
+    /// The branch, and what is not committed or not pushed: the eye must find these first.
+    pub stands_out: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct ChangedFile {
     /// In its checkout, for the user. Two files can have the same one: some characters show as "?".
     pub path: String,
     /// For the user, such as "modified".
     pub state: String,
+    pub has_conflict: bool,
     /// For the user, such as "+3 −1". None = not known, or no line changed.
     pub lines: Option<String>,
 }
@@ -373,14 +383,18 @@ fn checkout(wanted: &Wanted, found: &[(&str, &str)]) -> Option<Checkout> {
     let branch = get("branch").map(shown);
     let is_on_branch = branch.is_some();
     let commit = || get("commit").map(|c| c.chars().take(7).collect());
-    let mut parts = Vec::new();
-    parts.extend(wanted.worktree.as_ref().map(|w| format!("worktree {w}")));
-    parts.extend(branch.or_else(commit));
+    let mut line = Line::default();
+    if let Some(name) = &wanted.worktree {
+        line.part(format!("worktree {name}"), false);
+    }
+    if let Some(name) = branch.or_else(commit) {
+        line.part(name, true);
+    }
     let mut checkout = Checkout {
         folder: wanted.folder.clone(),
         project: wanted.project.clone(),
         project_name: wanted.name.clone(),
-        line: String::new(),
+        line: vec![],
         help: None,
         has_conflicts: false,
         is_too_large: why == Some("large"),
@@ -388,31 +402,61 @@ fn checkout(wanted: &Wanted, found: &[(&str, &str)]) -> Option<Checkout> {
         more_files: 0,
     };
     if let Some(why) = why {
-        parts.push(reason(why).into());
+        line.part(reason(why), false);
     } else if let Some([files, added, removed, conflicts]) = total.as_deref() {
-        let lines = lines(*added, *removed).map(|l| format!(" {l}"));
-        parts.push(match files {
-            0 => "no changes".into(),
-            1 => format!("1 file{}", lines.unwrap_or_default()),
-            _ => format!("{files} files{}", lines.unwrap_or_default()),
-        });
-        let commits = numbers("commits");
-        if let Some([to_push, to_pull]) = commits.as_deref() {
-            let counts = [(to_push, "to push"), (to_pull, "to pull")];
-            let counts = counts.iter().filter(|(n, _)| **n > 0);
-            let counts: Vec<_> = counts.map(|(n, what)| format!("{n} {what}")).collect();
-            parts.extend(Some(counts.join(", ")).filter(|c| !c.is_empty()));
+        match files {
+            0 => line.part("no changes", false),
+            1 => line.part("1 file", true),
+            _ => line.part(format!("{files} files"), true),
+        }
+        if let Some(lines) = lines(*added, *removed) {
+            line.add(format!(" {lines}"), false);
+        }
+        match conflicts {
+            0 => {}
+            1 => line.part("1 conflict", true),
+            _ => line.part(format!("{conflicts} conflicts"), true),
+        }
+        if let Some([to_push, to_pull]) = numbers("commits").as_deref() {
+            if *to_push > 0 {
+                line.part(format!("{to_push} to push"), true);
+            }
+            if *to_pull > 0 {
+                let text = format!("{to_pull} to pull");
+                match to_push {
+                    0 => line.part(text, false),
+                    _ => line.add(format!(", {text}"), false),
+                }
+            }
             checkout.help = Some("Commits to push and to pull as of the last fetch".into());
         } else if is_on_branch {
-            parts.push("no upstream".into());
+            line.part("no upstream", false);
         }
         let all = found.iter().filter(|f| f.0 == "file");
         checkout.files = all.filter_map(|f| changed_file(f.1)).collect();
         checkout.more_files = files.saturating_sub(checkout.files.len() as u32);
         checkout.has_conflicts = *conflicts > 0;
     }
-    checkout.line = parts.join(" · ");
+    checkout.line = line.0;
     Some(checkout)
+}
+
+#[derive(Default)]
+struct Line(Vec<LinePiece>);
+
+impl Line {
+    fn add(&mut self, text: impl Into<String>, stands_out: bool) {
+        let text = text.into();
+        self.0.push(LinePiece { text, stands_out });
+    }
+
+    /// With a dot between it and the part before it.
+    fn part(&mut self, text: impl Into<String>, stands_out: bool) {
+        if !self.0.is_empty() {
+            self.add(" · ", false);
+        }
+        self.add(text, stands_out);
+    }
 }
 
 /// As `JOIN` prints it.
@@ -420,6 +464,7 @@ fn changed_file(text: &str) -> Option<ChangedFile> {
     let [state, added, removed, path, old] = text.split('\t').collect::<Vec<_>>()[..] else {
         return None;
     };
+    let has_conflict = state == "U";
     let state = match state {
         "U" => "conflict",
         "A" | "?" => "new",
@@ -434,6 +479,7 @@ fn changed_file(text: &str) -> Option<ChangedFile> {
             old => format!("{} → {}", shown(old), shown(path)),
         },
         state: state.into(),
+        has_conflict,
         lines: lines(count(added), count(removed)),
     })
 }
@@ -569,7 +615,7 @@ mod tests {
         }
 
         fn line(&self) -> String {
-            self.app().line
+            line(&self.app())
         }
 
         /// A command that leaves a trace if anything runs it.
@@ -581,6 +627,16 @@ mod tests {
         fn trap_ran(&self) -> bool {
             std::fs::remove_file(self.dir.path("ran")).is_ok()
         }
+    }
+
+    fn line(checkout: &Checkout) -> String {
+        checkout.line.iter().map(|p| p.text.as_str()).collect()
+    }
+
+    /// What of its line stands out.
+    fn outstanding(checkout: &Checkout) -> Vec<&str> {
+        let pieces = checkout.line.iter().filter(|p| p.stands_out);
+        pieces.map(|p| p.text.as_str()).collect()
     }
 
     /// Each as "modified a +1 −1".
@@ -618,7 +674,8 @@ mod tests {
         host.write("app/ignored", "1\n");
         host.write("app/touched", "touched\n2\n3\n4\n");
         let app = host.app();
-        assert_eq!(app.line, "main · 6 files +2 −5 · no upstream");
+        assert_eq!(line(&app), "main · 6 files +2 −5 · no upstream");
+        assert_eq!(outstanding(&app), ["main", "6 files"]);
         let expected = [
             "modified a +1 −1",
             "modified binary",
@@ -664,7 +721,7 @@ mod tests {
             host.write(&format!("app/new/{n}"), "1\n");
         }
         let app = host.app();
-        assert_eq!(app.line, "main · 62 files · no upstream");
+        assert_eq!(line(&app), "main · 62 files · no upstream");
         assert_eq!((app.files.len(), app.more_files), (50, 12));
     }
 
@@ -680,7 +737,7 @@ mod tests {
         host.git("app", &["fetch", "-q"]);
         host.git("app", &["branch", "-q", "-u", "origin/main"]);
         let app = host.app();
-        assert_eq!(app.line, "main · no changes");
+        assert_eq!(line(&app), "main · no changes");
         assert!(app.help.is_some());
         host.commit("app");
         host.commit("app");
@@ -689,6 +746,7 @@ mod tests {
         assert_eq!(host.line(), "main · no changes · 2 to push");
         host.git("app", &["fetch", "-q"]);
         assert_eq!(host.line(), "main · no changes · 2 to push, 1 to pull");
+        assert_eq!(outstanding(&host.app()), ["main", "2 to push"]);
         host.git("app", &["config", "status.aheadBehind", "false"]);
         assert_eq!(host.line(), "main · no changes · 2 to push, 1 to pull");
     }
@@ -721,7 +779,8 @@ mod tests {
         assert!(!host.run_git("app", &["merge", "other"]).status.success());
         let app = host.app();
         assert!(app.has_conflicts);
-        assert_eq!(app.line, "main · 2 files · no upstream");
+        assert_eq!(line(&app), "main · 2 files · 2 conflicts · no upstream");
+        assert!(app.files.iter().all(|f| f.has_conflict));
         let mut files = files(&app);
         files.sort();
         assert_eq!(files, ["conflict a", "conflict b"]);
@@ -735,7 +794,7 @@ mod tests {
         host.write("trees/fix-wake/a", "1\n");
         let trees = [("fix-wake", "trees/fix-wake"), ("gone", "trees/gone")];
         let found = host.read(&trees, &[]);
-        let lines: Vec<_> = found.iter().map(|c| c.line.as_str()).collect();
+        let lines: Vec<_> = found.iter().map(line).collect();
         let expected = [
             "main · no changes · no upstream",
             "worktree fix-wake · fix/wake · 1 file −2 · no upstream",
@@ -749,8 +808,8 @@ mod tests {
             "trees/fix-wake/.git",
             "gitdir: /workspaces/app/.git/worktrees/fix-wake\n",
         );
-        let line = "worktree fix-wake · fix/wake · not checked: made in a dev container";
-        assert_eq!(host.read(&trees, &[])[1].line, line);
+        let expected = "worktree fix-wake · fix/wake · not checked: made in a dev container";
+        assert_eq!(line(&host.read(&trees, &[])[1]), expected);
     }
 
     #[test]
@@ -831,8 +890,8 @@ mod tests {
         assert!(!host.trap_ran());
         assert!(before == index(), "the index was written");
         let filter = "not checked: a changed file uses a filter, such as Git LFS";
-        assert_eq!(found[0].line, format!("main · {filter}"));
-        assert_eq!(found[1].line, format!("worktree tree · tree · {filter}"));
+        assert_eq!(line(&found[0]), format!("main · {filter}"));
+        assert_eq!(line(&found[1]), format!("worktree tree · tree · {filter}"));
 
         // Also while it compares the files: here, no changed one has a filter. Git would note in the index
         // that `a` was only touched, and then run the hooks.
@@ -979,13 +1038,13 @@ mod tests {
             let began = Instant::now();
             let app = host.app();
             assert!(began.elapsed() < Duration::from_secs(CHECK_LIMIT + 3));
-            assert_eq!(app.line, "main · too large to check", "{has_timeout}");
+            assert_eq!(line(&app), "main · too large to check", "{has_timeout}");
             assert!(app.is_too_large);
         }
         let began = Instant::now();
         let app = host.read(&[], &[host.dir.path("app")]).remove(0);
         assert!(began.elapsed() < Duration::from_secs(CHECK_LIMIT));
-        assert_eq!(app.line, "main · too large to check");
+        assert_eq!(line(&app), "main · too large to check");
         assert!(app.is_too_large);
         std::fs::remove_file(pipe).unwrap();
         // Without `timeout`, as on a Mac.

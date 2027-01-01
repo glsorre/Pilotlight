@@ -1268,7 +1268,7 @@ struct QuickActionsView: View {
                 SectionTitle(title: "Changes")
                 ForEach(names, id: \.folder) { project in
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(project.name).help(project.folder)
+                        Text(project.name).fontWeight(.medium).help(project.folder)
                         checkouts(of: project.folder)
                     }
                     .padding(.leading, 26)
@@ -1294,7 +1294,7 @@ struct QuickActionsView: View {
                 line(of: checkout)
             } else {
                 Button { openGroups.formSymmetricDifference([foldId]) } label: {
-                    HStack(spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
                         line(of: checkout)
                         FoldMark(isOpen: isOpen)
                     }
@@ -1309,29 +1309,37 @@ struct QuickActionsView: View {
         .font(.callout)
     }
 
+    /// What is left to commit or push stands out, so that a checkout with nothing to do is quiet.
     private func line(of checkout: Checkout) -> some View {
-        HStack(spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            // The text beside it says the same.
             if checkout.hasConflicts {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
-                    .accessibilityLabel("Has conflicts")
+                    .accessibilityHidden(true)
             }
-            Text(checkout.line)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
+            checkout.line.reduce(Text(verbatim: "")) { text, piece in
+                let next: Text = Text(verbatim: piece.text)
+                    .foregroundStyle(piece.standsOut ? .primary : .secondary)
+                return Text("\(text)\(next)")
+            }
+            .monospacedDigit()
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
         }
         .help(checkout.help ?? "")
     }
 
     private func changedFiles(of checkout: Checkout) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 4) {
             // Two files can show the same path.
             ForEach(Array(checkout.files.enumerated()), id: \.offset) { _, file in
-                HStack(spacing: 8) {
-                    Text(file.state).foregroundStyle(.secondary).frame(width: 64, alignment: .leading)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(file.state)
+                        .foregroundStyle(file.hasConflict ? .primary : .secondary)
+                        .frame(width: 64, alignment: .leading)
                     Text(file.path).lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(file.path)
+                    Spacer(minLength: 8)
                     if let lines = file.lines {
                         Text(lines).foregroundStyle(.secondary).monospacedDigit().fixedSize()
                     }
@@ -1339,10 +1347,14 @@ struct QuickActionsView: View {
                 .accessibilityElement(children: .combine)
             }
             if checkout.moreFiles > 0 {
-                Text("and \(checkout.moreFiles) more").foregroundStyle(.secondary)
+                // Below the paths.
+                Text("and \(checkout.moreFiles) more").foregroundStyle(.secondary).padding(.leading, 72)
             }
         }
         .padding(.leading, 12)
+        .padding(.bottom, 4)
+        // In a wide window, the counts stay close to their paths.
+        .frame(maxWidth: 560, alignment: .leading)
     }
 
     private func projectRows(_ group: ProjectGroup) -> some View {

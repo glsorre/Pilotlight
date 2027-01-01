@@ -764,7 +764,7 @@ On the Mac, with the overview open. #114. Compare each line with `git status -sb
 | Worktree | a coding agent in a linked worktree | a line of its own below that of the main checkout. Without the agent, it goes away | not tested | not tested |
 | No upstream | a new branch | "no upstream" | not tested | not tested |
 | Detached HEAD | `git checkout --detach` | the short commit | not tested | not tested |
-| Conflict | a merge with a conflict | an orange mark on the line. The project does not move, and the menu-bar panel does not change | not tested | not tested |
+| Conflict | a merge with a conflict | an orange mark on the line, and "1 conflict" in it. The project does not move, and the menu-bar panel does not change | not tested | not tested |
 | Many | 62 changed files | 50, then "and 12 more" | not tested | not tested |
 | Dev container | a repository used in a dev container | the same as Git on the host says | not tested | not tested |
 | Worktree of a dev container | a worktree made inside the dev container, with something running in it | its branch, and "made in a dev container" | not tested | not tested |
@@ -776,8 +776,8 @@ On the Mac, with the overview open. #114. Compare each line with `git status -sb
 | Only where it shows | open the Containers tab, then put the window behind others, and look at the logins with `journalctl -f` | one login less for each read than with Overview, Agents or Projects open. None while the window is behind | not tested | not tested |
 | Opened from the panel | open the panel, wait until it shows the host, then "Open Pilotlight" | the lines show within seconds, without Refresh | not tested | not tested |
 | Nothing written | `stat .git/index` before and after a minute with the overview open | the same time | not tested | not tested |
-| Look | light and dark, a narrow window, a long branch name | the line wraps, and a long path is cut in the middle | not tested | not tested |
-| VoiceOver | move over a line with a conflict, then open it | it says the conflict, the line, and whether the files show | not tested | not tested |
+| Look | light and dark, a narrow window, a long branch name | the branch, the number of files and the commits to push stand out, and "no changes" does not. The line wraps, a long path is cut in the middle, and the line counts are in one column at the right | not tested | not tested |
+| VoiceOver | move over a line with a conflict, then open it | it says the line with the number of conflicts, and whether the files show | not tested | not tested |
 
 ## Host page: keeps its content while a host is checked again
 
