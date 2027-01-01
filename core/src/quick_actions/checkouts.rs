@@ -1,4 +1,4 @@
-//! The checkouts that the overview and the Agents and Projects tabs show: the branch of each, what changed in it, and what is not pushed.
+//! The checkouts that the overview and the Containers, Agents and Projects tabs show: the branch of each, what changed in it, and what is not pushed.
 //! The app only draws them.
 //!
 //! Git can run programs that the config of a repository names, also while it only reads, and a program

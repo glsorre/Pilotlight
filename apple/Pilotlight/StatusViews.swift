@@ -1125,11 +1125,9 @@ struct QuickActionsView: View {
     /// The window often comes to the front only after the quick actions were read, such as from the panel.
     private var checkoutRead: CheckoutRead {
         CheckoutRead(
-            host: host.id, tab: tab, isShown: showsCheckouts && model.mainWindowInFront,
+            host: host.id, tab: tab, isShown: model.mainWindowInFront,
             actionsReadAt: model.actionsReadAt[host.id])
     }
-
-    private var showsCheckouts: Bool { [.overview, .agents, .projects].contains(tab) }
 
     /// The project of each item that this tab shows.
     private var shownProjects: [Project] {
@@ -1165,10 +1163,11 @@ struct QuickActionsView: View {
                 if tab == .overview, let shown = model.overview(of: host, order: order) {
                     overview(shown)
                 } else {
-                    if showsCheckouts { checkoutsByProject }
                     let listed = sections.filter { tab.lists($0.title) }
                     // One section alone is what the tab is called.
                     ForEach(listed, id: \.title) { panel(for: $0, showsTitle: listed.count > 1) }
+                    // Last: it comes after the rest, and must not move what the user is about to click.
+                    checkoutsByProject
                 }
             } else {
                 HStack(spacing: 8) {
@@ -1188,7 +1187,7 @@ struct QuickActionsView: View {
 
     private func opened() {
         order = model.usedItems(on: host.id)
-        if showsCheckouts { model.tryLargeCheckouts(on: host.id) }
+        model.tryLargeCheckouts(on: host.id)
     }
 
     private var header: some View {
@@ -1236,8 +1235,21 @@ struct QuickActionsView: View {
                 .help(group.folder ?? "In no project")
                 .accessibilityAddTraits(.isHeader)
                 .padding(.top, 4)
-            if let folder = group.folder { checkouts(of: folder) }
-            projectRows(group).panel()
+            VStack(alignment: .leading, spacing: 12) {
+                projectRows(group)
+                if let folder = group.folder, !checkouts(in: folder).isEmpty {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        // In the column of the marks above.
+                        Image(systemName: "arrow.triangle.branch")
+                            .foregroundStyle(.secondary)
+                            .frame(width: 20)
+                            .help("Changes")
+                            .accessibilityLabel("Changes")
+                        VStack(alignment: .leading, spacing: 4) { checkouts(of: folder) }
+                    }
+                }
+            }
+            .panel()
         }
         if host.projectFolders.isEmpty {
             HStack {
@@ -1254,7 +1266,7 @@ struct QuickActionsView: View {
         }
     }
 
-    /// In the Agents and Projects tabs, whose sections are not by project. Nothing until the first read.
+    /// In the tabs whose sections are not by project, below them. Nothing until the first read.
     @ViewBuilder
     private var checkoutsByProject: some View {
         let shown = Set(shownProjects.map(\.folder))
@@ -1280,9 +1292,11 @@ struct QuickActionsView: View {
 
     /// `folder`: that of the project.
     private func checkouts(of folder: String) -> some View {
-        ForEach((model.checkouts[host.id] ?? []).filter { $0.project == folder }, id: \.folder) {
-            checkout($0)
-        }
+        ForEach(checkouts(in: folder), id: \.folder) { checkout($0) }
+    }
+
+    private func checkouts(in folder: String) -> [Checkout] {
+        (model.checkouts[host.id] ?? []).filter { $0.project == folder }
     }
 
     /// One line, and its changed files below it while it is open.
