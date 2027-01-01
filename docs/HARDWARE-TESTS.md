@@ -746,7 +746,7 @@ On the Mac, with a Linux host. #102, steps 1 and 2. The layout and the symbols w
 | Worktree in VS Code | the label `devcontainer.local_folder` of a worktree, and of a repository cloned in a volume | the worktree. For the volume it is not known | not tested |
 | Mac as the host | the sources of mounts with Docker Desktop and OrbStack | folders of the Mac | not tested |
 
-## Host page: the branch and changes of each project
+## Host page: the branch and changes of each checkout
 
 On the Mac, with the overview open. #114. Compare each line with `git status -sb` and `git diff --shortstat HEAD` in that folder on the host. `git diff` leaves out new files, and the line counts them. The layout was chosen without a Mac.
 

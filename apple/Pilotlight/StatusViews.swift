@@ -1276,7 +1276,8 @@ struct QuickActionsView: View {
 
     private func changedFiles(of checkout: Checkout) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            ForEach(checkout.files, id: \.path) { file in
+            // Two files can show the same path.
+            ForEach(Array(checkout.files.enumerated()), id: \.offset) { _, file in
                 HStack(spacing: 8) {
                     Text(file.state).foregroundStyle(.secondary).frame(width: 64, alignment: .leading)
                     Text(file.path).lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(file.path)

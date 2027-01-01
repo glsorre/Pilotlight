@@ -385,7 +385,11 @@ final class AppModel {
         }
         guard currentCheckoutReads[host.id] == read else { return }
         currentCheckoutReads[host.id] = nil
-        if let found = try? result.get() { checkouts[host.id] = found }
+        if let found = try? result.get() {
+            checkouts[host.id] = found
+        } else if triesLarge {
+            triesLargeCheckouts.insert(host.id)
+        }
     }
 
     /// Reads the vitals and server builds of the hosts without a host agent, 15 seconds after its
