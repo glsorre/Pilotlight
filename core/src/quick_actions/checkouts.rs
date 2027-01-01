@@ -1,4 +1,4 @@
-//! The checkouts that the overview shows: the branch of each, what changed in it, and what is not pushed.
+//! The checkouts that the overview and the Projects tab show: the branch of each, what changed in it, and what is not pushed.
 //! The app only draws them.
 //!
 //! Git can run programs that the config of a repository names, also while it only reads, and a program
@@ -6,7 +6,7 @@
 //! which turns all of that off. Where it cannot, or where the answer would be wrong, only the branch
 //! shows, with the reason.
 
-use super::{find_program, quote, Overview, OverviewRow, READ_LIMIT};
+use super::{find_program, quote, Project, READ_LIMIT};
 use crate::settings::HostSettings;
 use crate::ssh::{run_script, Script};
 use crate::ssh_route::SshRoute;
@@ -20,6 +20,8 @@ pub struct Checkout {
     pub folder: String,
     /// `folder` of its project.
     pub project: String,
+    /// `name` of its project.
+    pub project_name: String,
     /// For the user, such as "main · 5 files +120 −34 · 2 to push".
     pub line: String,
     /// What else to know about `line`, for the user.
@@ -44,39 +46,34 @@ pub struct ChangedFile {
 }
 
 /// One to ask the host for.
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Wanted {
     project: String,
+    name: String,
     /// None = the main checkout, which comes first.
     worktree: Option<String>,
     folder: String,
 }
 
-/// The main checkout of each project, and the linked worktrees that an item shown is in.
-fn wanted(overview: &Overview) -> Vec<Wanted> {
+/// The main checkout of each project, and the linked worktrees that an item shown is in. `projects`: that
+/// of each item shown.
+fn wanted(projects: &[Project]) -> Vec<Wanted> {
     let mut all = BTreeSet::new();
-    for group in &overview.groups {
-        let Some(project) = &group.folder else {
-            continue;
-        };
-        all.insert(Wanted {
-            project: project.clone(),
+    for of in projects {
+        let main = Wanted {
+            project: of.folder.clone(),
+            name: of.name.clone(),
             worktree: None,
-            folder: project.clone(),
-        });
-        let items = group.rows.iter().flat_map(|row| match row {
-            OverviewRow::Item(shown) => std::slice::from_ref(shown),
-            OverviewRow::Stack { items, .. } => items,
-        });
-        for of in items.filter_map(|shown| shown.item.project.as_ref()) {
-            if let (Some(name), Some(folder)) = (&of.worktree, &of.worktree_folder) {
-                all.insert(Wanted {
-                    project: project.clone(),
-                    worktree: Some(name.clone()),
-                    folder: folder.clone(),
-                });
-            }
+            folder: of.folder.clone(),
+        };
+        if let (Some(name), Some(folder)) = (&of.worktree, &of.worktree_folder) {
+            all.insert(Wanted {
+                worktree: Some(name.clone()),
+                folder: folder.clone(),
+                ..main.clone()
+            });
         }
+        all.insert(main);
     }
     let is_fine = |w: &Wanted| w.folder.starts_with('/') && !w.folder.contains(char::is_control);
     all.into_iter().filter(is_fine).collect()
@@ -382,6 +379,7 @@ fn checkout(wanted: &Wanted, found: &[(&str, &str)]) -> Option<Checkout> {
     let mut checkout = Checkout {
         folder: wanted.folder.clone(),
         project: wanted.project.clone(),
+        project_name: wanted.name.clone(),
         line: String::new(),
         help: None,
         has_conflicts: false,
@@ -454,18 +452,18 @@ fn shown(name: &str) -> String {
     name.replace(|c: char| c.is_control() || turns(c), "?")
 }
 
-/// The branch and the changes of each checkout that `overview` shows. Takes some seconds, so read it
-/// after the quick actions. Only for while the user looks at the overview. `too_large`: folders of the
+/// The branch and the changes of the checkouts of `projects`: that of each item shown, also more than
+/// once. Takes some seconds, so read it after the quick actions. Only for while the user looks. `too_large`: folders of the
 /// checkouts that were too large, unless the user asked to read them again. None = no answer.
 #[uniffi::export]
 pub fn read_checkouts(
     ssh_folder: String,
     host: HostSettings,
     route: SshRoute,
-    overview: Overview,
+    projects: Vec<Project>,
     too_large: Vec<String>,
 ) -> Option<Vec<Checkout>> {
-    let wanted = wanted(&overview);
+    let wanted = wanted(&projects);
     if wanted.is_empty() {
         return Some(vec![]);
     }
@@ -480,8 +478,6 @@ pub fn read_checkouts(
 /// The script itself, with real repositories.
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use super::super::overview::tests::item;
-    use super::super::{ItemKind, ProjectGroup, ShownItem};
     use super::*;
     use crate::test_dir::TestDir;
     use std::process::{Command, Output};
@@ -547,11 +543,13 @@ mod tests {
         fn read(&self, worktrees: &[(&str, &str)], too_large: &[String]) -> Vec<Checkout> {
             let worktree = |(name, folder): &(&str, &str)| Wanted {
                 project: self.dir.path("app"),
+                name: "app".into(),
                 worktree: Some(name.to_string()),
                 folder: self.dir.path(folder),
             };
             let mut wanted = vec![Wanted {
                 project: self.dir.path("app"),
+                name: "app".into(),
                 worktree: None,
                 folder: self.dir.path("app"),
             }];
@@ -1020,34 +1018,20 @@ mod tests {
 
     #[test]
     fn asks_for_the_main_checkout_and_the_worktrees_that_show() {
-        let shown = |worktree: Option<&str>| {
-            let mut item = item(ItemKind::Task, "app x", true);
-            let project = item.project.as_mut().unwrap();
-            project.worktree = worktree.map(Into::into);
-            project.worktree_folder = worktree.map(|w| format!("/trees/{w}"));
-            ShownItem {
-                section: "Tasks".into(),
-                item,
-            }
-        };
-        let group = |folder: Option<&str>, rows| ProjectGroup {
-            folder: folder.map(Into::into),
+        let project = |folder: &str, worktree: Option<&str>| Project {
+            folder: folder.into(),
             name: "x".into(),
-            rows,
+            worktree: worktree.map(Into::into),
+            worktree_folder: worktree.map(|w| format!("/trees/{w}")),
         };
-        let stack = OverviewRow::Stack {
-            name: "web".into(),
-            items: vec![shown(Some("b")), shown(None)],
-        };
-        let in_a = || OverviewRow::Item(shown(Some("a")));
-        let overview = Overview {
-            groups: vec![
-                group(Some("/home/me/app"), vec![stack, in_a(), in_a()]),
-                group(None, vec![OverviewRow::Item(shown(None))]),
-            ],
-            unavailable: None,
-        };
-        let folders: Vec<_> = wanted(&overview).into_iter().map(|w| w.folder).collect();
+        let projects = [
+            project("/home/me/app", Some("b")),
+            project("/home/me/app", None),
+            project("/home/me/app", Some("a")),
+            project("/home/me/app", Some("a")),
+            project("relative", None),
+        ];
+        let folders: Vec<_> = wanted(&projects).into_iter().map(|w| w.folder).collect();
         assert_eq!(folders, ["/home/me/app", "/trees/a", "/trees/b"]);
     }
 }

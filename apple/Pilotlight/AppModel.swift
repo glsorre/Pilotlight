@@ -109,7 +109,7 @@ final class AppModel {
     private(set) var actionReads: [String: UUID] = [:]
     /// By host id: the current read of the quick actions, seen or timed. An older one no longer counts.
     @ObservationIgnored private var currentReads: [String: UUID] = [:]
-    /// By host id: the checkouts that the overview shows, as read. Only in memory.
+    /// By host id: the checkouts of the tab that shows them, as read. Only in memory.
     private(set) var checkouts: [String: [Checkout]] = [:]
     /// By host id: the read of its checkouts that runs now. An older one no longer counts.
     @ObservationIgnored private var currentCheckoutReads: [String: UUID] = [:]
@@ -364,14 +364,13 @@ final class AppModel {
         actionsReadAt[host.id] = .now
     }
 
-    /// For when the user opens the overview or refreshes it: the next read tries them once more.
+    /// For when the user opens a tab with checkouts or refreshes it: the next read tries them once more.
     func tryLargeCheckouts(on id: String) { triesLargeCheckouts.insert(id) }
 
     /// Over SSH, after each read of the quick actions, so that these never wait for a large repository.
-    /// Only while the user looks at the overview. If it fails, the last lines stay.
-    func refreshCheckouts(of host: HostSettings) async {
-        // The order of the projects does not matter here.
-        guard let route = actionRoute(of: host), let shown = overview(of: host, order: []) else { return }
+    /// Only while the user looks. If it fails, the last lines stay. `projects`: that of each item shown.
+    func refreshCheckouts(of host: HostSettings, projects: [Project]) async {
+        guard let route = actionRoute(of: host), quickActions[host.id] != nil else { return }
         let triesLarge = triesLargeCheckouts.contains(host.id)
         // One that takes longer than the time between two reads must still come to its end.
         if currentCheckoutReads[host.id] != nil, !triesLarge { return }
@@ -381,7 +380,7 @@ final class AppModel {
         let tooLarge = triesLarge ? [] : (checkouts[host.id] ?? []).filter(\.isTooLarge).map(\.folder)
         let result = await inBackground {
             readCheckouts(
-                sshFolder: Self.sshFolder, host: host, route: route, overview: shown, tooLarge: tooLarge)
+                sshFolder: Self.sshFolder, host: host, route: route, projects: projects, tooLarge: tooLarge)
         }
         guard currentCheckoutReads[host.id] == read else { return }
         currentCheckoutReads[host.id] = nil

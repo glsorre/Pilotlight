@@ -1116,6 +1116,7 @@ struct QuickActionsView: View {
     /// The checkouts are read again when one of these changes.
     private struct CheckoutRead: Equatable {
         let host: String
+        let tab: HostTab
         let isShown: Bool
         let actionsReadAt: Date?
     }
@@ -1123,8 +1124,22 @@ struct QuickActionsView: View {
     /// The window often comes to the front only after the quick actions were read, such as from the panel.
     private var checkoutRead: CheckoutRead {
         CheckoutRead(
-            host: host.id, isShown: tab == .overview && model.mainWindowInFront,
+            host: host.id, tab: tab, isShown: showsCheckouts && model.mainWindowInFront,
             actionsReadAt: model.actionsReadAt[host.id])
+    }
+
+    private var showsCheckouts: Bool { tab == .overview || tab == .projects }
+
+    /// The project of each item that this tab shows.
+    private var shownProjects: [Project] {
+        if tab == .overview {
+            let rows = model.overview(of: host, order: order)?.groups.flatMap(\.rows) ?? []
+            return rows.flatMap(\.items).compactMap(\.project)
+        }
+        return (model.quickActions[host.id] ?? []).flatMap { section -> [Project] in
+            guard tab.lists(section.title), case .items(let items) = section.content else { return [] }
+            return items.compactMap(\.project)
+        }
     }
 
     private var isBusy: Bool { model.runningActions[host.id] != nil || model.actionReads[host.id] != nil }
@@ -1149,6 +1164,7 @@ struct QuickActionsView: View {
                 if tab == .overview, let shown = model.overview(of: host, order: order) {
                     overview(shown)
                 } else {
+                    if tab == .projects { checkoutsByProject }
                     let listed = sections.filter { tab.lists($0.title) }
                     // One section alone is what the tab is called.
                     ForEach(listed, id: \.title) { panel(for: $0, showsTitle: listed.count > 1) }
@@ -1163,14 +1179,15 @@ struct QuickActionsView: View {
         }
         .onAppear { opened() }
         .onChange(of: host.id) { opened() }
+        .onChange(of: tab) { opened() }
         .task(id: checkoutRead) {
-            if checkoutRead.isShown { await model.refreshCheckouts(of: host) }
+            if checkoutRead.isShown { await model.refreshCheckouts(of: host, projects: shownProjects) }
         }
     }
 
     private func opened() {
         order = model.usedItems(on: host.id)
-        if tab == .overview { model.tryLargeCheckouts(on: host.id) }
+        if showsCheckouts { model.tryLargeCheckouts(on: host.id) }
     }
 
     private var header: some View {
@@ -1218,9 +1235,7 @@ struct QuickActionsView: View {
                 .help(group.folder ?? "In no project")
                 .accessibilityAddTraits(.isHeader)
                 .padding(.top, 4)
-            ForEach((model.checkouts[host.id] ?? []).filter { $0.project == group.folder }, id: \.folder) {
-                checkout($0)
-            }
+            if let folder = group.folder { checkouts(of: folder) }
             projectRows(group).panel()
         }
         if host.projectFolders.isEmpty {
@@ -1235,6 +1250,37 @@ struct QuickActionsView: View {
             }
             .font(.callout)
             .foregroundStyle(.secondary)
+        }
+    }
+
+    /// In the Projects tab, whose sections are not by project. Nothing until the first read.
+    @ViewBuilder
+    private var checkoutsByProject: some View {
+        let shown = Set(shownProjects.map(\.folder))
+        // Those of one project are next to each other.
+        let names = (model.checkouts[host.id] ?? []).filter { shown.contains($0.project) }
+            .reduce(into: [(folder: String, name: String)]()) {
+                if $0.last?.folder != $1.project { $0.append(($1.project, $1.projectName)) }
+            }
+        if !names.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionTitle(title: "Changes")
+                ForEach(names, id: \.folder) { project in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(project.name).help(project.folder)
+                        checkouts(of: project.folder)
+                    }
+                    .padding(.leading, 26)
+                }
+            }
+            .panel()
+        }
+    }
+
+    /// `folder`: that of the project.
+    private func checkouts(of folder: String) -> some View {
+        ForEach((model.checkouts[host.id] ?? []).filter { $0.project == folder }, id: \.folder) {
+            checkout($0)
         }
     }
 
@@ -1299,12 +1345,7 @@ struct QuickActionsView: View {
     }
 
     private func projectRows(_ group: ProjectGroup) -> some View {
-        let items = group.rows.flatMap { row -> [QuickActionItem] in
-            switch row {
-            case .item(let shown): [shown.item]
-            case .stack(_, let items): items.map(\.item)
-            }
-        }
+        let items = group.rows.flatMap(\.items)
         let slots = Self.slots(for: items)
         return VStack(alignment: .leading, spacing: 12) {
             ForEach(group.rows, id: \.id) { shown in
@@ -1923,6 +1964,13 @@ extension OverviewRow {
         switch self {
         case .item(let shown): "\(shown.section)/\(shown.item.id)"
         case .stack(let name, let items): "stack/\(name)/\(items.first?.item.id ?? "")"
+        }
+    }
+
+    fileprivate var items: [QuickActionItem] {
+        switch self {
+        case .item(let shown): [shown.item]
+        case .stack(_, let items): items.map(\.item)
         }
     }
 }

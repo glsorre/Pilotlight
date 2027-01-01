@@ -772,7 +772,8 @@ On the Mac, with the overview open. #114. Compare each line with `git status -sb
 | Git LFS | change a file that Git LFS tracks | the branch, and "a changed file uses a filter" | not tested | not tested |
 | Very large | a repository where `git status` takes more than 2 s | the projects and their rows show as fast as without it. Then its branch and "too large to check". It is tried again only after Refresh, or when the overview opens again | not tested | not tested |
 | No command line tools | a Mac without them, and without Homebrew's Git | "Git not found on this host", and no install dialog opens | does not apply | not tested |
-| Only the overview | open another tab, then put the window behind others, and look at the logins with `journalctl -f` | one login less for each read than with the overview open. None while the window is behind | not tested | not tested |
+| Projects tab | open it with tasks in several projects | "Changes" at the top, with the same lines below the name of each project | not tested | not tested |
+| Only where it shows | open the Containers tab, then put the window behind others, and look at the logins with `journalctl -f` | one login less for each read than with Overview or Projects open. None while the window is behind | not tested | not tested |
 | Opened from the panel | open the panel, wait until it shows the host, then "Open Pilotlight" | the lines show within seconds, without Refresh | not tested | not tested |
 | Nothing written | `stat .git/index` before and after a minute with the overview open | the same time | not tested | not tested |
 | Look | light and dark, a narrow window, a long branch name | the line wraps, and a long path is cut in the middle | not tested | not tested |
