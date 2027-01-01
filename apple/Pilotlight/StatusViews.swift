@@ -640,6 +640,7 @@ struct SectionTitle: View {
         case "Dev servers": "server.rack"
         case "Notebooks": "book"
         case "Uptime": "clock"
+        case "Changes": "arrow.triangle.branch"
         default: "gauge.medium"
         }
     }
@@ -1128,7 +1129,7 @@ struct QuickActionsView: View {
             actionsReadAt: model.actionsReadAt[host.id])
     }
 
-    private var showsCheckouts: Bool { tab == .overview || tab == .projects }
+    private var showsCheckouts: Bool { [.overview, .agents, .projects].contains(tab) }
 
     /// The project of each item that this tab shows.
     private var shownProjects: [Project] {
@@ -1164,7 +1165,7 @@ struct QuickActionsView: View {
                 if tab == .overview, let shown = model.overview(of: host, order: order) {
                     overview(shown)
                 } else {
-                    if tab == .projects { checkoutsByProject }
+                    if showsCheckouts { checkoutsByProject }
                     let listed = sections.filter { tab.lists($0.title) }
                     // One section alone is what the tab is called.
                     ForEach(listed, id: \.title) { panel(for: $0, showsTitle: listed.count > 1) }
@@ -1253,7 +1254,7 @@ struct QuickActionsView: View {
         }
     }
 
-    /// In the Projects tab, whose sections are not by project. Nothing until the first read.
+    /// In the Agents and Projects tabs, whose sections are not by project. Nothing until the first read.
     @ViewBuilder
     private var checkoutsByProject: some View {
         let shown = Set(shownProjects.map(\.folder))
