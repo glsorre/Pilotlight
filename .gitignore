@@ -3,6 +3,7 @@ build/
 apple/Generated/
 apple/*.xcodeproj/
 apple/Pilotlight/Info.plist
+apple/Local.xcconfig
 
 # local config (MACs, hostnames); commit only the example files
 *.conf

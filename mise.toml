@@ -8,6 +8,7 @@ xcodegen = { version = "latest", auto_update = true, os = ["macos"] }
 [tasks]
 setup-cross = { run = "rustup target add aarch64-apple-darwin aarch64-unknown-linux-gnu armv7-unknown-linux-gnueabihf && cargo install --locked cargo-zigbuild" }
 build = { run = "cargo build" }
+app = { run = "scripts/run-mac.sh", description = "Build, sign and start the app, on a Mac" }
 build-linux-arm64 = { run = "cargo zigbuild --release --target aarch64-unknown-linux-gnu" }
 build-linux-armv7 = { run = "cargo zigbuild --release --target armv7-unknown-linux-gnueabihf" }
 build-macos-arm64 = { run = "cargo zigbuild --release --target aarch64-apple-darwin" }
