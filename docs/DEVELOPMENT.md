@@ -56,12 +56,13 @@ To build and install the relay and the host agent by hand: [BUILD-SERVICES.md](B
 
 ## Build on a Mac
 
-You need Xcode, [Rust](https://rustup.rs) and [Homebrew](https://brew.sh). In a copy of this repository:
+You need Xcode, [Rust](https://rustup.rs) and [mise](https://mise.jdx.dev), which installs XcodeGen. In a copy of this repository:
 
 ```sh
-brew install xcodegen
+mise trust
+mise install xcodegen
 scripts/build-apple.sh
-xcodegen --spec apple/project.yml
+mise exec -- xcodegen --spec apple/project.yml
 open apple/Pilotlight.xcodeproj
 ```
 
