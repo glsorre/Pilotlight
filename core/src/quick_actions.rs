@@ -2,6 +2,7 @@
 //! the host agent. The app shows them without knowing what they are about. To add an area, write a
 //! plugin and add it to `PLUGINS`.
 
+mod checkouts;
 mod coding_agents;
 mod containers;
 mod dev_servers;
@@ -18,6 +19,7 @@ use crate::ssh::{run_script, Script};
 use crate::ssh_route::{active_ssh_route, SshRoute};
 use crate::status::Path;
 use crate::CoreError;
+pub use checkouts::{ChangedFile, Checkout};
 pub use open::{AppChoice, Opening};
 pub use overview::{Overview, OverviewRow, ProjectGroup, ShownItem, UsedItem};
 pub use panel::{HostPanel, PanelRow};

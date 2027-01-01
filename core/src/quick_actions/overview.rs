@@ -286,6 +286,7 @@ pub(super) mod tests {
             folder: format!("/home/me/{project}"),
             name: project.into(),
             worktree: None,
+            worktree_folder: None,
         });
         QuickActionItem {
             id: id.into(),
