@@ -1,0 +1,39 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "PATH=\"$PATH:$HOME/.local/bin:$HOME/.punch/bin\"; command -v xerj >/dev/null || exit 0; exec xerj init hook --project \"$CLAUDE_PROJECT_DIR\"",
+            "timeout": 7
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Grep",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "PATH=\"$PATH:$HOME/.local/bin:$HOME/.punch/bin\"; command -v xerj >/dev/null || exit 0; exec xerj init hook --project \"$CLAUDE_PROJECT_DIR\"",
+            "timeout": 6
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "PATH=\"$PATH:$HOME/.local/bin:$HOME/.punch/bin\"; command -v xerj >/dev/null || exit 0; exec xerj init hook --project \"$CLAUDE_PROJECT_DIR\"",
+            "timeout": 4
+          }
+        ]
+      }
+    ]
+  }
+}
