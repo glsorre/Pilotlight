@@ -1116,8 +1116,15 @@ struct QuickActionsView: View {
     /// The checkouts are read again when one of these changes.
     private struct CheckoutRead: Equatable {
         let host: String
-        let isOverview: Bool
+        let isShown: Bool
         let actionsReadAt: Date?
+    }
+
+    /// The window often comes to the front only after the quick actions were read, such as from the panel.
+    private var checkoutRead: CheckoutRead {
+        CheckoutRead(
+            host: host.id, isShown: tab == .overview && model.mainWindowInFront,
+            actionsReadAt: model.actionsReadAt[host.id])
     }
 
     private var isBusy: Bool { model.runningActions[host.id] != nil || model.actionReads[host.id] != nil }
@@ -1156,11 +1163,8 @@ struct QuickActionsView: View {
         }
         .onAppear { opened() }
         .onChange(of: host.id) { opened() }
-        .task(
-            id: CheckoutRead(
-                host: host.id, isOverview: tab == .overview, actionsReadAt: model.actionsReadAt[host.id])
-        ) {
-            if tab == .overview, model.mainWindowInFront { await model.refreshCheckouts(of: host) }
+        .task(id: checkoutRead) {
+            if checkoutRead.isShown { await model.refreshCheckouts(of: host) }
         }
     }
 
