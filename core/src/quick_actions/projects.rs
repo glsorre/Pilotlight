@@ -2,8 +2,8 @@
 //! project folder from Settings. It only groups what belongs together, and allows nothing: which tasks
 //! may run is decided by the project folders alone.
 //!
-//! The script reads only `.git` files and `commondir`, going up from folders that items report. It runs
-//! no Git, and never searches the disk.
+//! The script reads only `.git` files and `commondir`, going up from folders that items report. It never
+//! searches the disk, and runs no Git: `checkouts.rs` does, for what the overview shows.
 
 use super::{project_folders, quote, QuickActionContent, QuickActionItem, QuickActionSection};
 use crate::ssh::Script;
@@ -19,6 +19,8 @@ pub struct Project {
     pub name: String,
     /// For the user: the name of the linked worktree that the item is in.
     pub worktree: Option<String>,
+    /// On the host: the folder of that worktree.
+    pub worktree_folder: Option<String>,
 }
 
 /// Folders on the host that say which project an item belongs to, as they were reported.
@@ -85,7 +87,7 @@ pub(super) fn script(sections: &[QuickActionSection], approved: &[String]) -> Op
 }
 
 /// `sh`: `approved FOLDER` prints `approved<tab>FOLDER`. `look NUMBER FOLDER` prints the folder, the one
-/// with the nearest `.git`, the shared Git folder if that is a linked worktree, and the name of the
+/// with the nearest `.git`, the shared Git folder if that is a linked worktree, and the folder of the
 /// worktree. All without links, and with nothing for what there is not.
 const LOOK: &str = r#"newline='
 '
@@ -111,7 +113,7 @@ look() { (
       git=$(sed -n '1s/^gitdir: //p' "$around/.git" 2>/dev/null)
       case "$git" in /*) ;; *) git=$around/$git ;; esac
       if [ -f "$git/commondir" ]; then
-        worktree=${around##*/}
+        worktree=$around
         common=$(cat "$git/commondir" 2>/dev/null)
         case "$common" in /*) ;; *) common=$git/$common ;; esac
         common=$(cd "$common" 2>/dev/null && pwd -P)
@@ -119,7 +121,7 @@ look() { (
       fi
       # Made in a dev container, where the repository has another path. It is often further up.
       case "$git" in
-        */worktrees/*) if [ ! -e "$git" ]; then worktree=${around##*/}; else break; fi ;;
+        */worktrees/*) if [ ! -e "$git" ]; then worktree=$around; else break; fi ;;
         *) break ;;
       esac
     fi
@@ -181,8 +183,9 @@ fn same<'a>(mut projects: impl Iterator<Item = Option<&'a Project>>) -> Option<P
     let mut first = projects.next()??.clone();
     for project in projects {
         let project = project.filter(|p| p.folder == first.folder)?;
-        if project.worktree != first.worktree {
+        if project.worktree_folder != first.worktree_folder {
             first.worktree = None;
+            first.worktree_folder = None;
         }
     }
     Some(first)
@@ -214,10 +217,12 @@ fn project(real: &str, git: (&str, &str, &str), approved: &[&str], home: &str) -
         around.filter(is_project).max_by_key(|f| f.len())
     };
     let folder = repository.or_else(outside)?;
+    let worktree = Some(worktree).filter(|w| is_repository && !w.is_empty());
     Some(Project {
         folder: folder.into(),
         name: String::new(),
-        worktree: Some(worktree.to_string()).filter(|w| is_repository && !w.is_empty()),
+        worktree: worktree.map(|w| w.rsplit('/').next().unwrap_or(w).into()),
+        worktree_folder: worktree.map(Into::into),
     })
 }
 
