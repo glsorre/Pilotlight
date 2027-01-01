@@ -382,7 +382,7 @@ if ! program=$(find_program {program}); then echo '{name}: its program was not f
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::{Plugin, QuickAction, QuickActionResult};
+    use super::super::super::{Plugin, QuickAction};
     use super::super::{dev_containers, Containers};
     use super::*;
 
@@ -510,6 +510,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn asks_only_the_tool_that_runs_inside() {
+        use super::super::super::QuickActionResult;
         use super::super::{action_script, list_script as host_script};
         use crate::test_dir::TestDir;
         use std::process::{Command, Stdio};
