@@ -109,6 +109,12 @@ final class AppModel {
     private(set) var actionReads: [String: UUID] = [:]
     /// By host id: the current read of the quick actions, seen or timed. An older one no longer counts.
     @ObservationIgnored private var currentReads: [String: UUID] = [:]
+    /// By host id: the checkouts that the overview shows, as read. Only in memory.
+    private(set) var checkouts: [String: [Checkout]] = [:]
+    /// By host id: the read of its checkouts that runs now. An older one no longer counts.
+    @ObservationIgnored private var currentCheckoutReads: [String: UUID] = [:]
+    /// Ids of the hosts whose next read also tries the checkouts that were too large.
+    @ObservationIgnored private var triesLargeCheckouts: Set<String> = []
     /// By host id: the read of its vitals and server builds over SSH that runs now. An older one no longer counts.
     @ObservationIgnored private var currentSshReads: [String: UUID] = [:]
     /// By host id: when the last read of the quick actions ended, whatever its result. Timed reads count from it.
@@ -326,6 +332,8 @@ final class AppModel {
         actionsReadAt[id] = nil
         actionReads[id] = nil
         currentReads[id] = nil
+        checkouts[id] = nil
+        currentCheckoutReads[id] = nil
     }
 
     /// Over SSH, so only when the user looks and after an action. A timed read shows no progress, and
@@ -354,6 +362,30 @@ final class AppModel {
         if timed, failed, readActions[host.id] != nil { return }
         readActions[host.id] = sections
         actionsReadAt[host.id] = .now
+    }
+
+    /// For when the user opens the overview or refreshes it: the next read tries them once more.
+    func tryLargeCheckouts(on id: String) { triesLargeCheckouts.insert(id) }
+
+    /// Over SSH, after each read of the quick actions, so that these never wait for a large repository.
+    /// Only while the user looks at the overview. If it fails, the last lines stay.
+    func refreshCheckouts(of host: HostSettings) async {
+        // The order of the projects does not matter here.
+        guard let route = actionRoute(of: host), let shown = overview(of: host, order: []) else { return }
+        let triesLarge = triesLargeCheckouts.contains(host.id)
+        // One that takes longer than the time between two reads must still come to its end.
+        if currentCheckoutReads[host.id] != nil, !triesLarge { return }
+        triesLargeCheckouts.remove(host.id)
+        let read = UUID()
+        currentCheckoutReads[host.id] = read
+        let tooLarge = triesLarge ? [] : (checkouts[host.id] ?? []).filter(\.isTooLarge).map(\.folder)
+        let result = await inBackground {
+            readCheckouts(
+                sshFolder: Self.sshFolder, host: host, route: route, overview: shown, tooLarge: tooLarge)
+        }
+        guard currentCheckoutReads[host.id] == read else { return }
+        currentCheckoutReads[host.id] = nil
+        if let found = try? result.get() { checkouts[host.id] = found }
     }
 
     /// Reads the vitals and server builds of the hosts without a host agent, 15 seconds after its

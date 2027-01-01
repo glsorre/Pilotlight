@@ -83,6 +83,14 @@ _Avoid_: Command, shortcut, remote command
 A Git repository on a host, with its worktrees, or a project folder outside any repository. It only groups what belongs together.
 _Avoid_: Workspace, repository (for the group)
 
+**Checkout**:
+A folder with the files of one branch of a project: the main one, or a linked worktree.
+_Avoid_: Working copy, working tree, clone
+
+**Changes**:
+What differs in a checkout from its last commit, staged or not, with new files.
+_Avoid_: Diff, dirty, Git status
+
 **Needs you**:
 Said of an item that waits for the user or has a problem: a coding agent that waits, a recent failure, or a container in trouble.
 _Avoid_: Alert, now, attention

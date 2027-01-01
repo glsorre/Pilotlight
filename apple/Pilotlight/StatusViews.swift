@@ -1113,6 +1113,13 @@ struct QuickActionsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
 
+    /// The checkouts are read again when one of these changes.
+    private struct CheckoutRead: Equatable {
+        let host: String
+        let isOverview: Bool
+        let actionsReadAt: Date?
+    }
+
     private var isBusy: Bool { model.runningActions[host.id] != nil || model.actionReads[host.id] != nil }
 
     var body: some View {
@@ -1147,8 +1154,19 @@ struct QuickActionsView: View {
                 .panel()
             }
         }
-        .onAppear { order = model.usedItems(on: host.id) }
-        .onChange(of: host.id) { order = model.usedItems(on: host.id) }
+        .onAppear { opened() }
+        .onChange(of: host.id) { opened() }
+        .task(
+            id: CheckoutRead(
+                host: host.id, isOverview: tab == .overview, actionsReadAt: model.actionsReadAt[host.id])
+        ) {
+            if tab == .overview, model.mainWindowInFront { await model.refreshCheckouts(of: host) }
+        }
+    }
+
+    private func opened() {
+        order = model.usedItems(on: host.id)
+        if tab == .overview { model.tryLargeCheckouts(on: host.id) }
     }
 
     private var header: some View {
@@ -1165,6 +1183,7 @@ struct QuickActionsView: View {
             .font(.callout)
             .foregroundStyle(.secondary)
             Button {
+                model.tryLargeCheckouts(on: host.id)
                 Task { await model.refreshActions(of: host) }
             } label: {
                 // Both keep their place, so that the header does not move.
@@ -1195,6 +1214,9 @@ struct QuickActionsView: View {
                 .help(group.folder ?? "In no project")
                 .accessibilityAddTraits(.isHeader)
                 .padding(.top, 4)
+            ForEach((model.checkouts[host.id] ?? []).filter { $0.project == group.folder }, id: \.folder) {
+                checkout($0)
+            }
             projectRows(group).panel()
         }
         if host.projectFolders.isEmpty {
@@ -1210,6 +1232,65 @@ struct QuickActionsView: View {
             .font(.callout)
             .foregroundStyle(.secondary)
         }
+    }
+
+    /// One line, and its changed files below it while it is open.
+    private func checkout(_ checkout: Checkout) -> some View {
+        let foldId = "checkout/\(checkout.folder)"
+        let isOpen = openGroups.contains(foldId)
+        return VStack(alignment: .leading, spacing: 4) {
+            if checkout.files.isEmpty {
+                line(of: checkout)
+            } else {
+                Button { openGroups.formSymmetricDifference([foldId]) } label: {
+                    HStack(spacing: 6) {
+                        line(of: checkout)
+                        FoldMark(isOpen: isOpen)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(isOpen ? "Shown" : "Hidden")
+                .accessibilityHint("Shows the changed files")
+                if isOpen { changedFiles(of: checkout) }
+            }
+        }
+        .font(.callout)
+    }
+
+    private func line(of checkout: Checkout) -> some View {
+        HStack(spacing: 6) {
+            if checkout.hasConflicts {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .accessibilityLabel("Has conflicts")
+            }
+            Text(checkout.line)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .help(checkout.help ?? "")
+    }
+
+    private func changedFiles(of checkout: Checkout) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(checkout.files, id: \.path) { file in
+                HStack(spacing: 8) {
+                    Text(file.state).foregroundStyle(.secondary).frame(width: 64, alignment: .leading)
+                    Text(file.path).lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(file.path)
+                    if let lines = file.lines {
+                        Text(lines).foregroundStyle(.secondary).monospacedDigit().fixedSize()
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            }
+            if checkout.moreFiles > 0 {
+                Text("and \(checkout.moreFiles) more").foregroundStyle(.secondary)
+            }
+        }
+        .padding(.leading, 12)
     }
 
     private func projectRows(_ group: ProjectGroup) -> some View {
