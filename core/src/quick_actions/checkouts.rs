@@ -35,7 +35,7 @@ pub struct Checkout {
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct ChangedFile {
-    /// In its checkout. Different for each file.
+    /// In its checkout, for the user. Two files can have the same one: some characters show as "?".
     pub path: String,
     /// For the user, such as "modified".
     pub state: String,
@@ -195,7 +195,10 @@ esac
 
 # Of the repository, its worktree and the user. Git knows no way to turn all of them off.
 filters=$(run config -z --name-only --get-regexp '^filter\..*\.(clean|process|required)$' |
-  tr '\000\n' '\n\001' | sed 's/^filter\.//; s/\.[a-z]*$//' | sort -u)
+  tr '\000\n' '\n\001')
+# Git also runs a filter whose name is empty.
+case "$newline$filters" in *"${newline}filter.."*) because config ;; esac
+filters=$(printf '%s\n' "$filters" | sed 's/^filter\.//; s/\.[a-z]*$//' | sort -u)
 case "$filters" in *[!A-Za-z0-9._"$newline"-]*) because config ;; esac
 for filter in $filters; do
   filters_off="$filters_off -c filter.$filter.clean= -c filter.$filter.process="
@@ -204,7 +207,9 @@ done
 
 # HEAD is no file in every kind of repository.
 if name=$(run symbolic-ref -q HEAD); then say branch "${name#refs/heads/}"; fi
-if ! run rev-parse -q --verify 'HEAD^{commit}' >/dev/null; then because empty; fi
+if ! commit=$(run rev-parse -q --verify HEAD); then because empty; fi
+say commit "$commit"
+if ! run rev-parse -q --verify 'HEAD^{commit}' >/dev/null; then because failed; fi
 
 # Not `git diff`: it writes the index, and runs the hooks for that, also without optional locks.
 compare() {
@@ -443,9 +448,10 @@ fn lines(added: u32, removed: u32) -> Option<String> {
     Some(counts.join(" ")).filter(|c| !c.is_empty())
 }
 
-/// A name from the host, in one line.
+/// A name from the host, in one line, and without what turns the direction of the text around it.
 fn shown(name: &str) -> String {
-    name.replace(char::is_control, "?")
+    let turns = |c| matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    name.replace(|c: char| c.is_control() || turns(c), "?")
 }
 
 /// The branch and the changes of each checkout that `overview` shows. Takes some seconds, so read it
@@ -854,14 +860,57 @@ mod tests {
 
     #[test]
     fn a_filter_with_a_name_that_cannot_be_turned_off_safely_stops_git() {
+        for (name, has_other) in [("x=y", false), ("", false), ("", true)] {
+            for key in ["clean", "process"] {
+                let host = Host::with_repository();
+                host.write("app/a", "1\n");
+                host.write("app/.git/info/attributes", &format!("a filter={name}\n"));
+                let trap = host.trap();
+                let config = format!("[filter \"{name}\"]\n{key} = \"{trap}\"\n");
+                host.write("included", &config);
+                let included = host.dir.path("included");
+                host.git("app", &["config", "include.path", &included]);
+                if has_other {
+                    host.git("app", &["config", "filter.lfs.clean", "cat"]);
+                }
+                let line = "main · not checked: its Git config could run a program";
+                assert_eq!(host.line(), line, "{name:?} {key}");
+                assert!(!host.trap_ran(), "{name:?} {key}");
+                host.run_git("app", &["status"]);
+                host.run_git("app", &["diff"]);
+                assert!(host.trap_ran(), "{name:?} {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_repository_that_keeps_its_refs_in_a_table_shows_its_branch_or_commit() {
+        let host = Host::new();
+        let init = ["init", "-q", "-b", "main", "--ref-format=reftable"];
+        // Git before 2.45 does not know it.
+        if !host.run_git("app", &init).status.success() {
+            return;
+        }
+        assert_eq!(host.line(), "main · no commits yet");
+        host.commit("app");
+        assert_eq!(host.line(), "main · no changes · no upstream");
+        host.git("app", &["checkout", "-q", "--detach"]);
+        let commit = host.run_git("app", &["rev-parse", "HEAD"]).stdout;
+        let commit = String::from_utf8(commit[..7].to_vec()).unwrap();
+        assert_eq!(host.line(), format!("{commit} · no changes"));
+    }
+
+    #[test]
+    fn a_repository_without_its_last_commit_is_broken_not_empty() {
         let host = Host::with_repository();
-        host.write("app/a", "1\n");
-        host.write("app/.gitattributes", "a filter=x=y\n");
-        let trap = host.trap();
-        host.git("app", &["config", "filter.x=y.clean", &trap]);
-        let line = "main · not checked: its Git config could run a program";
-        assert_eq!(host.line(), line);
-        assert!(!host.trap_ran());
+        let gone = "1234567890123456789012345678901234567890\n";
+        host.write("app/.git/refs/heads/main", gone);
+        assert_eq!(host.line(), "main · not checked: Git cannot read it");
+    }
+
+    #[test]
+    fn a_name_cannot_turn_the_direction_of_the_text() {
+        assert_eq!(shown("a\u{202e}b\u{2066}c\td é"), "a?b?c?d é");
     }
 
     #[test]
